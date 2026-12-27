@@ -15,7 +15,7 @@ import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.dexpace.sdk.core.serde.JsonField;
-import org.dexpace.sdk.core.serde.RawJson;
+import org.dexpace.sdk.core.serde.JsonValue;
 import org.dexpace.sdk.core.serde.Serde;
 import org.junit.jupiter.api.Test;
 
@@ -25,24 +25,24 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * A hand-written Java model using {@link JsonField} and {@link RawJson} the way generated Java code
+ * A hand-written Java model using {@link JsonField} and {@link JsonValue} the way generated Java code
  * would: creator-bound fields, unknown members captured through an any-setter, and no Jackson type in
  * the model's own field types.
  */
 final class JsonFieldJavaModelTest {
 
-    /** A Java model bound through a {@code @JsonCreator}, with unknown members captured as RawJson. */
+    /** A Java model bound through a {@code @JsonCreator}, with unknown members captured as JsonValue. */
     static final class Account {
         private final JsonField<String> name;
         private final JsonField<Integer> limit;
-        private final RawJson metadata;
-        private final Map<String, RawJson> additionalProperties = new LinkedHashMap<>();
+        private final JsonValue metadata;
+        private final Map<String, JsonValue> additionalProperties = new LinkedHashMap<>();
 
         @JsonCreator
         Account(
                 @JsonProperty("name") JsonField<String> name,
                 @JsonProperty("limit") JsonField<Integer> limit,
-                @JsonProperty("metadata") RawJson metadata) {
+                @JsonProperty("metadata") JsonValue metadata) {
             this.name = name;
             this.limit = limit;
             this.metadata = metadata;
@@ -59,17 +59,17 @@ final class JsonFieldJavaModelTest {
         }
 
         @JsonProperty("metadata")
-        RawJson metadata() {
+        JsonValue metadata() {
             return metadata;
         }
 
         @JsonAnySetter
-        void putAdditionalProperty(String key, RawJson value) {
+        void putAdditionalProperty(String key, JsonValue value) {
             additionalProperties.put(key, value);
         }
 
         @JsonAnyGetter
-        Map<String, RawJson> additionalProperties() {
+        Map<String, JsonValue> additionalProperties() {
             return additionalProperties;
         }
     }
@@ -112,8 +112,8 @@ final class JsonFieldJavaModelTest {
     void missingCreatorPropertiesDecodeToMissingAndAbsentRawJsonToNull() {
         Account account = serde.getDeserializer().deserialize("{}", Account.class);
 
-        assertSame(JsonField.Missing.INSTANCE, account.name());
-        assertSame(JsonField.Missing.INSTANCE, account.limit());
+        assertSame(JsonField.Absent.INSTANCE, account.name());
+        assertSame(JsonField.Absent.INSTANCE, account.limit());
         assertNull(account.metadata());
     }
 
@@ -126,10 +126,10 @@ final class JsonFieldJavaModelTest {
 
         assertEquals(JsonField.<String>known("ada"), account.name());
         JsonField<Integer> expectedLimit =
-                JsonField.raw(RawJson.Obj.of(java.util.Collections.singletonMap("max", RawJson.Num.of("1.10"))));
+                JsonField.raw(JsonValue.JsonObject.of(java.util.Collections.singletonMap("max", JsonValue.JsonNumber.of("1.10"))));
         assertEquals(expectedLimit, account.limit());
-        assertSame(RawJson.Null.INSTANCE, account.metadata());
-        assertEquals(RawJson.Num.of("1.000000000000000001"), account.additionalProperties().get("balance"));
+        assertSame(JsonValue.JsonNull.INSTANCE, account.metadata());
+        assertEquals(JsonValue.JsonNumber.of("1.000000000000000001"), account.additionalProperties().get("balance"));
         assertEquals(json, serde.getSerializer().serialize(account));
     }
 

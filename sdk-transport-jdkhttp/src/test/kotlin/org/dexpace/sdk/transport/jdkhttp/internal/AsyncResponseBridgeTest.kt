@@ -56,12 +56,12 @@ class AsyncResponseBridgeTest {
             InternalError("Expected entry for streamid: 7"),
         )) {
             Thread.currentThread().interrupt()
-            val interrupted = classifyAwaited(ExecutionException(failure), Call.NONE)
+            val interrupted = classifyExecutionFailure(ExecutionException(failure), Call.NONE)
             assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
             assertIs<InterruptedIOException>(interrupted, "$failure")
             assertEquals(failure.message, interrupted.message)
 
-            assertIs<NetworkException>(classifyAwaited(ExecutionException(failure), Call.NONE), "$failure")
+            assertIs<NetworkException>(classifyExecutionFailure(ExecutionException(failure), Call.NONE), "$failure")
         }
     }
 
@@ -72,7 +72,7 @@ class AsyncResponseBridgeTest {
         val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }
 
         for (failure in listOf(
-            classifyAwaited(ExecutionException(lost), Call.NONE),
+            classifyExecutionFailure(ExecutionException(lost), Call.NONE),
             async.handle { _, e -> e }.get(),
         )) {
             assertIs<NetworkException>(failure)

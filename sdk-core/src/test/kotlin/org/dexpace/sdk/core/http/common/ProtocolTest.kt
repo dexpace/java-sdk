@@ -24,37 +24,37 @@ class ProtocolTest {
 
     @Test
     fun `get parses canonical lower-case form for each entry`() {
-        assertSame(Protocol.HTTP_1_0, Protocol.get("http/1.0"))
-        assertSame(Protocol.HTTP_1_1, Protocol.get("http/1.1"))
-        assertSame(Protocol.HTTP_2, Protocol.get("http/2"))
-        assertSame(Protocol.H2_PRIOR_KNOWLEDGE, Protocol.get("h2_prior_knowledge"))
-        assertSame(Protocol.QUIC, Protocol.get("quic"))
+        assertSame(Protocol.HTTP_1_0, Protocol.parse("http/1.0"))
+        assertSame(Protocol.HTTP_1_1, Protocol.parse("http/1.1"))
+        assertSame(Protocol.HTTP_2, Protocol.parse("http/2"))
+        assertSame(Protocol.H2_PRIOR_KNOWLEDGE, Protocol.parse("h2_prior_knowledge"))
+        assertSame(Protocol.QUIC, Protocol.parse("quic"))
     }
 
     @Test
     fun `get is case-insensitive`() {
-        assertSame(Protocol.HTTP_1_1, Protocol.get("HTTP/1.1"))
-        assertSame(Protocol.HTTP_1_1, Protocol.get("Http/1.1"))
-        assertSame(Protocol.QUIC, Protocol.get("QUIC"))
+        assertSame(Protocol.HTTP_1_1, Protocol.parse("HTTP/1.1"))
+        assertSame(Protocol.HTTP_1_1, Protocol.parse("Http/1.1"))
+        assertSame(Protocol.QUIC, Protocol.parse("QUIC"))
     }
 
     @Test
     fun `get accepts HTTP-2 alternative spelling`() {
         // The canonical wire form is `http/2`, but `HTTP/2` and `HTTP/2.0` also map.
-        assertSame(Protocol.HTTP_2, Protocol.get("HTTP/2"))
-        assertSame(Protocol.HTTP_2, Protocol.get("HTTP/2.0"))
-        assertSame(Protocol.HTTP_2, Protocol.get("http/2.0"))
+        assertSame(Protocol.HTTP_2, Protocol.parse("HTTP/2"))
+        assertSame(Protocol.HTTP_2, Protocol.parse("HTTP/2.0"))
+        assertSame(Protocol.HTTP_2, Protocol.parse("http/2.0"))
     }
 
     @Test
     fun `get throws on unknown protocol`() {
-        val ex = assertFailsWith<IllegalArgumentException> { Protocol.get("http/3") }
+        val ex = assertFailsWith<IllegalArgumentException> { Protocol.parse("http/3") }
         assertEquals(true, ex.message!!.contains("http/3"))
     }
 
     @Test
     fun `get throws on empty input`() {
-        assertFailsWith<IllegalArgumentException> { Protocol.get("") }
+        assertFailsWith<IllegalArgumentException> { Protocol.parse("") }
     }
 
     @Test

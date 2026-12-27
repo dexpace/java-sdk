@@ -70,7 +70,7 @@ public class Monitor private constructor(
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.eventSink(sink)
+        builder.addEventSink(sink)
     }
 
     /**
@@ -160,7 +160,7 @@ public class Monitor private constructor(
     }
 
     private inner class MonitorEventSink : EventSink, IdleAwareEventSink {
-        override val hasSubscribers: Boolean
+        override val isActive: Boolean
             get() = activeCount != 0
 
         override fun observes(definition: EventDefinition<*>): Boolean =
@@ -275,7 +275,7 @@ private object MonitorFailureLogger {
         error: Throwable,
     ) {
         val target = (loggerOverride as? ClientLogger) ?: defaultLogger
-        target.atWarning()
+        target.atWarn()
             .event("http.instrumentation.monitor_subscriber_failed")
             .field("event.name", eventName)
             .cause(error)

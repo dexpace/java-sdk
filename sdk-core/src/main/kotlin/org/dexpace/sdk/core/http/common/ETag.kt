@@ -44,7 +44,7 @@ public class ETag private constructor(private val raw: String) {
     public val isAny: Boolean get() = raw == "*"
 
     /** The opaque (unquoted) tag value, or `"*"` for [ANY]. */
-    public val opaque: String
+    public val opaqueTag: String
         get() = if (isAny) "*" else raw.removePrefix("W/").trim('"')
 
     public companion object {

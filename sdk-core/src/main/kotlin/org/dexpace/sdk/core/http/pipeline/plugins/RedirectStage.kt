@@ -30,8 +30,8 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LogLevel
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
-import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.UrlResolver
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
@@ -57,7 +57,7 @@ internal class RedirectStage(
         }
 
     override val description: String =
-        "maxHops=${redirect.maxHops}, follow303=${redirect.follow303}, " +
+        "maxHops=${redirect.maxHops}, followSeeOther=${redirect.followSeeOther}, " +
             "allowSchemeDowngrade=${redirect.allowSchemeDowngrade}"
 
     override fun isActiveFor(
@@ -172,7 +172,7 @@ internal class RedirectStage(
         rawLocation: String,
     ): URL? {
         val transport = call.requirePlan().transport
-        return when (val resolution = UrlResolver.resolveFollowableLink(baseUrl, rawLocation, transport)) {
+        return when (val resolution = UrlResolver.resolveHttpTarget(baseUrl, rawLocation, transport)) {
             is UrlResolver.LinkResolution.Resolved -> resolution.strippedUrl
             is UrlResolver.LinkResolution.Unresolvable -> {
                 logUnresolvableLocation(call, rawLocation, resolution.reason)
@@ -202,7 +202,7 @@ internal class RedirectStage(
         }
         val statusCode = response.status.code
         if (statusCode == Status.SEE_OTHER.code) {
-            return redirect.follow303
+            return redirect.followSeeOther
         }
         return hopRequest.method in redirect.allowedMethods
     }
@@ -233,7 +233,7 @@ internal class RedirectStage(
                 nextRequest = nextReq,
                 isCrossOrigin = isCrossOrigin,
                 isSchemeDowngrade = isSchemeDowngrade,
-                removedHeaders = removed,
+                removedHeaderNames = removed,
             )
         }
         check(TransportFailures.isBodyResendable(hopRequest)) {
@@ -251,7 +251,7 @@ internal class RedirectStage(
             nextRequest = nextReq,
             isCrossOrigin = isCrossOrigin,
             isSchemeDowngrade = isSchemeDowngrade,
-            removedHeaders = removed,
+            removedHeaderNames = removed,
         )
     }
 
@@ -263,7 +263,7 @@ internal class RedirectStage(
             headers.newBuilder()
                 .remove(HttpHeaderName.AUTHORIZATION)
                 .build()
-        return updated to setOf(HttpHeaderName.AUTHORIZATION.caseSensitiveName)
+        return updated to setOf(HttpHeaderName.AUTHORIZATION.rawName)
     }
 
     private fun stripHeadersFor303(headers: Headers): Pair<Headers, Set<String>> {
@@ -271,7 +271,7 @@ internal class RedirectStage(
         var removed: LinkedHashSet<String>? = null
         if (headers.contains(HttpHeaderName.AUTHORIZATION)) {
             builder.remove(HttpHeaderName.AUTHORIZATION)
-            removed = LinkedHashSet<String>().apply { add(HttpHeaderName.AUTHORIZATION.caseSensitiveName) }
+            removed = LinkedHashSet<String>().apply { add(HttpHeaderName.AUTHORIZATION.rawName) }
         }
         for (name in headers.names()) {
             if (name.lowercase(Locale.US).startsWith(CONTENT_HEADER_PREFIX)) {
@@ -290,16 +290,16 @@ internal class RedirectStage(
         decision: HopDecision,
     ) {
         val activeLogger = logger
-        if (decision.isSchemeDowngrade && activeLogger != null && activeLogger.canLog(LogLevel.WARNING)) {
+        if (decision.isSchemeDowngrade && activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
-            activeLogger.atWarning()
+            activeLogger.atWarn()
                 .event("http.redirect.scheme_downgrade")
                 .field("from", from)
                 .field("to", to)
                 .log("HTTP redirect downgrades https to http: $from -> $to")
         }
-        if (activeLogger != null && activeLogger.canLog(LogLevel.INFO)) {
+        if (activeLogger != null && activeLogger.isEnabled(LogLevel.INFO)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
             activeLogger.atInfo()
@@ -313,11 +313,11 @@ internal class RedirectStage(
         call.emitIfObserved(CoreEvents.REDIRECT_FOLLOWED) {
             RedirectFollowed(
                 callId = call.id,
-                from = EventRedactor.redactUrl(call, fromUrl),
-                to = EventRedactor.redactUrl(call, decision.targetUrl),
+                fromUrl = EventRedactor.redactUrl(call, fromUrl),
+                toUrl = EventRedactor.redactUrl(call, decision.targetUrl),
                 status = statusCode,
                 isCrossOrigin = decision.isCrossOrigin,
-                removedHeaders = decision.removedHeaders,
+                removedHeaderNames = decision.removedHeaderNames,
             )
         }
     }
@@ -328,8 +328,8 @@ internal class RedirectStage(
         targetUrl: URL,
     ) {
         val activeLogger = logger
-        if (activeLogger != null && activeLogger.canLog(LogLevel.WARNING)) {
-            activeLogger.atWarning()
+        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
+            activeLogger.atWarn()
                 .event("http.redirect.loop_detected")
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("url.repeat", EventRedactor.redactUrl(call, targetUrl))
@@ -343,13 +343,13 @@ internal class RedirectStage(
         errorType: String,
     ) {
         val activeLogger = logger
-        if (activeLogger != null && activeLogger.canLog(LogLevel.WARNING)) {
+        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
             val plan = call.plan
-            val allowedQuery = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
+            val allowedQuery = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
             val secretQuery = call.effectiveSecretQueryParamNames()
-            activeLogger.atWarning()
+            activeLogger.atWarn()
                 .event("http.redirect.malformed_location")
-                .field("location.raw", UrlRedactor.redactUrlValue(rawLocation, allowedQuery, secretQuery))
+                .field("location.raw", UrlRedactor.redact(rawLocation, allowedQuery, secretQuery))
                 .field("error.type", errorType)
                 .log("HTTP redirect Location cannot be followed; the redirect response is returned")
         }
@@ -369,8 +369,8 @@ internal class RedirectStage(
         from: URL,
         to: URL,
     ): Boolean =
-        UrlParts.asciiEqualsIgnoreCase(from.protocol, "https") &&
-            UrlParts.asciiEqualsIgnoreCase(to.protocol, "http")
+        UrlSyntax.asciiEqualsIgnoreCase(from.protocol, "https") &&
+            UrlSyntax.asciiEqualsIgnoreCase(to.protocol, "http")
 
     private fun isRedirectStatus(code: Int): Boolean =
         code == Status.MOVED_PERMANENTLY.code ||
@@ -381,14 +381,14 @@ internal class RedirectStage(
 
     private fun canonicalContentHeaderName(lowerName: String): String =
         when (lowerName) {
-            HttpHeaderName.CONTENT_DISPOSITION.caseInsensitiveName ->
-                HttpHeaderName.CONTENT_DISPOSITION.caseSensitiveName
-            HttpHeaderName.CONTENT_ENCODING.caseInsensitiveName -> HttpHeaderName.CONTENT_ENCODING.caseSensitiveName
-            HttpHeaderName.CONTENT_LANGUAGE.caseInsensitiveName -> HttpHeaderName.CONTENT_LANGUAGE.caseSensitiveName
-            HttpHeaderName.CONTENT_LENGTH.caseInsensitiveName -> HttpHeaderName.CONTENT_LENGTH.caseSensitiveName
-            HttpHeaderName.CONTENT_LOCATION.caseInsensitiveName -> HttpHeaderName.CONTENT_LOCATION.caseSensitiveName
-            HttpHeaderName.CONTENT_RANGE.caseInsensitiveName -> HttpHeaderName.CONTENT_RANGE.caseSensitiveName
-            HttpHeaderName.CONTENT_TYPE.caseInsensitiveName -> HttpHeaderName.CONTENT_TYPE.caseSensitiveName
+            HttpHeaderName.CONTENT_DISPOSITION.canonicalName ->
+                HttpHeaderName.CONTENT_DISPOSITION.rawName
+            HttpHeaderName.CONTENT_ENCODING.canonicalName -> HttpHeaderName.CONTENT_ENCODING.rawName
+            HttpHeaderName.CONTENT_LANGUAGE.canonicalName -> HttpHeaderName.CONTENT_LANGUAGE.rawName
+            HttpHeaderName.CONTENT_LENGTH.canonicalName -> HttpHeaderName.CONTENT_LENGTH.rawName
+            HttpHeaderName.CONTENT_LOCATION.canonicalName -> HttpHeaderName.CONTENT_LOCATION.rawName
+            HttpHeaderName.CONTENT_RANGE.canonicalName -> HttpHeaderName.CONTENT_RANGE.rawName
+            HttpHeaderName.CONTENT_TYPE.canonicalName -> HttpHeaderName.CONTENT_TYPE.rawName
             else -> lowerName
         }
 
@@ -397,7 +397,7 @@ internal class RedirectStage(
         val nextRequest: Request,
         val isCrossOrigin: Boolean,
         val isSchemeDowngrade: Boolean,
-        val removedHeaders: Set<String>,
+        val removedHeaderNames: Set<String>,
     )
 
     private companion object {

@@ -43,13 +43,13 @@ public abstract class HttpPluginContract {
      */
     protected open fun options(): RequestOptions = RequestOptions.EMPTY
 
-    /** Scripts [harness] for one or more calls (defaults to a 200 OK close-counting response per request). */
-    protected open fun script(harness: PluginHarness) {
+    /** Configures [harness] for one or more calls (defaults to a 200 OK close-counting response per request). */
+    protected open fun configureHarness(harness: PluginHarness) {
         harness.transport.respond { req, _ -> ContractDefaults.okResponse(req) }
     }
 
-    /** Returns additional execution routes appended to the kit's built-in routes. */
-    protected open fun routes(): Map<String, Route> = emptyMap()
+    /** Returns additional execution drivers appended to the kit's built-in drivers. */
+    protected open fun callDrivers(): Map<String, CallDriver> = emptyMap()
 
     /**
      * Header names holding secrets added by the plugin that must never reach an untrusted origin
@@ -61,7 +61,7 @@ public abstract class HttpPluginContract {
     protected open fun secretQueryParameters(): Set<String> = emptySet()
 
     /** Planted secret values carried by the plugin that must be redacted in `toString()` and stripped cross-origin. */
-    protected open fun plantedSecretValues(): Set<String> = emptySet()
+    protected open fun secretValues(): Set<String> = emptySet()
 
     /** Verifies the plugin installs and builds both alone and alongside every built-in plugin. */
     @Test
@@ -69,13 +69,13 @@ public abstract class HttpPluginContract {
         val subject = plugin()
         assertTrue(subject.id.isNotBlank(), "Plugin id must not be blank")
         PluginHarness().use { harness ->
-            val alone = harness.pipeline(subject).build()
+            val alone = harness.pipelineBuilder(subject).build()
             assertTrue(
                 alone.describe().contains(subject.id),
                 "describe() must list plugin id '${subject.id}' when installed alone",
             )
             val all = ContractDefaults.allBuiltInPlugins() + subject
-            val combined = harness.pipeline(*all.toTypedArray()).build()
+            val combined = harness.pipelineBuilder(*all.toTypedArray()).build()
             assertTrue(
                 combined.describe().contains(subject.id),
                 "describe() must list plugin id '${subject.id}' when installed with all built-ins",
@@ -89,9 +89,9 @@ public abstract class HttpPluginContract {
         val before = MarkerPlugin("org.dexpace.contract.before")
         val after = MarkerPlugin("org.dexpace.contract.after")
         PluginHarness().use { harness ->
-            val original = ContractHelpers.buildOrAssume(harness.pipeline(before, plugin(), after))
+            val original = ContractHelpers.buildOrAssume(harness.pipelineBuilder(before, plugin(), after))
             val replaced =
-                harness.pipeline(before, plugin(), after)
+                harness.pipelineBuilder(before, plugin(), after)
                     .install(plugin())
                     .build()
             assertEquals(
@@ -106,10 +106,10 @@ public abstract class HttpPluginContract {
     @Test
     public fun derivedPipelineSharesStateAndReRunsInstall() {
         PluginHarness().use { harness ->
-            script(harness)
-            val spy = InstallSpyPlugin()
+            configureHarness(harness)
+            val spy = CountingPlugin()
             val subject = plugin()
-            val p1 = ContractHelpers.buildOrAssume(harness.pipeline(subject, spy))
+            val p1 = ContractHelpers.buildOrAssume(harness.pipelineBuilder(subject, spy))
             assertEquals(1, spy.installCount.get(), "install() must run once on initial build()")
             val p2 = p1.newBuilder().build()
             assertEquals(2, spy.installCount.get(), "install() must re-run on derived newBuilder().build()")
@@ -124,7 +124,7 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun concurrentCallsLeaveNoCrossCallState(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runConcurrentCalls(plugin(), request(), options(), ::script, route)
+            ContractScenarios.runConcurrentCalls(plugin(), request(), options(), ::configureHarness, route)
         }
 
     /** Verifies cancellation mid-wait, mid-hook, and mid-interceptor aborts the call and closes all responses. */
@@ -138,14 +138,14 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun reSendThroughProceedTwice(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runProceedTwice(plugin(), request(), options(), ::script, route)
+            ContractScenarios.runProceedTwice(plugin(), request(), options(), ::configureHarness, route)
         }
 
     /** Verifies registered `ContextPropagator` state is visible in every handler on executor routes. */
     @TestFactory
     public fun contextVisibleInEveryHandlerOnAnExecutorThread(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = false) { routeName, route ->
-            ContractScenarios.runContextPropagation(plugin(), request(), options(), ::script, routeName, route)
+            ContractScenarios.runContextPropagation(plugin(), request(), options(), ::configureHarness, routeName, route)
         }
 
     /** Verifies building and running the plugin on the blocking path leaves no extra live thread behind. */
@@ -179,7 +179,7 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun everyResponseClosed(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runEveryResponseClosed(plugin(), request(), options(), ::script, route)
+            ContractScenarios.runEveryResponseClosed(plugin(), request(), options(), ::configureHarness, route)
         }
 
     /** Verifies neither built-in nor plugin-declared secrets reach an untrusted origin or `toString()`. */
@@ -192,7 +192,7 @@ public abstract class HttpPluginContract {
                 options = options(),
                 secretHeaders = secretHeaders(),
                 secretQueryParams = secretQueryParameters(),
-                plantedSecrets = plantedSecretValues(),
+                plantedSecrets = secretValues(),
                 route = route,
             )
         }
@@ -201,16 +201,16 @@ public abstract class HttpPluginContract {
     @Test
     public fun noMonitorHeldAcrossAParkOnAVirtualThread() {
         assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
-        val vtExecutor = BuiltInRoutes.newVirtualThreadExecutorOrNull()
+        val vtExecutor = BuiltInCallDrivers.newVirtualThreadExecutorOrNull()
         assumeTrue(vtExecutor != null, "Virtual threads require JDK 21+")
         val executor = requireNotNull(vtExecutor)
         val subject = plugin()
         val beforeUnexpected = PinnedThreadCapture.unexpectedTraceCount()
         try {
             PluginHarness().use { harness ->
-                script(harness)
-                val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(subject))
-                val route = BuiltInRoutes.executorRoute(executor)
+                configureHarness(harness)
+                val pipeline = ContractHelpers.buildOrAssume(harness.pipelineBuilder(subject))
+                val route = BuiltInCallDrivers.executorRoute(executor)
                 val futures =
                     List(ContractDefaults.VIRTUAL_THREAD_CALLS) {
                         route.start(pipeline, request(), options())
@@ -233,8 +233,8 @@ public abstract class HttpPluginContract {
 
     private fun runThreadLeakCheckInGroup(group: ThreadGroup) {
         PluginHarness().use { harness ->
-            script(harness)
-            val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(plugin()))
+            configureHarness(harness)
+            val pipeline = ContractHelpers.buildOrAssume(harness.pipelineBuilder(plugin()))
             pipeline.send(request(), options()).close()
         }
         val active = arrayOfNulls<Thread>(group.activeCount() + EXTRA_THREAD_SLOTS)
@@ -253,44 +253,44 @@ public abstract class HttpPluginContract {
 
     private fun routeDynamicTests(
         includeBlocking: Boolean,
-        body: (routeName: String, route: Route) -> Unit,
+        body: (routeName: String, route: CallDriver) -> Unit,
     ): List<DynamicTest> =
         buildList {
             if (includeBlocking) {
                 add(
-                    DynamicTest.dynamicTest(BuiltInRoutes.BLOCKING) {
-                        body(BuiltInRoutes.BLOCKING, BuiltInRoutes.blockingRoute())
+                    DynamicTest.dynamicTest(BuiltInCallDrivers.BLOCKING) {
+                        body(BuiltInCallDrivers.BLOCKING, BuiltInCallDrivers.blockingRoute())
                     },
                 )
             }
             add(
-                DynamicTest.dynamicTest(BuiltInRoutes.POOL) {
-                    val pool = BuiltInRoutes.newPoolExecutor()
+                DynamicTest.dynamicTest(BuiltInCallDrivers.POOL) {
+                    val pool = BuiltInCallDrivers.newPoolExecutor()
                     try {
-                        body(BuiltInRoutes.POOL, BuiltInRoutes.executorRoute(pool))
+                        body(BuiltInCallDrivers.POOL, BuiltInCallDrivers.executorRoute(pool))
                     } finally {
                         pool.shutdownNow()
                     }
                 },
             )
             add(
-                DynamicTest.dynamicTest(BuiltInRoutes.DIRECT) {
-                    body(BuiltInRoutes.DIRECT, BuiltInRoutes.directRoute())
+                DynamicTest.dynamicTest(BuiltInCallDrivers.DIRECT) {
+                    body(BuiltInCallDrivers.DIRECT, BuiltInCallDrivers.directRoute())
                 },
             )
             add(
-                DynamicTest.dynamicTest(BuiltInRoutes.VIRTUAL_THREAD) {
-                    val vt = BuiltInRoutes.newVirtualThreadExecutorOrNull()
+                DynamicTest.dynamicTest(BuiltInCallDrivers.VIRTUAL_THREAD) {
+                    val vt = BuiltInCallDrivers.newVirtualThreadExecutorOrNull()
                     assumeTrue(vt != null, "Virtual threads require JDK 21+")
                     val executor = requireNotNull(vt)
                     try {
-                        body(BuiltInRoutes.VIRTUAL_THREAD, BuiltInRoutes.executorRoute(executor))
+                        body(BuiltInCallDrivers.VIRTUAL_THREAD, BuiltInCallDrivers.executorRoute(executor))
                     } finally {
                         executor.shutdownNow()
                     }
                 },
             )
-            for ((name, route) in routes()) {
+            for ((name, route) in callDrivers()) {
                 add(DynamicTest.dynamicTest(name) { body(name, route) })
             }
         }

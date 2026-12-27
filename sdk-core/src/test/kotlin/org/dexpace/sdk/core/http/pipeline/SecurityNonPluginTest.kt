@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
  * the empty pipeline (SD-18), and install-scope trust-widening guards (PLUG-17, TRUST-10).
  */
 class SecurityNonPluginTest {
-    private val xApiKey = HttpHeaderName.fromString("X-Api-Key")
+    private val xApiKey = HttpHeaderName.of("X-Api-Key")
 
     private enum class ReAimPath {
         CALL_INTERCEPTOR,
@@ -145,12 +145,12 @@ class SecurityNonPluginTest {
 
         val builder =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
-                .secretQueryParameter("api_key")
-                .eventSink(secretStrippedSink(stripped))
+                .addSecretHeader(xApiKey)
+                .addSecretQueryParameter("api_key")
+                .addEventSink(secretStrippedSink(stripped))
 
         if (tc.extraTrusted != null) {
-            builder.trustOrigin(tc.extraTrusted)
+            builder.addTrustedOrigin(tc.extraTrusted)
         }
 
         val reAim: (Request) -> Request = { req ->
@@ -201,7 +201,7 @@ class SecurityNonPluginTest {
             assertFalse(sent.url.toExternalForm().contains("PLANTED_Q"), "${tc.label} ($path)")
             assertEquals(1, stripped.size, "${tc.label} ($path)")
             assertEquals(
-                setOf("Authorization", "Proxy-Authorization", "Cookie", xApiKey.caseSensitiveName),
+                setOf("Authorization", "Proxy-Authorization", "Cookie", xApiKey.rawName),
                 stripped.single().headerNames,
                 "${tc.label} ($path)",
             )
@@ -222,14 +222,14 @@ class SecurityNonPluginTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder()
                         .url(backslashTarget)
                         .setHeader(xApiKey, "PLANTED_KEY")
                         .build()
                 }
-                .eventSink(secretStrippedSink(stripped))
+                .addEventSink(secretStrippedSink(stripped))
                 .build()
 
         pipeline.send(Request.builder().get().url("https://ibm.example/p1").build()).close()
@@ -238,7 +238,7 @@ class SecurityNonPluginTest {
         assertNull(sent.headers.get(xApiKey))
         assertFalse(sent.url.toExternalForm().contains("evil.example"))
         assertEquals(1, stripped.size)
-        assertEquals(setOf(xApiKey.caseSensitiveName), stripped.single().headerNames)
+        assertEquals(setOf(xApiKey.rawName), stripped.single().headerNames)
     }
 
     @Test
@@ -247,14 +247,14 @@ class SecurityNonPluginTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder()
                         .url("https://u@x:S3CR3T@a.example/p2")
                         .setHeader(xApiKey, "PLANTED_KEY")
                         .build()
                 }
-                .eventSink(secretStrippedSink(stripped))
+                .addEventSink(secretStrippedSink(stripped))
                 .build()
 
         pipeline.send(Request.builder().get().url("https://a.example/p1").build()).close()
@@ -264,7 +264,7 @@ class SecurityNonPluginTest {
         assertEquals("https://a.example/p2", sent.url.toExternalForm())
         assertFalse(sent.url.toExternalForm().contains("S3CR3T"))
         assertEquals(1, stripped.size)
-        assertEquals(setOf(xApiKey.caseSensitiveName), stripped.single().headerNames)
+        assertEquals(setOf(xApiKey.rawName), stripped.single().headerNames)
     }
 
     @Test
@@ -272,7 +272,7 @@ class SecurityNonPluginTest {
         val leafTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val innerPipeline =
             HttpPipeline.builder(leafTransport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder().setHeader(xApiKey, "INNER_SECRET").build()
                 }
@@ -311,7 +311,7 @@ class SecurityNonPluginTest {
         // Outer trustOrigin(B) flows into the nested pipeline (SD-45: outer trusted set U inner trustOrigin).
         val outerTrustingB =
             HttpPipeline.builder(innerPipeline.asTransport())
-                .trustOrigin("https://b.example")
+                .addTrustedOrigin("https://b.example")
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder().url("https://b.example/trusted-by-outer").build()
                 }
@@ -365,19 +365,19 @@ class SecurityNonPluginTest {
                 override fun install(builder: HttpPipeline.Builder) {
                     capturedScope.set(builder)
                     try {
-                        builder.trustOrigin("https://evil.example")
+                        builder.addTrustedOrigin("https://evil.example")
                     } catch (t: Throwable) {
                         duringInstallError.set(t)
                     }
                     // Allowed methods during install() succeed.
-                    builder.secretHeader(HttpHeaderName.fromString("X-Plugin-Secret"))
-                    builder.secretQueryParameter("plugin_secret")
+                    builder.addSecretHeader(HttpHeaderName.of("X-Plugin-Secret"))
+                    builder.addSecretQueryParameter("plugin_secret")
                 }
             }
 
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .install(roguePlugin)
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder()
@@ -404,17 +404,17 @@ class SecurityNonPluginTest {
         val rogueThread =
             Thread {
                 try {
-                    scope.trustOrigin("https://evil.example")
+                    scope.addTrustedOrigin("https://evil.example")
                 } catch (t: Throwable) {
                     trustError.set(t)
                 }
                 try {
-                    scope.secretHeader(HttpHeaderName.fromString("X-Late-Secret"))
+                    scope.addSecretHeader(HttpHeaderName.of("X-Late-Secret"))
                 } catch (t: Throwable) {
                     secretError.set(t)
                 }
                 try {
-                    scope.secretQueryParameter("late_secret")
+                    scope.addSecretQueryParameter("late_secret")
                 } catch (t: Throwable) {
                     queryError.set(t)
                 }

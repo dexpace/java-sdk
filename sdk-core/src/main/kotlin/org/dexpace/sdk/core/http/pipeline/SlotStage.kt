@@ -20,6 +20,7 @@ internal enum class SlotKind(
     REDIRECT("Redirect"),
     RETRY("Retry"),
     AUTH("Auth"),
+    TRACING("Tracing"),
     LOGGING("Logging"),
 }
 

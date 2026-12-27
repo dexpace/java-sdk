@@ -34,11 +34,12 @@ import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.RetryScheduled
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
-import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -51,12 +52,12 @@ import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
@@ -107,7 +108,7 @@ class EngineTest {
             object : Clock {
                 override fun now(): Instant = Instant.EPOCH
 
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     // Read 1 (Call.init): 0ns; Read 2+ (checkBeforeSend): 5s -> deadline passed
                     return if (reads.incrementAndGet() == 1L) 0L else Duration.ofSeconds(5).toNanos()
                 }
@@ -210,7 +211,7 @@ class EngineTest {
             object : Clock {
                 override fun now(): Instant = Instant.EPOCH
 
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     // Call.init=0, checkBeforeSend=500ms, inside transport failure=2s (past 1s deadline)
                     return when (reads.incrementAndGet()) {
                         1L -> 0L
@@ -390,7 +391,7 @@ class EngineTest {
 
     @Test
     fun `newBuilder round-trip preserves clock, defaults, sinks, executor, scheduler, propagators, and trust`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val exec = Executor { it.run() }
         val startedEvents = CopyOnWriteArrayList<String>()
@@ -411,20 +412,20 @@ class EngineTest {
         val propagatedValues = CopyOnWriteArrayList<String>()
         val tl = ThreadLocal<String>()
         val propagator = threadLocalPropagator(tl)
-        val secretHeader = HttpHeaderName.fromString("X-Custom-Secret")
+        val secretHeader = HttpHeaderName.of("X-Custom-Secret")
         val seenRequests = CopyOnWriteArrayList<Request>()
         val transport = buildNewBuilderRoundTripTransport(seenRequests, propagatedValues, tl)
         val original =
             HttpPipeline.builder(transport)
                 .clock(clock)
                 .defaults(RequestOptions.builder().operationName("roundtrip-op").build())
-                .eventSink(sink)
+                .addEventSink(sink)
                 .executor(exec)
                 .scheduler(scheduler)
-                .propagate(propagator)
-                .secretHeader(secretHeader)
-                .secretQueryParameter("api_key")
-                .trustOrigin("https://trusted.example")
+                .addContextPropagator(propagator)
+                .addSecretHeader(secretHeader)
+                .addSecretQueryParameter("api_key")
+                .addTrustedOrigin("https://trusted.example")
                 .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build())
                 .build()
 
@@ -463,7 +464,7 @@ class EngineTest {
         propagatedValues: MutableList<String>,
         tl: ThreadLocal<String>,
     ): FakeHttpTransport =
-        FakeHttpTransport(asyncMode = true)
+        FakeHttpTransport(nonBlocking = true)
             .enqueueHandler { req, _ ->
                 seenRequests.add(req)
                 propagatedValues.add(tl.get() ?: "missing")
@@ -473,7 +474,7 @@ class EngineTest {
                         .status(Status.FOUND)
                         .protocol(Protocol.HTTP_1_1)
                         .addHeader(
-                            HttpHeaderName.LOCATION.caseSensitiveName,
+                            HttpHeaderName.LOCATION.rawName,
                             "https://trusted.example/next?api_key=K",
                         )
                         .body(CloseCountingResponseBody.ofText("r1"))
@@ -488,7 +489,7 @@ class EngineTest {
                         .status(Status.FOUND)
                         .protocol(Protocol.HTTP_1_1)
                         .addHeader(
-                            HttpHeaderName.LOCATION.caseSensitiveName,
+                            HttpHeaderName.LOCATION.rawName,
                             "https://untrusted.example/final?api_key=K",
                         )
                         .body(CloseCountingResponseBody.ofText("r2"))
@@ -522,7 +523,7 @@ class EngineTest {
             }
             // describe() reports non-blocking vs blocking transport (SD-33)
             val blockingDesc = HttpPipeline.builder(HttpTransport { r, _ -> okResponse(r) }).build().describe()
-            val asyncDesc = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build().describe()
+            val asyncDesc = HttpPipeline.builder(FakeHttpTransport(nonBlocking = true)).build().describe()
             assertTrue(blockingDesc.contains("(blocking)"), blockingDesc)
             assertTrue(asyncDesc.contains("(non-blocking)"), asyncDesc)
         } finally {
@@ -550,9 +551,9 @@ class EngineTest {
     ) {
         val transports =
             listOf(
-                FakeHttpTransport(asyncMode = false).respond { r, _ -> okResponse(r) },
-                FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) },
-                FakeHttpTransport(asyncMode = true).enqueueHandler { r, call ->
+                FakeHttpTransport(nonBlocking = false).respond { r, _ -> okResponse(r) },
+                FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) },
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { r, call ->
                     call.onAbort {}
                     val stage = CompletableFuture<Response>()
                     ioPool.execute { stage.complete(okResponse(r)) }
@@ -597,7 +598,7 @@ class EngineTest {
                 repeat(THOUSAND_RACES) { idx ->
                     val stage = CompletableFuture<Response>()
                     val body = CloseCountingResponseBody.ofText("r-$run-$idx")
-                    val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                    val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
                     val pipeline = HttpPipeline.builder(transport).executor(pool).build()
                     val future = pipeline.sendAsync(sampleReq)
                     // Ensure the worker has entered awaitStage and registered whenComplete on stage.
@@ -639,7 +640,7 @@ class EngineTest {
                 val abortCount = AtomicInteger(0)
                 val callRef = AtomicReference<Call>()
                 val transport =
-                    FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                    FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                         callRef.set(call)
                         call.onAbort { abortCount.incrementAndGet() }
                         stage
@@ -677,13 +678,13 @@ class EngineTest {
         try {
             repeat(TEN_RUNS) { run ->
                 repeat(THOUSAND_RACES) { idx ->
-                    val clock = FixedClock()
+                    val clock = ManualClock()
                     val scheduler = ManualScheduler(clock)
                     val barrier = CyclicBarrier(2)
                     val useDelay = (idx % 2) == 1
                     val never = CompletableFuture<Response>()
                     val transport =
-                        FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                        FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                             if (!useDelay) {
                                 barrier.await(5, TimeUnit.SECONDS)
                             }
@@ -758,7 +759,7 @@ class EngineTest {
             val abortAfterDelivery = AtomicInteger(0)
             val deliveredBody = CloseCountingResponseBody.ofText("delivered")
             val doneTransport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { r, call ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { r, call ->
                     call.onAbort { abortAfterDelivery.incrementAndGet() }
                     CompletableFuture.completedFuture(okResponse(r, deliveredBody))
                 }
@@ -782,7 +783,7 @@ class EngineTest {
         val stage = CompletableFuture<Response>()
         val stageRegistered = CountDownLatch(1)
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                 call.onAbort { abortCount.incrementAndGet() }
                 stageRegistered.countDown()
                 stage
@@ -812,7 +813,7 @@ class EngineTest {
         val stage = CompletableFuture<Response>()
         val registered = CountDownLatch(1)
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                 call.onAbort {
                     abortCount.incrementAndGet()
                     abortFired.countDown()
@@ -861,7 +862,7 @@ class EngineTest {
         val failureHookCount = AtomicInteger(0)
         val abortHookCount = AtomicInteger(0)
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                 attempts.incrementAndGet()
                 call.onAbort { abortHookCount.incrementAndGet() }
                 stage
@@ -914,7 +915,7 @@ class EngineTest {
         val direct = Executor { it.run() }
         val closedScheduler = ManualScheduler().apply { shutdown() }
         val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(direct)
@@ -933,7 +934,7 @@ class EngineTest {
 
         // Scheduler rejecting delay task also fails future with RejectedExecutionException
         val delayPipeline =
-            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+            HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                 .remove(Retry.ID)
                 .executor(direct)
                 .scheduler(closedScheduler)
@@ -971,7 +972,7 @@ class EngineTest {
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()
             repeat(TEN_THOUSAND_CALLS) {
                 val stage = CompletableFuture<Response>()
-                val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
                 val pipeline =
                     HttpPipeline.builder(transport)
                         .executor(direct)
@@ -1138,7 +1139,7 @@ class EngineTest {
             // 1. Deadline expiry (200ms system clock, CALL-18)
             val never1 = CompletableFuture<String>()
             val deadlinePipeline =
-                HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
                     .configureAuthSlot(nonTransportAwaitSlot(never1))
                     .build()
@@ -1158,7 +1159,7 @@ class EngineTest {
             val never2 = CompletableFuture<String>()
             val entered = CountDownLatch(1)
             val cancelPipeline =
-                HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
                     .configureAuthSlot(nonTransportAwaitSlot(never2) { entered.countDown() })
                     .build()
@@ -1343,7 +1344,7 @@ class EngineTest {
     fun `a nested pipeline over a non-blocking transport runs on the thread its outer call holds`() {
         val pool = Executors.newSingleThreadExecutor()
         try {
-            val transport = FakeHttpTransport(asyncMode = true).respond { req, _ -> TestExecutors.okResponse(req) }
+            val transport = FakeHttpTransport(nonBlocking = true).respond { req, _ -> TestExecutors.okResponse(req) }
             val nested = HttpPipeline.builder(transport).build().asTransport()
             val outer =
                 HttpPipeline.builder(nested)
@@ -1353,7 +1354,7 @@ class EngineTest {
             // An interceptor holds the pool's one thread, and so does a blocking caller running on it.
             outer.sendAsync(sampleReq).get(5, TimeUnit.SECONDS).close()
             pool.submit<Response> { outer.send(sampleReq) }.get(5, TimeUnit.SECONDS).close()
-            assertEquals(2, transport.callCount)
+            assertEquals(2, transport.requestCount)
         } finally {
             pool.shutdownNow()
         }
@@ -1388,7 +1389,7 @@ class EngineTest {
     }
 
     @Test
-    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretCheck, Logging, transport on both drivers`() {
+    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, OutboundSecretFilter, Logging, transport on both drivers`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
             val withRedirect = runFixedShapeProbe(async, direct, removeRedirect = false)
@@ -1436,12 +1437,12 @@ class EngineTest {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
             val redirectTransport = redirect302Transport(async)
-            val defaultRedirect = HttpPipeline.builder(redirectTransport).clock(FixedClock()).executor(direct).build()
+            val defaultRedirect = HttpPipeline.builder(redirectTransport).clock(ManualClock()).executor(direct).build()
             sendViaDriver(defaultRedirect, sampleReq, async).use { assertEquals(Status.OK, it.status) }
             assertEquals(2, redirectTransport.requestCount)
 
             val retryTransport = retry503Transport(async)
-            val defaultRetry = HttpPipeline.builder(retryTransport).clock(FixedClock()).executor(direct).build()
+            val defaultRetry = HttpPipeline.builder(retryTransport).clock(ManualClock()).executor(direct).build()
             sendViaDriver(defaultRetry, sampleReq, async).use { assertEquals(Status.OK, it.status) }
             assertEquals(2, retryTransport.requestCount)
 
@@ -1510,7 +1511,7 @@ class EngineTest {
         async: Boolean,
         timeline: MutableList<String>,
     ): FakeHttpTransport =
-        FakeHttpTransport(asyncMode = async).respond { req, call ->
+        FakeHttpTransport(nonBlocking = async).respond { req, call ->
             timeline.add("Transport:hop=${call.hop}")
             if (call.hop == 0) {
                 assertEquals("Bearer tok", req.headers.get(HttpHeaderName.AUTHORIZATION))
@@ -1539,7 +1540,7 @@ class EngineTest {
         val builder =
             HttpPipeline.builder(transport)
                 .executor(executor)
-                .eventSink(secretSink)
+                .addEventSink(secretSink)
                 .onRequest(Position.CALL) { r, _ -> r.also { timeline.add("CALL.onRequest") } }
                 .onResponse(Position.CALL) { resp, _ -> resp.also { timeline.add("CALL.onResponse") } }
                 .onRequest(Position.ATTEMPT) { r, c ->
@@ -1548,7 +1549,7 @@ class EngineTest {
                 .onResponse(Position.ATTEMPT) { resp, c ->
                     resp.also { timeline.add("ATTEMPT.onResponse:hop=${c.hop}:attempt=${c.attempt}") }
                 }
-                .install(Auth.builder().authenticator(recAuth).defaultSecurity(SecurityRequirement.of("rec")).build())
+                .install(Auth.builder().addAuthenticator(recAuth).defaultSecurity(SecurityRequirement.of("rec")).build())
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
@@ -1589,7 +1590,7 @@ class EngineTest {
         }
 
     private fun redirect302Transport(async: Boolean): FakeHttpTransport =
-        FakeHttpTransport(asyncMode = async)
+        FakeHttpTransport(nonBlocking = async)
             .enqueueSync { req, _ ->
                 Response.builder()
                     .request(req)
@@ -1601,7 +1602,7 @@ class EngineTest {
             .enqueueSync { req, _ -> okResponse(req) }
 
     private fun retry503Transport(async: Boolean): FakeHttpTransport =
-        FakeHttpTransport(asyncMode = async)
+        FakeHttpTransport(nonBlocking = async)
             .enqueueSync { req, _ ->
                 Response.builder()
                     .request(req)
@@ -1624,7 +1625,7 @@ class EngineTest {
 
     private class TimelineSlf4jLogger(
         private val timeline: MutableList<String>,
-        private val delegate: FakeSlf4jLogger = FakeSlf4jLogger(),
+        private val delegate: RecordingSlf4jLogger = RecordingSlf4jLogger(),
     ) : Logger by delegate {
         override fun atInfo(): LoggingEventBuilder = atLevel(Level.INFO)
 
@@ -1735,19 +1736,19 @@ class EngineTest {
             val transport = scriptedSlotTransport(mode, ioPool, body503, body302, body200)
             val pipeline =
                 HttpPipeline.builder(transport)
-                    .clock(FixedClock())
+                    .clock(ManualClock())
                     .executor(executor)
                     .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build())
                     .install(
                         Auth.builder()
-                            .authenticator(stampBearerAuth())
+                            .addAuthenticator(stampBearerAuth())
                             .defaultSecurity(SecurityRequirement.of("b"))
                             .build(),
                     )
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.HEADERS)
-                            .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                            .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                             .build(),
                     )
                     .onRequest(Position.CALL) { req, _ ->
@@ -1805,7 +1806,7 @@ class EngineTest {
         }
         return when (mode) {
             "blocking" -> HttpTransport { req, _ -> respond(req) }
-            "async-inline" -> FakeHttpTransport(asyncMode = true).respond { req, _ -> respond(req) }
+            "async-inline" -> FakeHttpTransport(nonBlocking = true).respond { req, _ -> respond(req) }
             else ->
                 object : HttpTransport {
                     override fun execute(
@@ -1842,7 +1843,7 @@ class EngineTest {
         for (async in listOf(false, true)) {
             val count = AtomicInteger(0)
             val transport =
-                FakeHttpTransport(asyncMode = true).respond { req, _ ->
+                FakeHttpTransport(nonBlocking = true).respond { req, _ ->
                     if (count.incrementAndGet() <= TEN_THOUSAND_CALLS) {
                         Response.builder()
                             .request(req)
@@ -1861,7 +1862,7 @@ class EngineTest {
             sendViaDriver(pipeline, sampleReq, async).use { assertEquals(Status.OK, it.status) }
             assertEquals(TEN_THOUSAND_CALLS + 1, count.get(), "async=$async must run all 10,001 attempts")
         }
-        val clock = FixedClock()
+        val clock = ManualClock()
         val p1ns =
             HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
                 .clock(clock)
@@ -1932,7 +1933,7 @@ class EngineTest {
             "authenticator" ->
                 builder.install(
                     Auth.builder()
-                        .authenticator(
+                        .addAuthenticator(
                             object : Authenticator {
                                 override val scheme: String = "boom"
 
@@ -1949,9 +1950,9 @@ class EngineTest {
             "redirectPredicate" ->
                 builder.install(Redirect.builder().shouldRedirect { throwExpected(expected) }.build())
             "retryPredicate" ->
-                builder.install(Retry.builder().shouldRetry { throwExpected(expected) }.build())
+                builder.install(Retry.builder().retryPredicate { throwExpected(expected) }.build())
             "retryDelay" ->
-                builder.install(Retry.builder().delay { throwExpected(expected) }.build())
+                builder.install(Retry.builder().delayStrategy { throwExpected(expected) }.build())
         }
     }
 
@@ -1964,7 +1965,7 @@ class EngineTest {
             object : Clock {
                 override fun now(): Instant = Instant.EPOCH
 
-                override fun monotonic(): Long = 0L
+                override fun nanoTime(): Long = 0L
 
                 override fun sleep(duration: Duration) {
                     throw InterruptedException("interrupted-during-sync-backoff")
@@ -2005,13 +2006,13 @@ class EngineTest {
     @Test
     fun `rejected resumption with real Retry cancels call before unwinding so no retry or backoff follows`() {
         val ctxLocal = ThreadLocal<String?>()
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val stage = CompletableFuture<Response>()
         val attempts = AtomicInteger(0)
         val probe = RejectionProbe(ctxLocal)
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                 attempts.incrementAndGet()
                 stage
             }
@@ -2020,8 +2021,8 @@ class EngineTest {
                 .clock(clock)
                 .executor(rejectSecondExecutor())
                 .scheduler(scheduler)
-                .propagate(threadLocalPropagator(ctxLocal))
-                .eventSink(probe.sink)
+                .addContextPropagator(threadLocalPropagator(ctxLocal))
+                .addEventSink(probe.sink)
                 .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(1)).build())
                 .onFailure(Position.CALL) { err, _ ->
                     probe.failureHookCtx.set(ctxLocal.get())
@@ -2062,7 +2063,7 @@ class EngineTest {
         // call with what it threw; the task it runs then finds the resumption claimed, so the call is
         // not resumed a second time and the carried response is not closed again.
         val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val kept = AtomicReference<Runnable>()
         val submits = AtomicInteger(0)
         val thrown = IllegalStateException("took the resumption, then failed")
@@ -2156,7 +2157,7 @@ class EngineTest {
                 .body(body)
                 .build()
         }
-        val transport = FakeHttpTransport(asyncMode = true)
+        val transport = FakeHttpTransport(nonBlocking = true)
         transport.enqueueHandler { _, _ ->
             attempts.incrementAndGet()
             CompletableFuture.completedFuture(response(Status.SERVICE_UNAVAILABLE))
@@ -2179,7 +2180,7 @@ class EngineTest {
                     throw thrown
                 }
             }
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val probe = RejectionProbe(ThreadLocal())
         val pipeline =
@@ -2189,7 +2190,7 @@ class EngineTest {
                 .executor(executor)
                 .clock(clock)
                 .scheduler(scheduler)
-                .eventSink(probe.sink)
+                .addEventSink(probe.sink)
                 .build()
 
         val sent = runCatching { pipeline.sendAsync(sampleReq) }
@@ -2230,7 +2231,7 @@ class EngineTest {
         try {
             repeat(THOUSAND_RACES) { race ->
                 val stage = CompletableFuture<Response>()
-                val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
                 val ran = CountDownLatch(1)
                 val taskFailure = AtomicReference<Throwable>()
                 val submits = AtomicInteger(0)
@@ -2308,7 +2309,7 @@ class EngineTest {
     }
 
     @Test
-    fun `async cancel with ThrowOnHttpError, Auth, and Logging aborts wire, closes late body, and ends spans`() {
+    fun `async cancel with HttpErrorMapping, Auth, and Logging aborts wire, closes late body, and ends spans`() {
         Io.installProvider(OkioIoProvider)
         verifyStalledOkHttpCancelEndsSpansAndAborts()
         verifyLateAsyncResponseClosesBodyAndEndsSpans()
@@ -2353,8 +2354,8 @@ class EngineTest {
         val stage = CompletableFuture<Response>()
         val seenKey = AtomicReference<String?>()
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
-                seenKey.set(req.headers.get(HttpHeaderName.fromString("X-Api-Key")))
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { req, _ ->
+                seenKey.set(req.headers.get(HttpHeaderName.of("X-Api-Key")))
                 entered.countDown()
                 stage
             }
@@ -2381,22 +2382,22 @@ class EngineTest {
         pool: Executor,
         tracer: Tracer,
     ): HttpPipeline {
-        val keyHeader = HttpHeaderName.fromString("X-Api-Key")
+        val keyHeader = HttpHeaderName.of("X-Api-Key")
         val auth =
             Auth.builder()
-                .authenticator(ApiKeyAuthenticator.header("k", keyHeader, "k-235"))
+                .addAuthenticator(ApiKeyAuthenticator.header("k", keyHeader, "k-235"))
                 .defaultSecurity(SecurityRequirement.of("k"))
                 .build()
         val logging =
             Logging.builder()
                 .level(HttpLogLevel.HEADERS)
-                .tracer(tracer)
-                .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                 .build()
         return HttpPipeline.builder(transport)
             .executor(pool)
-            .install(ThrowOnHttpError.create())
+            .install(HttpErrorMapping.INSTANCE)
             .install(auth)
+            .install(Tracing.create(tracer))
             .install(logging)
             .build()
     }
@@ -2462,8 +2463,8 @@ class EngineTest {
         val callSpan = tracer.spans.single { "http.request.method" !in it.attributes }
         val attemptSpan = tracer.spans.single { it.attributes["http.request.method"] == method }
         assertEquals(2, tracer.spans.size, "expected exactly call and attempt spans")
-        assertTrue(attemptSpan.endedLatch.await(5, TimeUnit.SECONDS), "attempt span must end after cancel")
-        assertTrue(callSpan.endedLatch.await(5, TimeUnit.SECONDS), "call span must end after cancel")
+        assertTrue(attemptSpan.endLatch.await(5, TimeUnit.SECONDS), "attempt span must end after cancel")
+        assertTrue(callSpan.endLatch.await(5, TimeUnit.SECONDS), "call span must end after cancel")
         assertSame(callSpan, attemptSpan.parentAtStart, "attempt span must be a child of call span")
     }
 

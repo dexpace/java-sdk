@@ -22,9 +22,9 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FutureSender
-import org.dexpace.sdk.io.OkioIoProvider
-import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
+import org.dexpace.sdk.core.testing.StubAsyncSender
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -72,7 +72,7 @@ class NettyTest {
     }
 
     @Test
-    fun `sendNetty bridges Sender sendAsync onto Netty promise on promiseExecutor`() {
+    fun `sendNettyFuture bridges Sender sendAsync onto Netty promise on promiseExecutor`() {
         val seenWorker = AtomicReference<String?>()
         val sender =
             Sender { request, _ ->
@@ -81,43 +81,43 @@ class NettyTest {
             }
         val listenerInEventLoop = AtomicBoolean(false)
         val listenerDone = CountDownLatch(1)
-        val future = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+        val future = sender.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         future.addListener {
             listenerInEventLoop.set(promiseExecutor.inEventLoop())
             listenerDone.countDown()
         }
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertTrue(listenerDone.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertTrue(future.isSuccess)
+        assertTrue(future.isSuccessful)
         future.now.use { assertEquals(200, it.status.code) }
         assertEquals("netty-sdk-worker", seenWorker.get())
         assertTrue(listenerInEventLoop.get(), "Netty listeners must fire on promiseExecutor")
     }
 
     @Test
-    fun `sendNetty uses sender executor when explicit executor is null`() {
+    fun `sendNettyFuture uses sender executor when explicit executor is null`() {
         val transport = FakeHttpTransport()
         transport.respond { request, _ -> mockResponse(request, 201) }
         val pipeline = HttpPipeline.builder(transport).executor(workerExecutor).build()
-        val future = pipeline.sendNetty(getRequest(), promiseExecutor)
+        val future = pipeline.sendNettyFuture(getRequest(), promiseExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertTrue(future.isSuccess)
+        assertTrue(future.isSuccessful)
         future.now.use { assertEquals(201, it.status.code) }
     }
 
     @Test
-    fun `sendNetty fails synchronously with IllegalStateException when no executor is configured`() {
+    fun `sendNettyFuture fails synchronously with IllegalStateException when no executor is configured`() {
         val transport = FakeHttpTransport()
         transport.respond { request, _ -> mockResponse(request, 200) }
         val pipeline = HttpPipeline.builder(transport).build()
         assertFailsWith<IllegalStateException> {
-            pipeline.sendNetty(getRequest(), promiseExecutor)
+            pipeline.sendNettyFuture(getRequest(), promiseExecutor)
         }
-        assertEquals(0, transport.callCount, "missing executor must fail before reaching transport")
+        assertEquals(0, transport.requestCount, "missing executor must fail before reaching transport")
     }
 
     @Test
-    fun `Netty EventExecutor is rejected synchronously by sendAsync and sendNetty`() {
+    fun `Netty EventExecutor is rejected synchronously by sendAsync and sendNettyFuture`() {
         val transport = FakeHttpTransport()
         transport.respond { request, _ -> mockResponse(request, 200) }
         val pipeline = HttpPipeline.builder(transport).build()
@@ -125,7 +125,7 @@ class NettyTest {
             pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, promiseExecutor)
         }
         assertFailsWith<IllegalStateException> {
-            pipeline.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, promiseExecutor)
+            pipeline.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, promiseExecutor)
         }
         val group = DefaultEventExecutorGroup(1)
         try {
@@ -133,16 +133,16 @@ class NettyTest {
                 pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, group)
             }
             assertFailsWith<IllegalStateException> {
-                pipeline.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, group)
+                pipeline.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, group)
             }
         } finally {
             group.shutdownGracefully(0, 0, TimeUnit.SECONDS).await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
-        assertEquals(0, transport.callCount, "rejected event-loop executor must never hit transport")
+        assertEquals(0, transport.requestCount, "rejected event-loop executor must never hit transport")
     }
 
     @Test
-    fun `sendNetty forwards RequestOptions unchanged`() {
+    fun `sendNettyFuture forwards RequestOptions unchanged`() {
         val seen = AtomicReference<RequestOptions?>()
         val sender =
             Sender { request, options ->
@@ -150,36 +150,36 @@ class NettyTest {
                 mockResponse(request, 200)
             }
         val options = RequestOptions.builder().maxRetries(0).timeout(Duration.ofSeconds(5)).build()
-        val future = sender.sendNetty(getRequest(), promiseExecutor, options, workerExecutor)
+        val future = sender.sendNettyFuture(getRequest(), promiseExecutor, options, workerExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         future.now.close()
         assertEquals(options, seen.get())
     }
 
     @Test
-    fun `sendNetty unwraps CompletionException into original failure`() {
+    fun `sendNettyFuture unwraps CompletionException into original failure`() {
         val sentinel = IOException("net")
         val sender =
-            FutureSender {
+            StubAsyncSender {
                 CompletableFuture<Response>().apply {
                     completeExceptionally(
                         CompletionException(sentinel),
                     )
                 }
             }
-        val future = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+        val future = sender.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertFalse(future.isSuccess)
+        assertFalse(future.isSuccessful)
         assertSame(sentinel, future.cause())
     }
 
     @Test
     fun `cancelling Netty future aborts the call at the wire`() {
-        WireCancelProbeServer(headersHoldMs = 10_000L).use { probe ->
+        DelayedHeadersTestServer(headersHoldMs = 10_000L).use { probe ->
             OkHttpTransport.builder().build().use { transport ->
                 val pipeline = HttpPipeline.builder(transport).executor(workerExecutor).build()
                 val request = Request.builder().method(Method.GET).url(probe.url("/netty-cancel")).build()
-                val nettyFuture = pipeline.sendNetty(request, promiseExecutor)
+                val nettyFuture = pipeline.sendNettyFuture(request, promiseExecutor)
                 assertTrue(
                     probe.awaitRequestArrived(FAILSAFE_TIMEOUT_SECONDS * 1_000L),
                     "request must reach probe server",
@@ -200,8 +200,8 @@ class NettyTest {
     @Test
     fun `cancelling underlying future cancels Netty promise`() {
         val sourceFuture = CompletableFuture<Response>()
-        val sender = FutureSender { sourceFuture }
-        val nettyFuture = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+        val sender = StubAsyncSender { sourceFuture }
+        val nettyFuture = sender.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         sourceFuture.cancel(true)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertTrue(nettyFuture.isCancelled, "cancelling underlying future must cancel Netty promise")
@@ -213,7 +213,7 @@ class NettyTest {
         // with a message naming that, rather than succeeding with null.
         val sourceFuture = CompletableFuture<Response>()
         val nettyFuture =
-            FutureSender { sourceFuture }.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+            StubAsyncSender { sourceFuture }.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         sourceFuture.complete(null)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         val cause = assertIs<IllegalStateException>(nettyFuture.cause())
@@ -261,7 +261,7 @@ class NettyTest {
                         req
                     }
                     .build()
-            val future = pipeline.sendNetty(getRequest(), promiseExecutor)
+            val future = pipeline.sendNettyFuture(getRequest(), promiseExecutor)
             assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             future.now.close()
             assertEquals("netty-propagator-test", seenInHook.get())
@@ -276,8 +276,8 @@ class NettyTest {
         val sourceFuture = CompletableFuture<Response>()
         val body = CloseCountingResponseBody.ofText("netty-race")
         val response = responseWithBody(getRequest(), body)
-        val sender = FutureSender { sourceFuture }
-        val nettyFuture = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+        val sender = StubAsyncSender { sourceFuture }
+        val nettyFuture = sender.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
 
         val barrier = CyclicBarrier(2)
         val completeTask =
@@ -302,7 +302,7 @@ class NettyTest {
         assertTrue(promiseExecutor.submit {}.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
 
         var deliveredClosedPrematurely = false
-        if (nettyFuture.isSuccess) {
+        if (nettyFuture.isSuccessful) {
             val delivered = nettyFuture.now
             if (body.closeCount != 0) {
                 deliveredClosedPrematurely = true

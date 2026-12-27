@@ -56,7 +56,7 @@ The layer is split into the following sub-packages:
 |---------------------------|---------------------------------------------------------------------------------------|
 | `http.request`            | `Request`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `RequestOptions`, `AttributeKey`, `Method` |
 | `http.response`           | `Response`, `ResponseBody`, `Status`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `ResponseExtensions` |
-| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `DeadlineExceededException`, `HttpExceptionFactory`, `Retryable` |
+| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `DeadlineExceededException`, `HttpExceptionFactory`, `RetryClassifiable` |
 | `http.common`             | `Headers`, `HttpHeaderName`, `QueryParams`, `MediaType`, `CommonMediaTypes`, `Protocol`, `HttpRange`, `ETag`, `RequestConditions` |
 
 The transport SPI (`HttpTransport`), the per-call handle (`Call`), failure classification
@@ -289,7 +289,7 @@ on whether a code is one the SDK recognizes.
 The SDK ships a typed exception hierarchy under `org.dexpace.sdk.core.http.response.exception`.
 The shape mirrors `gax`'s `ApiException` taxonomy translated to HTTP terms: one base class plus
 one concrete subclass per canonical status code. The base class derives its retryable flag
-from a single source of truth and exposes it through the `Retryable` interface, so a downstream
+from a single source of truth and exposes it through the `RetryClassifiable` interface, so a downstream
 retry policy can read `(t as? Retryable)?.isRetryable` instead of maintaining a parallel
 predicate map or matching concrete exception types.
 
@@ -316,7 +316,7 @@ abstract class HttpException(
 `isRetryable` is a `val` **derived** at construction from `RetryUtils.isRetryable(status.code)`,
 not hardcoded per subclass and not a constructor parameter. This guarantees the baked flag
 can never disagree with the live retry policy: 408 / 429 and the 5xx range except 501 and 505
-are retryable, everything else is not. It satisfies the `Retryable` interface (shared with
+are retryable, everything else is not. It satisfies the `RetryClassifiable` interface (shared with
 `NetworkException`), which is what the `Retry` plugin keys off.
 
 `value` is a slot for a deserialized error payload, left `null` here — `sdk-core` does not
@@ -379,7 +379,7 @@ policy's call, not this class's.
 
 `DeadlineExceededException` is thrown when a call's overall `RequestOptions.timeout` deadline
 expires before final response headers arrive. It extends `IOException` directly and implements
-`Retryable` with `isRetryable = false` — retrying after the whole-call deadline has expired is
+`RetryClassifiable` with `isRetryable = false` — retrying after the whole-call deadline has expired is
 pointless. By contrast, an individual `RequestOptions.attemptTimeout` expiring while call time
 remains surfaces as a retryable `NetworkException`.
 
@@ -401,20 +401,20 @@ if (response.status.isError) {
 }
 ```
 
-In a pipeline, install the `ThrowOnHttpError` plugin (`org.dexpace.sdk.core.http.pipeline.plugins`):
+In a pipeline, install the `HttpErrorMapping` plugin (`org.dexpace.sdk.core.http.pipeline.plugins`):
 
 ```kotlin
 val pipeline = HttpPipeline.builder(transport)
-    .install(ThrowOnHttpError.create())
+    .install(HttpErrorMapping.INSTANCE)
     .build()
 ```
 
-`ThrowOnHttpError` runs at `Position.CALL` `onResponse` (outside `Redirect` and `Retry`), so it
+`HttpErrorMapping` runs at `Position.CALL` `onResponse` (outside `Redirect` and `Retry`), so it
 inspects only the final response and delegates to `response.throwOnError()`. Non-error responses
 (1xx, 2xx, and unfollowed 3xx such as 304) pass through untouched; 4xx/5xx responses buffer up to
 1 MiB of the error body into a replayable copy, close the original transport body, and throw the
 mapped `HttpException`. `HttpPipeline.builder(transport)` does **not** install
-`ThrowOnHttpError` by default.
+`HttpErrorMapping` by default.
 
 ---
 
@@ -637,7 +637,7 @@ fun interface HttpTransport : AutoCloseable {
     and `true` otherwise (`TRANSPORT-38`). Transports override it to also refuse unsupported
     schemes, malformed hosts, or out-of-range ports before dispatch.
   - Transports call `TransportFailures.checkBeforeSend(call)` before sending, bound
-    time-to-headers by `call.remaining()`, register cancellation hooks with `call.onAbort(...)`,
+    time-to-headers by `call.remainingTime()`, register cancellation hooks with `call.onAbort(...)`,
     and classify failures through `TransportFailures.classify(error, call)` and
     `TransportFailures.interrupted(error, call)`. An `executeAsync` calls
     `TransportFailures.checkBeforeSendAsync(call)` and completes its stage with failures
@@ -700,13 +700,13 @@ for SSE / long-lived streams).
 
 ## Operation Input Projection
 
-`OperationParams` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service
+`OperationRequest` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service
 implements once per operation to declare where each typed input belongs on the wire — **path**,
 **query**, **header**, or **body** — so generated code (and typed pagination) never splices a
 URL string.
 
 ```kotlin
-interface OperationParams {
+interface OperationRequest {
     val method: Method
     val pathTemplate: String                 // "/pets/{petId}"; leading "/" optional
     val operationName: String?               // passed via RequestOptions.operationName; default null
@@ -747,7 +747,7 @@ runtime reads it for call spans and `CoreEvents` payloads. Execution stays the p
 via `Sender.send` / `Sender.sendAsync`.
 
 ```kotlin
-class ListPets(private val limit: Int?) : OperationParams {
+class ListPets(private val limit: Int?) : OperationRequest {
     override val method = Method.GET
     override val pathTemplate = "/pets"
     override val operationName = "ListPets"
@@ -853,7 +853,7 @@ manipulation.**
   transport boundary for no functional gain today.
 
 Path-template *substitution* (`/pets/{id}` + values → an encoded path) lands minimally with the
-`OperationParams` SPI — see "Operation Input Projection" above. What remains **deferred** is a
+`OperationRequest` SPI — see "Operation Input Projection" above. What remains **deferred** is a
 *structured* URL model: a deconstructed `Url` value object and/or a move from `java.net.URL` to
 `java.net.URI`. `URI` gives DNS-free equality natively (no `toExternalForm()` workaround) and
 exposes the raw query and path, but parses more strictly and touches every transport boundary. The
@@ -947,7 +947,7 @@ val updated = headers.newBuilder()
 | `Method.kt`                    | `http.request`            | public     | HTTP method enum                                     |
 | `Response.kt`                  | `http.response`           | public     | Immutable response data class + `Response.Builder`   |
 | `ResponseBody.kt`              | `http.response`           | public     | Abstract response body over `BufferedSource`         |
-| `ResponseExtensions.kt`        | `http.response`           | public     | `throwOnError`, `deserialize`, `buffered`, `peek`, `bodyAs` |
+| `ResponseExtensions.kt`        | `http.response`           | public     | `throwOnError`, `deserialize`, `buffer`, `peek`, `deserializeBodyOrNull` |
 | `Status.kt`                    | `http.response`           | public     | Total HTTP status type (class) with `isError`        |
 | `HttpException.kt`             | `http.response.exception` | public     | Abstract base for typed HTTP exceptions              |
 | `HttpExceptions.kt`            | `http.response.exception` | public     | One concrete subclass per canonical status           |
@@ -960,8 +960,8 @@ val updated = headers.newBuilder()
 | `MediaType.kt`                 | `http.common`             | public     | Parsed MIME type with charset extraction             |
 | `CommonMediaTypes.kt`          | `http.common`             | public     | Media type constants                                 |
 | `Protocol.kt`                  | `http.common`             | public     | HTTP protocol version enum                           |
-| `OperationParams.kt`           | `operation`               | public     | SPI: project operation inputs → `Request`            |
-| `OperationRequestAssembler.kt` | `operation`               | internal   | Assembles a `Request` from an `OperationParams`      |
+| `OperationRequest.kt`           | `operation`               | public     | SPI: project operation inputs → `Request`            |
+| `OperationRequestAssembler.kt` | `operation`               | internal   | Assembles a `Request` from an `OperationRequest`      |
 | `HttpTransport.kt`             | `client`                  | public     | Low-level single-exchange transport SPI              |
 | `Sender.kt`                    | `client`                  | public     | Caller-facing sync/async send seam                   |
 | `Call.kt`                      | `client`                  | public     | Per-call state passed to hooks, auth, and transports |

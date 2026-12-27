@@ -66,7 +66,7 @@ class DispatchTest {
         try {
             val recorded = CopyOnWriteArrayList<Thread>()
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { req, _ ->
                     val stage = CompletableFuture<Response>()
                     transportPool.execute { stage.complete(TestExecutors.okResponse(req)) }
                     stage
@@ -121,7 +121,7 @@ class DispatchTest {
         try {
             val sawInsideExecute = CopyOnWriteArrayList<Boolean>()
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { req, _ ->
                     val stage = CompletableFuture<Response>()
                     transportPool.execute {
                         // Complete only once the engine waits on the stage: one already done when the
@@ -211,7 +211,7 @@ class DispatchTest {
         try {
             val hookThread = AtomicReference<String>()
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                     val stage = CompletableFuture<Response>()
                     transportPool.execute { stage.completeExceptionally(IOException("boom")) }
                     stage
@@ -242,7 +242,7 @@ class DispatchTest {
         recorded: MutableList<String>,
     ): HttpPipeline {
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { req, _ ->
                 val stage = CompletableFuture<Response>()
                 transportPool.execute { stage.complete(TestExecutors.okResponse(req)) }
                 stage
@@ -251,7 +251,7 @@ class DispatchTest {
             .remove(Retry.ID)
             .executor(pool)
             .scheduler(scheduler)
-            .eventSink(
+            .addEventSink(
                 object : EventSink {
                     override fun observes(definition: EventDefinition<*>): Boolean = true
 

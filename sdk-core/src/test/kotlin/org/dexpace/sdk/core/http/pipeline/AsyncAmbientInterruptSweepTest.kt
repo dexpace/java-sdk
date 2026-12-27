@@ -47,9 +47,9 @@ import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.Serializer
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -136,7 +136,7 @@ class AsyncAmbientInterruptSweepTest {
         }
         val withSinkAndTimeout =
             HttpPipeline.emptyBuilder(transport)
-                .eventSink(noopSink())
+                .addEventSink(noopSink())
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
         awaitResponse(withSinkAndTimeout.sendAsync(request("/fp2"), opts, exec)).use {
@@ -153,7 +153,7 @@ class AsyncAmbientInterruptSweepTest {
                 TestExecutors.okResponse(req)
             }
         assertAsyncAuthOk(
-            ApiKeyAuthenticator.header("k", HttpHeaderName.fromString("X-Api-Key"), "v"),
+            ApiKeyAuthenticator.header("k", HttpHeaderName.of("X-Api-Key"), "v"),
             okTransport,
             exec,
         )
@@ -171,7 +171,7 @@ class AsyncAmbientInterruptSweepTest {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(authenticator)
+                        .addAuthenticator(authenticator)
                         .defaultSecurity(SecurityRequirement.of(authenticator.scheme))
                         .build(),
                 )
@@ -194,7 +194,7 @@ class AsyncAmbientInterruptSweepTest {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(bearer)
+                        .addAuthenticator(bearer)
                         .defaultSecurity(SecurityRequirement.of("bearer"))
                         .build(),
                 )
@@ -241,7 +241,7 @@ class AsyncAmbientInterruptSweepTest {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(challengeAuth)
+                        .addAuthenticator(challengeAuth)
                         .defaultSecurity(SecurityRequirement.of("custom"))
                         .build(),
                 )
@@ -350,7 +350,7 @@ class AsyncAmbientInterruptSweepTest {
         assertEquals(3, zeroAttempts.get())
 
         // With scheduler: non-zero backoff uses DelayLeaf and survives ambient executor interrupts.
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val schedAttempts = AtomicInteger(0)
         val schedTransport =
@@ -379,7 +379,7 @@ class AsyncAmbientInterruptSweepTest {
     @Test
     fun `nested asTransport with mismatched clocks honors live timeout without false DeadlineExceededException`() {
         for (outerFixed in listOf(true, false)) {
-            val fixed = FixedClock()
+            val fixed = ManualClock()
             val outerClock: Clock = if (outerFixed) fixed else Clock.SYSTEM
             val innerClock: Clock = if (outerFixed) Clock.SYSTEM else fixed
             val leaf =
@@ -389,7 +389,7 @@ class AsyncAmbientInterruptSweepTest {
                         call: Call,
                     ): Response {
                         TransportFailures.checkBeforeSend(call)
-                        val rem = call.remaining()
+                        val rem = call.remainingTime()
                         assertNotNull(rem, "outerFixed=$outerFixed: nested call must see parent timeout")
                         assertTrue(rem > Duration.ofSeconds(1), "outerFixed=$outerFixed: remaining was $rem")
                         return TestExecutors.okResponse(request)
@@ -400,7 +400,7 @@ class AsyncAmbientInterruptSweepTest {
                         call: Call,
                     ): CompletionStage<Response> {
                         TransportFailures.checkBeforeSendAsync(call)
-                        val rem = call.remaining()
+                        val rem = call.remainingTime()
                         assertNotNull(rem, "outerFixed=$outerFixed: async nested call must see parent timeout")
                         assertTrue(rem > Duration.ofSeconds(1), "outerFixed=$outerFixed: async remaining was $rem")
                         return CompletableFuture.completedFuture(TestExecutors.okResponse(request))
@@ -420,7 +420,7 @@ class AsyncAmbientInterruptSweepTest {
 
     @Test
     fun `nested asTransport with mismatched clocks fails with DeadlineExceededException when outer expires`() {
-        val outerFixed = FixedClock()
+        val outerFixed = ManualClock()
         val leafBlocking =
             HttpTransport { req, call ->
                 outerFixed.advance(Duration.ofSeconds(6))
@@ -436,7 +436,7 @@ class AsyncAmbientInterruptSweepTest {
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
         assertFailsWith<DeadlineExceededException> { outerBlocking.send(request("/exp-sync"), opts) }
 
-        val outerFixedAsync = FixedClock()
+        val outerFixedAsync = ManualClock()
         val leafAsync =
             object : HttpTransport {
                 override fun execute(
@@ -465,8 +465,8 @@ class AsyncAmbientInterruptSweepTest {
     }
 
     @Test
-    fun `nested asTransport with outer Clock_SYSTEM and inner FixedClock expires cleanly`() {
-        val innerFixed = FixedClock()
+    fun `nested asTransport with outer Clock_SYSTEM and inner ManualClock expires cleanly`() {
+        val innerFixed = ManualClock()
         val leaf =
             HttpTransport { req, call ->
                 Thread.sleep(25L)
@@ -482,10 +482,10 @@ class AsyncAmbientInterruptSweepTest {
         }
     }
 
-    // ---- sendFastPath2 parity: onCallFinish throw closes response & failure refuses late abort hooks ----
+    // ---- sendDirectWithCall parity: onCallFinish throw closes response & failure refuses late abort hooks ----
 
     @Test
-    fun `sendFastPath2 closes delivered response if onCallFinish throws and refuses late abort hooks on failure`() {
+    fun `sendDirectWithCall closes delivered response if onCallFinish throws and refuses late abort hooks on failure`() {
         val body = CloseCountingResponseBody.ofText("fp2")
         val vmError = StackOverflowError("sink-oom-sim")
         val sink =
@@ -501,10 +501,10 @@ class AsyncAmbientInterruptSweepTest {
                 }
             }
         val okTransport = HttpTransport { req, _ -> statusResponse(req, Status.OK, body = body) }
-        val okPipeline = HttpPipeline.emptyBuilder(okTransport).eventSink(sink).build()
+        val okPipeline = HttpPipeline.emptyBuilder(okTransport).addEventSink(sink).build()
         val thrown = assertFailsWith<StackOverflowError> { okPipeline.send(request("/fp2-finish")) }
         assertSame(vmError, thrown)
-        assertEquals(1, body.closeCount, "sendFastPath2 must close delivered Response when onCallFinish throws")
+        assertEquals(1, body.closeCount, "sendDirectWithCall must close delivered Response when onCallFinish throws")
 
         val capturedCall = AtomicReference<Call?>()
         val failingTransport =
@@ -512,11 +512,11 @@ class AsyncAmbientInterruptSweepTest {
                 capturedCall.set(call)
                 throw IOException("boom")
             }
-        val failPipeline = HttpPipeline.emptyBuilder(failingTransport).eventSink(noopSink()).build()
+        val failPipeline = HttpPipeline.emptyBuilder(failingTransport).addEventSink(noopSink()).build()
         assertFailsWith<IOException> { failPipeline.send(request("/fp2-fail")) }
         val lateHookRuns = AtomicInteger(0)
         capturedCall.get()!!.onAbort { lateHookRuns.incrementAndGet() }
-        assertEquals(1, lateHookRuns.get(), "sendFastPath2 failure path must refuse late abort hooks")
+        assertEquals(1, lateHookRuns.get(), "sendDirectWithCall failure path must refuse late abort hooks")
     }
 
     // ---- Error-exit closeSuppressing & VirtualMachineError promotion ----
@@ -543,7 +543,7 @@ class AsyncAmbientInterruptSweepTest {
                 .onResponse(Position.CALL) { _, _ -> throw primary }
                 .build()
         val thrown = assertFailsWith<Throwable> { pipeline.send(request("/hook-close")) }
-        assertCloseSuppressionOutcome(thrown, primary, closeErr, vmCloseError, "Engine.runPositionWithAfter")
+        assertCloseSuppressionOutcome(thrown, primary, closeErr, vmCloseError, "Engine.runPositionWithPostHooks")
     }
 
     private fun assertRedirectCloseSuppression(vmCloseError: Boolean) {
@@ -678,9 +678,9 @@ class AsyncAmbientInterruptSweepTest {
 
     @Test
     fun `cross-clock withEarliestDeadline distinguishes call vs attempt deadlines accurately`() {
-        val outerClock = FixedClock()
-        val innerClock = FixedClock()
-        // Offset innerClock far ahead of outerClock (mimicking Clock.SYSTEM vs FixedClock(0)).
+        val outerClock = ManualClock()
+        val innerClock = ManualClock()
+        // Offset innerClock far ahead of outerClock (mimicking Clock.SYSTEM vs ManualClock(0)).
         innerClock.advance(Duration.ofHours(24))
 
         val opts =
@@ -695,7 +695,7 @@ class AsyncAmbientInterruptSweepTest {
         inner.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertTrue(isCall, "call deadline alone must report isCallDeadline=true")
-            assertEquals(Duration.ofSeconds(60).toNanos(), remainingOnClock(deadline, ownerClock.monotonic()))
+            assertEquals(Duration.ofSeconds(60).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
         // Start shorter attempt deadline (2s < 60s): attempt deadline wins
@@ -703,20 +703,20 @@ class AsyncAmbientInterruptSweepTest {
         inner.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertFalse(isCall, "shorter attempt deadline must report isCallDeadline=false")
-            assertEquals(Duration.ofSeconds(2).toNanos(), remainingOnClock(deadline, ownerClock.monotonic()))
+            assertEquals(Duration.ofSeconds(2).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
-        // Live Clock.SYSTEM inner vs FixedClock(0) outer: zero drift via withEarliestDeadline
+        // Live Clock.SYSTEM inner vs ManualClock(0) outer: zero drift via withEarliestDeadline
         val liveInner = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
         outer.stopAttemptDeadline()
         liveInner.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
-            assertTrue(isCall, "withEarliestDeadline must classify outer FixedClock call deadline with live inner")
+            assertTrue(isCall, "withEarliestDeadline must classify outer ManualClock call deadline with live inner")
         }
         outer.startAttemptDeadline()
         liveInner.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
-            assertFalse(isCall, "withEarliestDeadline must classify outer FixedClock attempt deadline with live inner")
+            assertFalse(isCall, "withEarliestDeadline must classify outer ManualClock attempt deadline with live inner")
         }
     }
 

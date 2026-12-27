@@ -11,13 +11,13 @@ import java.util.stream.Stream
 
 /** Fetches the first [Page], or `null` for an empty result set. */
 public fun interface FirstPageFetcher<T> {
-    public fun fetch(options: PagingOptions): Page<T>?
+    public fun fetch(options: PaginationOptions): Page<T>?
 }
 
 /** Fetches a subsequent [Page] given the link/token from the previous page, or `null` at end of stream. */
 public fun interface NextPageFetcher<T> {
     public fun fetch(
-        options: PagingOptions,
+        options: PaginationOptions,
         continuationToken: String,
     ): Page<T>?
 }
@@ -50,7 +50,7 @@ public class PagedIterable<T>
             requirePositiveMaxPages(maxPages)
         }
 
-        private fun walker(options: PagingOptions): PageWalker<T> {
+        private fun walker(options: PaginationOptions): PageWalker<T> {
             var started = false
             var previous: Page<T>? = null
             return PageWalker(
@@ -71,10 +71,10 @@ public class PagedIterable<T>
             )
         }
 
-        override fun iterator(): Iterator<T> = walker(PagingOptions()).items()
+        override fun iterator(): Iterator<T> = walker(PaginationOptions()).items()
 
         /** Sequential, ordered, unknown-size [Stream] of every item. */
-        public fun stream(): Stream<T> = walker(PagingOptions()).itemStream()
+        public fun stream(): Stream<T> = walker(PaginationOptions()).itemStream()
 
         /**
          * Auto-closing page-level view exposing each page's live [Response]. Each call returns a
@@ -82,6 +82,6 @@ public class PagedIterable<T>
          * so an early break releases the held page (see [CloseablePages]).
          */
         @JvmOverloads
-        public fun byPage(options: PagingOptions = PagingOptions()): CloseablePages<T> =
+        public fun byPage(options: PaginationOptions = PaginationOptions()): CloseablePages<T> =
             CloseablePages(walker(options).pages())
     }

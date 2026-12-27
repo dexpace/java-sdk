@@ -14,9 +14,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
 /** A call's `timeout` bounds the time it waits for an executor thread too (CALL-4, CALL-18). */
 class QueuedDeadlineTest {
     private val sampleReq = TestExecutors.sampleRequest("/queued")
-    private val clock = FixedClock()
+    private val clock = ManualClock()
     private val scheduler = ManualScheduler(clock)
     private val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
     private val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
@@ -53,7 +53,7 @@ class QueuedDeadlineTest {
             .clock(clock)
             .scheduler(scheduler)
             .executor(executor)
-            .eventSink(namingSink(events))
+            .addEventSink(namingSink(events))
             .build()
 
     @Test
@@ -74,8 +74,8 @@ class QueuedDeadlineTest {
         assertEquals(emptyList(), events.toList(), "events are raised on the call's own thread (EVT-5)")
 
         executor.runQueued()
-        assertEquals(0, transport.callCount)
-        assertEquals(listOf("CallStarted", "DeadlineExceeded", "CallFinished"), events.toList())
+        assertEquals(0, transport.requestCount)
+        assertEquals(listOf("CallStarted", "CallDeadlineExceeded", "CallFinished"), events.toList())
     }
 
     @Test
@@ -85,7 +85,7 @@ class QueuedDeadlineTest {
         assertEquals(1, scheduler.pendingCount)
         executor.runQueued()
         future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
-        assertEquals(1, transport.callCount)
+        assertEquals(1, transport.requestCount)
         assertEquals(0, scheduler.pendingCount)
     }
 
@@ -96,7 +96,7 @@ class QueuedDeadlineTest {
         future.cancel(false)
         assertEquals(0, scheduler.pendingCount)
         executor.runQueued()
-        assertEquals(0, transport.callCount)
+        assertEquals(0, transport.requestCount)
     }
 
     @Test
@@ -124,7 +124,7 @@ class QueuedDeadlineTest {
         future.runExpired()
         assertIs<DeadlineExceededException>(assertFailsWith<ExecutionException> { future.get() }.cause)
         assertEquals(0, handled.get())
-        assertEquals(listOf("CallStarted", "DeadlineExceeded", "CallFinished"), events.toList())
+        assertEquals(listOf("CallStarted", "CallDeadlineExceeded", "CallFinished"), events.toList())
     }
 
     @Test
@@ -153,7 +153,7 @@ class QueuedDeadlineTest {
         configure: (HttpPipeline.Builder) -> HttpPipeline.Builder,
     ): Call {
         val pipeline =
-            configure(HttpPipeline.builder(transport).clock(clock).scheduler(scheduler).eventSink(namingSink(events)))
+            configure(HttpPipeline.builder(transport).clock(clock).scheduler(scheduler).addEventSink(namingSink(events)))
                 .build()
         return Call(
             id = Call.nextId(),
@@ -171,7 +171,7 @@ class QueuedDeadlineTest {
         scheduler.shutdownNow()
         val future = pipeline(Executor { it.run() }).sendAsync(sampleReq, options)
         future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
-        assertEquals(1, transport.callCount)
+        assertEquals(1, transport.requestCount)
     }
 
     private fun namingSink(events: MutableList<String>): EventSink =

@@ -23,13 +23,13 @@ import kotlin.concurrent.withLock
  *
  * Uses a [ReentrantLock] so tasks may be scheduled and cancelled safely from executor threads.
  * Cancelling a returned [ScheduledFuture] immediately removes the task from [pending] so
- * [pendingCount] drops to zero. When constructed with a coupled [FixedClock], running a task
+ * [pendingCount] drops to zero. When constructed with a coupled [ManualClock], running a task
  * advances the clock to the task's due time if the clock has not reached it yet.
  */
 class ManualScheduler
     @JvmOverloads
     constructor(
-        private val clock: FixedClock? = null,
+        private val clock: ManualClock? = null,
     ) : ScheduledExecutorService {
         private val lock = ReentrantLock()
         private val pending: MutableList<ScheduledTask> = mutableListOf()
@@ -50,7 +50,7 @@ class ManualScheduler
 
         /**
          * Runs queued tasks in due-time (then FIFO) order until the queue is empty, advancing a
-         * coupled [FixedClock] to each task's due time. Bounded to prevent infinite re-schedule
+         * coupled [ManualClock] to each task's due time. Bounded to prevent infinite re-schedule
          * loops.
          */
         fun runAll() {
@@ -67,14 +67,14 @@ class ManualScheduler
         }
 
         /**
-         * Runs every queued task whose due time is at or before the coupled [FixedClock]'s current
+         * Runs every queued task whose due time is at or before the coupled [ManualClock]'s current
          * monotonic time. Returns the number of tasks executed.
          */
         fun runDue(): Int {
-            val c = requireNotNull(clock) { "runDue() requires a coupled FixedClock" }
+            val c = requireNotNull(clock) { "runDue() requires a coupled ManualClock" }
             var executed = 0
             while (true) {
-                val now = c.monotonic()
+                val now = c.nanoTime()
                 val next =
                     lock.withLock {
                         val idx = earliestDueIndexLocked()
@@ -96,7 +96,7 @@ class ManualScheduler
         }
 
         /**
-         * Runs the earliest due queued task (FIFO on ties), advancing a coupled [FixedClock] to its
+         * Runs the earliest due queued task (FIFO on ties), advancing a coupled [ManualClock] to its
          * due time if needed. Returns `true` if a task was dequeued, `false` if the queue was empty.
          */
         fun runNext(): Boolean {
@@ -126,7 +126,7 @@ class ManualScheduler
                     throw RejectedExecutionException("ManualScheduler is closed")
                 }
                 val delayNanos = unit.toNanos(delay).coerceAtLeast(0L)
-                val nowNanos = clock?.monotonic() ?: 0L
+                val nowNanos = clock?.nanoTime() ?: 0L
                 val dueNanos =
                     if (nowNanos > Long.MAX_VALUE - delayNanos) Long.MAX_VALUE else nowNanos + delayNanos
                 val task =

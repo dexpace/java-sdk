@@ -36,7 +36,7 @@ public enum class HttpLogLevel {
      * [Logging.Builder.bodyPreviewMaxBytes].
      *
      * Response bodies are observed as the caller reads them without read-ahead by default; opt-in
-     * read-ahead via [Logging.Builder.readAheadPreview] applies only to known-length non-SSE
+     * read-ahead via [Logging.Builder.enableReadAheadPreview] applies only to known-length non-SSE
      * bodies at or below the preview cap.
      */
     BODY_AND_HEADERS,

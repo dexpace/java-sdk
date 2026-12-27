@@ -25,7 +25,7 @@ import org.dexpace.sdk.core.http.response.Status;
 import org.dexpace.sdk.core.io.Io;
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody;
 import org.dexpace.sdk.core.testing.FakeHttpTransport;
-import org.dexpace.sdk.io.OkioIoProvider;
+import org.dexpace.sdk.io.okio.OkioIoProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -77,9 +77,9 @@ class RedirectJavaTest {
                 .maxHops(4)
                 .allowedMethods(EnumSet.of(Method.GET, Method.HEAD))
                 .locationHeader(HttpHeaderName.LOCATION)
-                .follow303(false)
+                .followSeeOther(false)
                 .allowSchemeDowngrade(false)
-                .shouldRedirect(predicate)
+                .redirectPredicate(predicate)
                 .build();
         assertEquals(Redirect.ID, redirect.getId());
         Redirect derived = redirect.newBuilder().maxHops(2).build();

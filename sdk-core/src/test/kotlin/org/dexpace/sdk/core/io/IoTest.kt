@@ -8,9 +8,9 @@
 package org.dexpace.sdk.core.io
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.core.testing.withIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.File
 import java.net.URL
@@ -28,9 +28,9 @@ import kotlin.test.assertTrue
 
 /**
  * Exercises [Io.installProvider] and [Io.provider] — the entry points into the SDK's global
- * IoProvider seam — and the test-fixtures [org.dexpace.sdk.core.testing.withProvider] seam.
+ * IoProvider seam — and the test-fixtures [org.dexpace.sdk.core.testing.withIoProvider] seam.
  *
- * Tests that need a scoped provider use [org.dexpace.sdk.core.testing.withProvider] (from
+ * Tests that need a scoped provider use [org.dexpace.sdk.core.testing.withIoProvider] (from
  * the test-fixtures artifact) so the overall installed provider state is restored on exit.
  */
 class IoTest {
@@ -66,19 +66,19 @@ class IoTest {
             assertFailsWith<IllegalStateException> {
                 Io.installProvider(different)
             }
-        // Message names both providers and points to withProvider() for scoped overrides.
+        // Message names both providers and points to withIoProvider() for scoped overrides.
         assertTrue(thrown.message!!.contains("already installed"))
-        assertTrue(thrown.message!!.contains("withProvider"))
+        assertTrue(thrown.message!!.contains("withIoProvider"))
         // Original provider untouched.
         assertSame(OkioIoProvider, Io.provider)
     }
 
-    // ---- org.dexpace.sdk.core.testing.withProvider seam -------------------------
+    // ---- org.dexpace.sdk.core.testing.withIoProvider seam -------------------------
 
     @Test
-    fun `testing withProvider scopes a temporary provider`() {
+    fun `testing withIoProvider scopes a temporary provider`() {
         val scoped = object : IoProvider by OkioIoProvider {}
-        withProvider(scoped) {
+        withIoProvider(scoped) {
             assertSame(scoped, Io.provider)
         }
         // After exit, the previous provider is restored.
@@ -86,10 +86,10 @@ class IoTest {
     }
 
     @Test
-    fun `testing withProvider restores previous provider when block throws`() {
+    fun `testing withIoProvider restores previous provider when block throws`() {
         val scoped = object : IoProvider by OkioIoProvider {}
         assertFailsWith<IllegalStateException> {
-            withProvider(scoped) {
+            withIoProvider(scoped) {
                 error("boom")
             }
         }
@@ -98,9 +98,9 @@ class IoTest {
     }
 
     @Test
-    fun `testing withProvider returns the block result`() {
+    fun `testing withIoProvider returns the block result`() {
         val scoped = object : IoProvider by OkioIoProvider {}
-        val result = withProvider(scoped) { 42 }
+        val result = withIoProvider(scoped) { 42 }
         assertSame(42, result)
     }
 
@@ -108,11 +108,11 @@ class IoTest {
     fun `installProvider conflict surfaces fallback descriptors when classes are anonymous`() {
         // When the qualifiedName of an installed provider's class is null (anonymous class),
         // the Elvis fallback to `existing::class` fires. Set this up by temporarily replacing
-        // OkioIoProvider with an anonymous provider via withProvider, then attempt to install
+        // OkioIoProvider with an anonymous provider via withIoProvider, then attempt to install
         // another anonymous one — the conflict throws and the message must contain both
         // class descriptors. This covers Io.installProvider's Elvis branches.
         val anon1 = object : IoProvider by OkioIoProvider {}
-        withProvider(anon1) {
+        withIoProvider(anon1) {
             val anon2 = object : IoProvider by OkioIoProvider {}
             val thrown = assertFailsWith<IllegalStateException> { Io.installProvider(anon2) }
             assertTrue(thrown.message!!.contains("already installed"))
@@ -120,12 +120,12 @@ class IoTest {
     }
 
     @Test
-    fun `testing withProvider supports nesting with restoration of outer scope`() {
+    fun `testing withIoProvider supports nesting with restoration of outer scope`() {
         val a = object : IoProvider by OkioIoProvider {}
         val b = object : IoProvider by OkioIoProvider {}
-        withProvider(a) {
+        withIoProvider(a) {
             assertSame(a, Io.provider)
-            withProvider(b) {
+            withIoProvider(b) {
                 assertSame(b, Io.provider)
             }
             // Inner exit restores `a` (not the top-level OkioIoProvider).
@@ -170,7 +170,7 @@ class IoTest {
 
     @Test
     fun `ServiceLoader discovers exactly one IoProvider on the classpath`() {
-        // sdk-io-okio3 registers OkioIoProviderLoader; with no other provider on the
+        // sdk-io-okio3 registers OkioIoServiceProvider; with no other provider on the
         // test classpath there should be exactly one candidate.
         val providers =
             ServiceLoader.load(IoProvider::class.java, IoProvider::class.java.classLoader).toList()
@@ -238,7 +238,7 @@ class IoTest {
             )
             assertEquals(
                 1,
-                candidates.count { it::class.java.name == "org.dexpace.sdk.io.OkioIoProviderLoader" },
+                candidates.count { it::class.java.name == "org.dexpace.sdk.io.okio.OkioIoServiceProvider" },
                 "the okio provider is visible via both loaders and must be de-duplicated; got $classNames",
             )
         } finally {
@@ -251,7 +251,7 @@ class IoTest {
 
     @Test
     fun `installProvider warns when replacing a resolved-and-handed-out provider`() {
-        val fake = FakeSlf4jLogger("io.test")
+        val fake = RecordingSlf4jLogger("io.test")
         val savedLogger = Io.logger
         val savedInstalled = Io.swapProvider(null)
         Io.logger = ClientLogger.forTesting(fake)
@@ -264,7 +264,7 @@ class IoTest {
             // as the auto-resolved provider (whose `underlying` is the Okio singleton).
             val explicit =
                 object : IoProvider by OkioIoProvider {
-                    override val underlying: IoProvider get() = this
+                    override val canonicalProvider: IoProvider get() = this
                 }
             Io.installProvider(explicit)
             assertSame(explicit, Io.provider, "explicit install must win over the auto-resolved provider")
@@ -288,7 +288,7 @@ class IoTest {
 
     @Test
     fun `installProvider does not warn when installing the same auto-resolved provider`() {
-        val fake = FakeSlf4jLogger("io.test")
+        val fake = RecordingSlf4jLogger("io.test")
         val savedLogger = Io.logger
         val savedInstalled = Io.swapProvider(null)
         Io.logger = ClientLogger.forTesting(fake)
@@ -308,13 +308,13 @@ class IoTest {
 
     @Test
     fun `installing OkioIoProvider after its ServiceLoader shim was resolved does not warn`() {
-        // The auto-resolved provider is the OkioIoProviderLoader shim (registered in
+        // The auto-resolved provider is the OkioIoServiceProvider shim (registered in
         // META-INF/services), which delegates to OkioIoProvider. A later explicit
         // installProvider(OkioIoProvider) is a DIFFERENT instance than the shim, but they share the
         // same `underlying` implementation — so no mixed-provider state can arise and no WARN must
         // fire (contrast the "replacing a resolved-and-handed-out provider" test, whose provider
         // overrides `underlying` to itself precisely to force the warning).
-        val fake = FakeSlf4jLogger("io.test")
+        val fake = RecordingSlf4jLogger("io.test")
         val savedLogger = Io.logger
         val savedInstalled = Io.swapProvider(null)
         Io.logger = ClientLogger.forTesting(fake)
@@ -327,7 +327,7 @@ class IoTest {
             )
             assertSame(
                 OkioIoProvider,
-                handedOut.underlying,
+                handedOut.canonicalProvider,
                 "the shim delegates to OkioIoProvider — they share the same underlying implementation",
             )
             Io.installProvider(OkioIoProvider)
@@ -347,7 +347,7 @@ class IoTest {
 
     @Test
     fun `installProvider does not warn on a first install with no prior resolution`() {
-        val fake = FakeSlf4jLogger("io.test")
+        val fake = RecordingSlf4jLogger("io.test")
         val savedLogger = Io.logger
         // swapProvider(null) clears installed + resolved + the handed-out flag; no getter is called,
         // so nothing was ever resolved.

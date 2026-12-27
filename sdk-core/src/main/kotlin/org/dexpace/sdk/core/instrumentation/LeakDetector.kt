@@ -380,7 +380,7 @@ internal object LeakDetector {
             failure: Throwable,
         ) {
             try {
-                active.logger.atWarning()
+                active.logger.atWarn()
                     .event(REAPER_FAILED_EVENT)
                     .cause(failure)
                     .log("Leak detection is off: the $THREAD_NAME reaper thread could not be started.")
@@ -409,7 +409,7 @@ internal object LeakDetector {
          * Owners call it from inside their once-only close guard, before releasing the underlying
          * handle.
          */
-        fun closed() {
+        fun markClosed() {
             if (registry.deregister(this)) {
                 clear()
             }
@@ -419,7 +419,7 @@ internal object LeakDetector {
         fun report() {
             try {
                 val hint = if (creationSite == null) CAPTURE_STACK_HINT else ""
-                settings.logger.atWarning()
+                settings.logger.atWarn()
                     .event(LEAK_EVENT)
                     .field("resource", description)
                     .cause(creationSite)

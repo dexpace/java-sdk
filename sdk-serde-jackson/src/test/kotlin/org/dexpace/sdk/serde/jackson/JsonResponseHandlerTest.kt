@@ -22,7 +22,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -125,17 +125,17 @@ class JsonResponseHandlerTest {
     }
 
     @Test
-    fun `jsonHandlerOrThrow decodes the typed value on a 2xx response`() {
+    fun `jsonSuccessHandler decodes the typed value on a 2xx response`() {
         val serde = JacksonSerde.withDefaults()
-        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val handler = jsonSuccessHandler(serde, Dto::class.java)
         val dto = handler.handle(jsonResponse("""{"name":"ok","score":1}"""))
         assertEquals(Dto("ok", 1), dto)
     }
 
     @Test
-    fun `jsonHandlerOrThrow throws the mapped HttpException on a 500 instead of decoding`() {
+    fun `jsonSuccessHandler throws the mapped HttpException on a 500 instead of decoding`() {
         val serde = JacksonSerde.withDefaults()
-        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val handler = jsonSuccessHandler(serde, Dto::class.java)
         val ex =
             assertFailsWith<HttpException> {
                 handler.handle(jsonResponse("""{"error":"boom"}""", status = Status.INTERNAL_SERVER_ERROR))
@@ -145,9 +145,9 @@ class JsonResponseHandlerTest {
     }
 
     @Test
-    fun `jsonHandlerOrThrow buffers the error body so it survives the response being closed`() {
+    fun `jsonSuccessHandler buffers the error body so it survives the response being closed`() {
         val serde = JacksonSerde.withDefaults()
-        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val handler = jsonSuccessHandler(serde, Dto::class.java)
         val resp = jsonResponse("""{"error":"boom"}""", status = Status.INTERNAL_SERVER_ERROR)
         // Mirrors `Sender.sendAsync(request, handler)`: the handler runs inside response.use { }, so
         // the live response (and its body) is closed as the block unwinds via the thrown exception.
@@ -162,23 +162,23 @@ class JsonResponseHandlerTest {
     }
 
     @Test
-    fun `jsonHandlerOrThrow with a TypeReference decodes parametric types on 2xx and throws on 5xx`() {
+    fun `jsonSuccessHandler with a TypeReference decodes parametric types on 2xx and throws on 5xx`() {
         val serde = JacksonSerde.withDefaults()
         val ok =
-            jsonHandlerOrThrow(serde, object : TypeReference<List<Dto>>() {})
+            jsonSuccessHandler(serde, object : TypeReference<List<Dto>>() {})
                 .handle(jsonResponse("""[{"name":"a","score":1}]"""))
         assertEquals(listOf(Dto("a", 1)), ok)
 
         assertFailsWith<HttpException> {
-            jsonHandlerOrThrow(serde, object : TypeReference<List<Dto>>() {})
+            jsonSuccessHandler(serde, object : TypeReference<List<Dto>>() {})
                 .handle(jsonResponse("""{"error":"nope"}""", status = Status.SERVICE_UNAVAILABLE))
         }
     }
 
     @Test
-    fun `jsonHandlerOrThrow throws the mapped HttpException on a non-canonical 5xx code`() {
+    fun `jsonSuccessHandler throws the mapped HttpException on a non-canonical 5xx code`() {
         val serde = JacksonSerde.withDefaults()
-        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val handler = jsonSuccessHandler(serde, Dto::class.java)
         // 599 has no canonical Status constant; status.isError (400..599) must still route it
         // through throwOnError to a mapped HttpException rather than decoding the error body.
         val ex =
@@ -189,7 +189,7 @@ class JsonResponseHandlerTest {
     }
 
     @Test
-    fun `jsonHandlerOrThrow closes the response and raises SerdeException on a non-error non-2xx status`() {
+    fun `jsonSuccessHandler closes the response and raises SerdeException on a non-error non-2xx status`() {
         val serde = JacksonSerde.withDefaults()
         val body = CountingBody("""{"whatever":true}""")
         val resp =
@@ -201,7 +201,7 @@ class JsonResponseHandlerTest {
                 .status(Status.NOT_MODIFIED)
                 .body(body)
                 .build()
-        val ex = assertFailsWith<SerdeException> { jsonHandlerOrThrow(serde, Dto::class.java).handle(resp) }
+        val ex = assertFailsWith<SerdeException> { jsonSuccessHandler(serde, Dto::class.java).handle(resp) }
         assertEquals(true, ex.message?.contains("304") == true, "message should name the offending status")
         assertEquals(1, body.closeCount.get(), "the non-success response must be closed")
     }
@@ -237,9 +237,9 @@ class JsonResponseHandlerTest {
     }
 
     @Test
-    fun `jsonHandlerOrThrow quotes an unfollowed redirect's Location redacted`() {
+    fun `jsonSuccessHandler quotes an unfollowed redirect's Location redacted`() {
         val serde = JacksonSerde.withDefaults()
-        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val handler = jsonSuccessHandler(serde, Dto::class.java)
         val resp =
             jsonResponse("", status = Status.FOUND).newBuilder()
                 .setHeader("Location", "https://user:pw@other.example/cb?access_token=SECRET123")

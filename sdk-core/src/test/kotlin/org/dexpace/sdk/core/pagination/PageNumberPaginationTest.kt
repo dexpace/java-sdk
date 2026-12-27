@@ -57,7 +57,7 @@ class PageNumberPaginationTest {
                 }
             }
         val paginator = Paginator(client, initialRequest(), PageNumberPaginationStrategy(javaStyle))
-        assertEquals(listOf("a", "b", "c", "d"), paginator.iterateAll().toList())
+        assertEquals(listOf("a", "b", "c", "d"), paginator.items().toList())
         assertEquals(3, client.callCount)
     }
 
@@ -80,7 +80,7 @@ class PageNumberPaginationTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val collected: List<String> = paginator.iterateAll().toList()
+        val collected: List<String> = paginator.items().toList()
 
         assertEquals(listOf("a", "b", "c", "d", "e", "f", "g", "h", "i"), collected)
         assertEquals(4, client.callCount)
@@ -117,7 +117,7 @@ class PageNumberPaginationTest {
                 startPage = 0,
             )
         val paginator = Paginator(client, initialRequest(), strategy)
-        assertEquals(listOf("x", "y"), paginator.iterateAll().toList())
+        assertEquals(listOf("x", "y"), paginator.items().toList())
         assertEquals(3, client.callCount)
     }
 
@@ -138,7 +138,7 @@ class PageNumberPaginationTest {
 
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initial, strategy)
-        assertEquals(listOf("p", "q", "r"), paginator.iterateAll().toList())
+        assertEquals(listOf("p", "q", "r"), paginator.items().toList())
         assertEquals(2, client.callCount)
     }
 }

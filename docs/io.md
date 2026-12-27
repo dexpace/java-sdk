@@ -302,7 +302,7 @@ If you're writing a new `IoProvider`:
 - Same for `Sink.write(source: Buffer, byteCount)` — fast path when source is your buffer.
 - Cache adapter wrappers across calls when bridging foreign primitives — Okio reuses the
   same buffer reference across a buffered consumer's lifetime, so the wrapper allocation
-  amortizes to zero (see `ForeignSourceAdapter` in `sdk-io-okio3`).
+  amortizes to zero (see `SdkSourceAdapter` in `sdk-io-okio3`).
 - Mark every adapter class `internal`. The only public type should be your
   `IoProvider` singleton.
 

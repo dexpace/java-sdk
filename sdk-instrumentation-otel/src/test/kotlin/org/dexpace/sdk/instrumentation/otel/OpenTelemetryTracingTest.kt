@@ -30,6 +30,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -38,11 +39,11 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.TracingScope
-import org.dexpace.sdk.core.instrumentation.makeCurrentWithLoggingContext
+import org.dexpace.sdk.core.instrumentation.makeCurrentWithMdc
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
@@ -69,7 +70,7 @@ import io.opentelemetry.api.trace.SpanId as OtelSpanId
 import io.opentelemetry.api.trace.Tracer as OtelTracer
 
 /**
- * Conformance tests for [OpenTelemetryTracing] (SD-102, SD-62, OBS-21, OBS-23, OBS-26, OBS-30,
+ * Conformance tests for [OpenTelemetryTracer] (SD-102, SD-62, OBS-21, OBS-23, OBS-26, OBS-30,
  * OBS-44, XCUT-19, #262).
  */
 class OpenTelemetryTracingTest {
@@ -116,11 +117,11 @@ class OpenTelemetryTracingTest {
                     .build()
             }
         val observedMdc = ArrayList<Pair<String?, String?>>()
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val pipeline =
             HttpPipeline.builder(transport)
                 .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build())
-                .install(Logging.builder().tracer(sdkTracer).build())
+                .install(Tracing.create(sdkTracer))
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     observedMdc.add(MDC.get("trace.id") to MDC.get("span.id"))
                     req
@@ -199,7 +200,7 @@ class OpenTelemetryTracingTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .executor(pool)
-                    .install(Logging.builder().tracer(OpenTelemetryTracing.tracer(otelTracer)).build())
+                    .install(Tracing.create(OpenTelemetryTracer.create(otelTracer)))
                     .build()
             val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
             val serverSpan = otelTracer.spanBuilder("server").startSpan()
@@ -225,11 +226,11 @@ class OpenTelemetryTracingTest {
             FakeHttpTransport().respond { _, _ ->
                 throw NetworkException("connection reset")
             }
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
-                .install(Logging.builder().tracer(sdkTracer).build())
+                .install(Tracing.create(sdkTracer))
                 .build()
         val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
 
@@ -259,13 +260,13 @@ class OpenTelemetryTracingTest {
                 .addSpanProcessor(SimpleSpanProcessor.create(unsampledExporter))
                 .build()
         try {
-            val sdkTracer = OpenTelemetryTracing.tracer(unsampledProvider.get("test"))
+            val sdkTracer = OpenTelemetryTracer.create(unsampledProvider.get("test"))
             val span = sdkTracer.startSpan("dropped")
             assertFalse(span.isRecording)
             assertTrue(TraceId.isValid(span.traceId))
             assertTrue(OtelSpanId.isValid(span.spanId))
 
-            span.makeCurrentWithLoggingContext().use {
+            span.makeCurrentWithMdc().use {
                 assertEquals(span.traceId, MDC.get("trace.id"))
                 assertEquals(span.spanId, MDC.get("span.id"))
             }
@@ -281,29 +282,29 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `no-op and all-zero spans report W3C invalid sentinels and push no MDC keys`() {
-        val noopOtelSpan = OpenTelemetryTracing.tracer(OpenTelemetry.noop().getTracer("test")).startSpan("noop")
+        val noopOtelSpan = OpenTelemetryTracer.create(OpenTelemetry.noop().getTracer("test")).startSpan("noop")
         assertFalse(noopOtelSpan.isRecording)
         assertEquals(TraceId.getInvalid(), noopOtelSpan.traceId)
         assertEquals(OtelSpanId.getInvalid(), noopOtelSpan.spanId)
-        noopOtelSpan.makeCurrentWithLoggingContext().use {
+        noopOtelSpan.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
 
         assertEquals(TraceId.getInvalid(), Span.NOOP.traceId)
         assertEquals(OtelSpanId.getInvalid(), Span.NOOP.spanId)
-        Span.NOOP.makeCurrentWithLoggingContext().use {
+        Span.NOOP.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
 
         val validTrace = "0af7651916cd43dd8448eb211c80319c"
         val validSpan = "00f067aa0ba902b7"
-        testSpanWithIds(validTrace, OtelSpanId.getInvalid()).makeCurrentWithLoggingContext().use {
+        testSpanWithIds(validTrace, OtelSpanId.getInvalid()).makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
-        testSpanWithIds(TraceId.getInvalid(), validSpan).makeCurrentWithLoggingContext().use {
+        testSpanWithIds(TraceId.getInvalid(), validSpan).makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
@@ -335,7 +336,7 @@ class OpenTelemetryTracingTest {
     fun `secret header and secret query parameter never leak into exported spans`() {
         val authSecret = "planted-auth-secret-991"
         val querySecret = "planted-query-secret-773"
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val transport = OkHttpTransport.builder().build()
         val server = MockWebServer()
         server.start()
@@ -344,13 +345,9 @@ class OpenTelemetryTracingTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .remove(Retry.ID)
-                    .secretQueryParameter("api_key")
-                    .install(
-                        Logging.builder()
-                            .allowedQueryParamNames(setOf("api_key"))
-                            .tracer(sdkTracer)
-                            .build(),
-                    )
+                    .addSecretQueryParameter("api_key")
+                    .install(Logging.builder().allowedQueryParameterNames(setOf("api_key")).build())
+                    .install(Tracing.create(sdkTracer))
                     .build()
 
             val answeredReq =
@@ -380,7 +377,7 @@ class OpenTelemetryTracingTest {
     @Test
     fun `two-at userinfo URL never leaks into exported spans on success or refused connection`() {
         val userinfoSecret = "planted-userinfo-pw-554"
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val transport = OkHttpTransport.builder().build()
         val server = MockWebServer()
         server.start()
@@ -389,7 +386,7 @@ class OpenTelemetryTracingTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .remove(Retry.ID)
-                    .install(Logging.builder().tracer(sdkTracer).build())
+                    .install(Tracing.create(sdkTracer))
                     .build()
 
             val answeredReq =
@@ -416,7 +413,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `attribute types map to OpenTelemetry types and empty keys are ignored`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val startAttrs =
             linkedMapOf<String, Any>(
                 "" to "ignored",
@@ -489,7 +486,7 @@ class OpenTelemetryTracingTest {
                 if (method.name == "spanBuilder") builder else chainedOrDefault(method, null)
             }
 
-        OpenTelemetryTracer(otelTracer)
+        OpenTelemetryTracer.create(otelTracer)
             .startSpan("s", linkedMapOf<String, Any>("" to "a", "start" to "v"))
             .setAttribute("", "b")
             .setAttribute("later", 1L)
@@ -556,7 +553,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `end is idempotent and post-end mutators are no-ops`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val span = sdkTracer.startSpan("once")
         assertTrue(span.isRecording)
         span.end()
@@ -582,7 +579,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `throwing delegate and throwing attribute values never throw and toString leaks nothing`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val badValue =
             object {
                 override fun toString(): String = error("toString boom")
@@ -593,7 +590,7 @@ class OpenTelemetryTracingTest {
         assertFalse(span.toString().contains("planted-attr"))
         span.end()
 
-        val throwingTracer = OpenTelemetryTracing.tracer(ThrowingOtelTracer)
+        val throwingTracer = OpenTelemetryTracer.create(ThrowingOtelTracer)
         assertEquals(Span.NOOP, throwingTracer.startSpan("ignored"))
 
         val throwingSpan = OpenTelemetrySpan(ThrowingOtelSpan)
@@ -610,7 +607,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `end with throwable whose getMessage throws still ends and exports error span`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val span = sdkTracer.startSpan("throwing-message-span")
         val broken =
             object : RuntimeException() {
@@ -625,7 +622,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `tracer and span callbacks are safe under concurrent start, mutation, and end`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
         val shared = sdkTracer.startSpan("shared-concurrent-span")
         val threads = 8
         val barrier = CyclicBarrier(threads)

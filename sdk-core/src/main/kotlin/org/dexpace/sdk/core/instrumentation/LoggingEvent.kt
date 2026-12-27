@@ -279,7 +279,7 @@ public class LoggingEvent internal constructor(
         logger: ClientLogger,
         eventNameTag: String,
     ) {
-        if (!logger.canLog(LogLevel.VERBOSE)) return
+        if (!logger.isEnabled(LogLevel.DEBUG)) return
         if (fields?.containsKey(EVENT_KEY) == true) logger.warnDroppedEventFieldOnce(eventNameTag)
     }
 
@@ -370,6 +370,6 @@ public class LoggingEvent internal constructor(
         internal fun create(
             logger: ClientLogger,
             level: LogLevel,
-        ): LoggingEvent = if (logger.canLog(level)) LoggingEvent(logger, level, enabled = true) else NOOP
+        ): LoggingEvent = if (logger.isEnabled(level)) LoggingEvent(logger, level, enabled = true) else NOOP
     }
 }

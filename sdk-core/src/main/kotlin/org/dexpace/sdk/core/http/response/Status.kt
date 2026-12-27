@@ -26,13 +26,13 @@ package org.dexpace.sdk.core.http.response
 @Suppress("unused")
 public class Status private constructor(
     public val code: Int,
-    public val statusName: String?,
+    public val name: String?,
 ) {
     /** True when the code is in the 1xx informational range. */
     public val isInformational: Boolean get() = code in 100..199
 
     /** True when the code is in the 2xx success range. */
-    public val isSuccess: Boolean get() = code in 200..299
+    public val isSuccessful: Boolean get() = code in 200..299
 
     /** True when the code is in the 3xx redirect range. */
     public val isRedirect: Boolean get() = code in 300..399
@@ -50,7 +50,7 @@ public class Status private constructor(
 
     override fun hashCode(): Int = code
 
-    override fun toString(): String = if (statusName != null) "$statusName($code)" else "HTTP $code"
+    override fun toString(): String = if (name != null) "$name($code)" else "HTTP $code"
 
     public companion object {
         // Informational responses (100–199)
@@ -190,7 +190,7 @@ public class Status private constructor(
          * Unrecognized codes produced by [fromCode] are **not** in this list.
          */
         @JvmField
-        public val canonicalStatuses: List<Status> =
+        public val CANONICAL: List<Status> =
             listOf(
                 CONTINUE, SWITCHING_PROTOCOLS, PROCESSING, EARLY_HINTS,
                 OK, CREATED, ACCEPTED, NON_AUTHORITATIVE_INFORMATION, NO_CONTENT, RESET_CONTENT,
@@ -210,7 +210,7 @@ public class Status private constructor(
                 THIS_IS_FINE,
             )
 
-        private val LOOKUP: Map<Int, Status> = canonicalStatuses.associateBy { it.code }
+        private val LOOKUP: Map<Int, Status> = CANONICAL.associateBy { it.code }
 
         /**
          * Returns a [Status] for [code]. This function is **total**: it returns the canonical

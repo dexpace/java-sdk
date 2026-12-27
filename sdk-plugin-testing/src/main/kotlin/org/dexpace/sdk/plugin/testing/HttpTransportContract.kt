@@ -79,7 +79,7 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * Conformance contract for [HttpTransport] implementations (SD-34, §10.3).
  *
  * Subclasses supply a managed transport ([managedTransport]), a BYO-client transport
- * ([byoTransport]), and transport-specific expectations such as [deliveriesOnDroppedConnection].
+ * ([unmanagedClientTransport]), and transport-specific expectations such as [expectedRequestsOnDroppedConnection].
  * Each test runs against a fresh [MockWebServer] (started before and closed after every case) and
  * exercises every transport member the implementation provides (`execute` and, when non-null,
  * `executeAsync`). Each case's timeout runs it on a separate thread, so a transport that ignores
@@ -97,7 +97,7 @@ public abstract class HttpTransportContract {
     protected abstract fun managedTransport(readTimeout: Duration? = null): HttpTransport
 
     /** Builds an [HttpTransport] over a caller-supplied default native client. */
-    protected abstract fun byoTransport(): HttpTransport
+    protected abstract fun unmanagedClientTransport(): HttpTransport
 
     /** Builds an SDK-managed [HttpTransport] configured with [proxy]. */
     protected abstract fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport
@@ -106,10 +106,10 @@ public abstract class HttpTransportContract {
      * Expected number of times the server receives a request of [method] when a pooled connection
      * closes after reading the request and before writing any response byte.
      */
-    protected abstract fun deliveriesOnDroppedConnection(method: Method): Int
+    protected abstract fun expectedRequestsOnDroppedConnection(method: Method): Int
 
     /** Whether this transport implements a non-blocking [HttpTransport.executeAsync]. */
-    protected open val supportsNonBlockingAsync: Boolean = false
+    protected open val isNonBlockingTransport: Boolean = false
 
     /**
      * Whether this transport rejects URLs that `java.net.URI` rejects or reads with no host
@@ -157,7 +157,7 @@ public abstract class HttpTransportContract {
                     val pipeline = HttpPipeline.builder(view).build()
                     val opts = RequestOptions.builder().timeout(Duration.ofMillis(500)).build()
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { pipeline.send(getRequest("/held"), opts).close() }
+                    val failure = expectFailure { pipeline.send(getRequest("/held"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
                         DeadlineExceededException::class.java,
@@ -220,7 +220,7 @@ public abstract class HttpTransportContract {
                             .attemptTimeout(Duration.ofMillis(300))
                             .timeout(Duration.ofSeconds(30))
                             .build()
-                    val failure = catchFailure { pipeline.send(getRequest("/attempt-timeout"), opts).close() }
+                    val failure = expectFailure { pipeline.send(getRequest("/attempt-timeout"), opts).close() }
                     assertInstanceOf(
                         NetworkException::class.java,
                         failure,
@@ -264,7 +264,7 @@ public abstract class HttpTransportContract {
                         request: Request,
                         call: Call,
                     ): CompletionStage<Response>? {
-                        if (!supportsNonBlockingAsync) {
+                        if (!isNonBlockingTransport) {
                             return null
                         }
                         clock.advanceNow()
@@ -278,13 +278,13 @@ public abstract class HttpTransportContract {
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
             clock.reset()
             val syncPipeline = HttpPipeline.builder(syncOnlyView(advancingView)).clock(clock).build()
-            val syncFailure = catchFailure { syncPipeline.send(getRequest("/expired-sync"), opts).close() }
+            val syncFailure = expectFailure { syncPipeline.send(getRequest("/expired-sync"), opts).close() }
             assertInstanceOf(
                 DeadlineExceededException::class.java,
                 syncFailure,
                 "expired sync deadline must throw DeadlineExceededException, got $syncFailure",
             )
-            if (supportsNonBlockingAsync) {
+            if (isNonBlockingTransport) {
                 verifyAsyncPreSendChecks(transport, advancingView, clock, opts)
             }
             assertEquals(0, server.requestCount, "expired or cancelled call must never hit the wire")
@@ -366,7 +366,7 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * When `call.remaining()` is positive at `checkBeforeSend` and reaches zero just before the
+     * When `call.remainingTime()` is positive at `checkBeforeSend` and reaches zero just before the
      * watchdog/timeout is armed, the call still bounds headers and fails with
      * [DeadlineExceededException] well before the 10 s hold (SD-30, TRANSPORT-6, §10.3).
      */
@@ -382,13 +382,13 @@ public abstract class HttpTransportContract {
                     val clock = ReachDeadlineAfterCheckBeforeSendClock(timeout)
                     // Use sync-only triggering wrapper on the sync view and async-triggering on async view.
                     val wrapped =
-                        onEnterTransport(view, includeAsync = view === transport && supportsNonBlockingAsync) {
+                        onEnterTransport(view, includeAsync = view === transport && isNonBlockingTransport) {
                             clock.enterTransport()
                         }
                     val pipeline = HttpPipeline.builder(wrapped).clock(clock).build()
                     val opts = RequestOptions.builder().timeout(timeout).build()
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { pipeline.send(getRequest("/zero-arm"), opts).close() }
+                    val failure = expectFailure { pipeline.send(getRequest("/zero-arm"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
                         DeadlineExceededException::class.java,
@@ -466,7 +466,7 @@ public abstract class HttpTransportContract {
                 verifyCancelExecuteByAbortHookWithoutInterrupt(transport)
             }
             // 2. Cancel executeAsync(request, call) by onAbort when supported.
-            if (supportsNonBlockingAsync) {
+            if (isNonBlockingTransport) {
                 verifyCancelByOnAbort(transport, expectNativeAbort = supportsNativeAbortBeforeHeaders)
             }
             // 3. Cancel via calling thread interrupt while awaiting headers.
@@ -508,7 +508,7 @@ public abstract class HttpTransportContract {
                         .body(interruptingBody)
                         .build()
                 try {
-                    val failure = catchFailure { pipeline.send(req).close() }
+                    val failure = expectFailure { pipeline.send(req).close() }
                     assertInstanceOf(
                         InterruptedIOException::class.java,
                         failure,
@@ -539,7 +539,7 @@ public abstract class HttpTransportContract {
         managedTransport().use { transport ->
             try {
                 Thread.currentThread().interrupt()
-                val failure = catchFailure { transport.execute(getRequest("/pre-interrupted"), Call.NONE).close() }
+                val failure = expectFailure { transport.execute(getRequest("/pre-interrupted"), Call.NONE).close() }
                 assertInstanceOf(
                     InterruptedIOException::class.java,
                     failure,
@@ -571,7 +571,7 @@ public abstract class HttpTransportContract {
                         }
                     try {
                         Thread.currentThread().interrupt()
-                        val failure = catchFailure { body.source().readUtf8() }
+                        val failure = expectFailure { body.source().readUtf8() }
                         assertInstanceOf(
                             InterruptedIOException::class.java,
                             failure,
@@ -620,7 +620,7 @@ public abstract class HttpTransportContract {
                 val shouldReject = raw in expectedFalse
                 assertEquals(!shouldReject, canSend, "canSend mismatch for $raw")
                 val req = Request.builder().method(Method.GET).url(url).build()
-                val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+                val failure = expectFailure { transport.execute(req, Call.NONE).close() }
                 if (shouldReject) {
                     assertInstanceOf(
                         IllegalArgumentException::class.java,
@@ -648,7 +648,7 @@ public abstract class HttpTransportContract {
                 val req = Request.builder().method(Method.GET).url(url).build()
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
-                    catchFailure { transport.execute(req, Call.NONE).close() },
+                    expectFailure { transport.execute(req, Call.NONE).close() },
                     "execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
             }
@@ -697,11 +697,11 @@ public abstract class HttpTransportContract {
     public fun executeAsyncContractMatchesTransportCapability() {
         managedTransport().use { transport ->
             assertEquals(
-                supportsNonBlockingAsync,
+                isNonBlockingTransport,
                 transport.isNonBlocking(),
-                "isNonBlocking() must match supportsNonBlockingAsync",
+                "isNonBlocking() must match isNonBlockingTransport",
             )
-            if (!supportsNonBlockingAsync) {
+            if (!isNonBlockingTransport) {
                 assertNull(
                     transport.executeAsync(getRequest("/async-cap"), Call.NONE),
                     "blocking transport must return null from executeAsync",
@@ -781,13 +781,13 @@ public abstract class HttpTransportContract {
     public fun synchronousAdaptationFailureFollowsSyncAndAsyncContracts() {
         val badReq = Request.builder().method(Method.GET).url(URL("ftp://example.invalid/")).build()
         managedTransport().use { transport ->
-            val syncFailure = catchFailure { transport.execute(badReq, Call.NONE).close() }
+            val syncFailure = expectFailure { transport.execute(badReq, Call.NONE).close() }
             assertInstanceOf(
                 IllegalArgumentException::class.java,
                 syncFailure,
                 "execute must throw synchronously on bad request, got $syncFailure",
             )
-            if (supportsNonBlockingAsync) {
+            if (isNonBlockingTransport) {
                 val stage =
                     requireNotNull(transport.executeAsync(badReq, Call.NONE)) {
                         "executeAsync must return a failed stage, not null"
@@ -854,7 +854,7 @@ public abstract class HttpTransportContract {
             object : Clock {
                 override fun now(): Instant = Instant.EPOCH.plusNanos(nowNanos.get())
 
-                override fun monotonic(): Long = nowNanos.get()
+                override fun nanoTime(): Long = nowNanos.get()
 
                 override fun sleep(duration: Duration) {
                     nowNanos.addAndGet(duration.toNanos())
@@ -969,8 +969,8 @@ public abstract class HttpTransportContract {
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
-    public fun managedTransportDoesNotFollowRedirects() {
-        for (factory in listOf({ managedTransport() }, { byoTransport() })) {
+    public fun transportDoesNotFollowRedirects() {
+        for (factory in listOf({ managedTransport() }, { unmanagedClientTransport() })) {
             val before = server.requestCount
             server.enqueue(
                 MockResponse.Builder()
@@ -1022,15 +1022,15 @@ public abstract class HttpTransportContract {
 
     /**
      * When a pooled connection closes after reading a request and before writing any response
-     * byte, the server sees [deliveriesOnDroppedConnection] requests for each method on managed
+     * byte, the server sees [expectedRequestsOnDroppedConnection] requests for each method on managed
      * and BYO transports alike (TRANSPORT-2, TRANSPORT-35, SD-31, §10.3).
      */
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun pooledConnectionDroppedBeforeResponseByteMatchesDeliveries() {
-        for (factory in listOf({ managedTransport() }, { byoTransport() })) {
+        for (factory in listOf({ managedTransport() }, { unmanagedClientTransport() })) {
             for (method in listOf(Method.GET, Method.POST)) {
-                val expected = deliveriesOnDroppedConnection(method)
+                val expected = expectedRequestsOnDroppedConnection(method)
                 factory().use { transport ->
                     // Warm the keep-alive connection pool with one clean exchange.
                     server.enqueue(MockResponse.Builder().code(200).body("warm").build())
@@ -1058,7 +1058,7 @@ public abstract class HttpTransportContract {
                             }
                             .build()
                     if (expected == 1) {
-                        val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+                        val failure = expectFailure { transport.execute(req, Call.NONE).close() }
                         assertInstanceOf(
                             NetworkException::class.java,
                             failure,
@@ -1233,9 +1233,9 @@ public abstract class HttpTransportContract {
                         .url(malformedUrl)
                         .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                         .build()
-                val syncFailure = catchFailure { transport.execute(request, Call.NONE).close() }
+                val syncFailure = expectFailure { transport.execute(request, Call.NONE).close() }
                 assertMalformedBoundaryFailure(label, "execute", syncFailure)
-                if (supportsNonBlockingAsync) {
+                if (isNonBlockingTransport) {
                     val stage =
                         requireNotNull(transport.executeAsync(request, Call.NONE)) {
                             "$label: executeAsync must return a failed stage, not null"
@@ -1250,7 +1250,7 @@ public abstract class HttpTransportContract {
             try {
                 val pipeline =
                     HttpPipeline.builder(transport)
-                        .secretQueryParameter("api_key")
+                        .addSecretQueryParameter("api_key")
                         .executor(asyncPool)
                         .build()
                 for ((label, malformedUrl) in cases) {
@@ -1260,9 +1260,9 @@ public abstract class HttpTransportContract {
                             .url(malformedUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
-                    val syncFailure = catchFailure { pipeline.send(request).close() }
+                    val syncFailure = expectFailure { pipeline.send(request).close() }
                     assertMalformedBoundaryFailure(label, "pipeline.send", syncFailure)
-                    if (supportsNonBlockingAsync) {
+                    if (isNonBlockingTransport) {
                         val asyncFailure = catchFutureFailure(pipeline.sendAsync(request))
                         assertMalformedBoundaryFailure(label, "pipeline.sendAsync", asyncFailure)
                     }
@@ -1280,7 +1280,7 @@ public abstract class HttpTransportContract {
         secret: String,
     ) {
         val req = Request.builder().method(Method.GET).url(url).build()
-        val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+        val failure = expectFailure { transport.execute(req, Call.NONE).close() }
         assertInstanceOf(
             IllegalArgumentException::class.java,
             failure,
@@ -1288,7 +1288,7 @@ public abstract class HttpTransportContract {
         )
         assertNoPlantedSecretInCauseChain(failure, secret)
         assertNull(failure.cause, "URL adaptation failure must carry no native cause")
-        if (supportsNonBlockingAsync) {
+        if (isNonBlockingTransport) {
             val stage =
                 requireNotNull(transport.executeAsync(req, Call.NONE)) {
                     "executeAsync must return a failed stage for ${describeWithAuthority(url)}"
@@ -1329,7 +1329,7 @@ public abstract class HttpTransportContract {
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun executeAsyncOnInterruptedThreadSendsBodiesWholeAndKeepsInterruptFlag() {
-        if (!supportsNonBlockingAsync) {
+        if (!isNonBlockingTransport) {
             return
         }
         managedTransport().use { transport ->
@@ -1500,7 +1500,7 @@ public abstract class HttpTransportContract {
         val rawSource = requireNotNull(response.body) { "$label: expected SSE response body" }.source()
         val armSecondRead = AtomicBoolean(false)
         val secondReadEntered = CountDownLatch(1)
-        val stream = SseStream.from(observingBufferedSource(rawSource, armSecondRead, secondReadEntered), response)
+        val stream = SseStream.of(observingBufferedSource(rawSource, armSecondRead, secondReadEntered), response)
         val iter = stream.iterator()
         val readerFailure = AtomicReference<Throwable?>()
         val reader =
@@ -1594,7 +1594,7 @@ public abstract class HttpTransportContract {
                 transport.execute(getRequest("/read-stall"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { response.body?.string() }
+                    val failure = expectFailure { response.body?.string() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertReadTimeoutFailure(failure)
                     assertTrue(
@@ -1666,7 +1666,7 @@ public abstract class HttpTransportContract {
                     }
                     assertEquals(bursts.joinToString(""), received.toString(), "all 30 burst bytes must arrive")
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { source.read(scratch, 32L) }
+                    val failure = expectFailure { source.read(scratch, 32L) }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertReadTimeoutFailure(failure)
                     assertTrue(
@@ -1769,10 +1769,10 @@ public abstract class HttpTransportContract {
 
     /**
      * Returns the transport views to exercise: `execute`-only view plus the full transport when
-     * [supportsNonBlockingAsync] is true.
+     * [isNonBlockingTransport] is true.
      */
     protected fun transportViews(transport: HttpTransport): List<HttpTransport> =
-        if (supportsNonBlockingAsync) {
+        if (isNonBlockingTransport) {
             listOf(syncOnlyView(transport), transport)
         } else {
             listOf(transport)
@@ -1792,7 +1792,7 @@ public abstract class HttpTransportContract {
         }
 
     /** Executes [block] and returns the thrown [Throwable], failing the test if nothing threw. */
-    protected fun catchFailure(block: () -> Unit): Throwable {
+    protected fun expectFailure(block: () -> Unit): Throwable {
         try {
             block()
         } catch (t: Throwable) {
@@ -1807,7 +1807,7 @@ public abstract class HttpTransportContract {
      * unwrapped to its cause, failing the test if [future] completes normally.
      */
     private fun catchFutureFailure(future: Future<Response>): Throwable =
-        catchFailure {
+        expectFailure {
             try {
                 future.get(5, TimeUnit.SECONDS).close()
             } catch (e: ExecutionException) {
@@ -1824,7 +1824,7 @@ public abstract class HttpTransportContract {
         val observingTransport = observeFailures(transport, observed, failureObserved)
         val exec = Executors.newSingleThreadExecutor()
         try {
-            WireCancelProbeServer(
+            DelayedHeadersTestServer(
                 headersHoldMs = if (expectNativeAbort) 2_500L else 600L,
                 streamLateBody = true,
             ).use { probe ->
@@ -2131,7 +2131,7 @@ public abstract class HttpTransportContract {
 
         override fun now(): Instant = Instant.EPOCH
 
-        override fun monotonic(): Long = if (advanced.get()) advanceBy.toNanos() else 0L
+        override fun nanoTime(): Long = if (advanced.get()) advanceBy.toNanos() else 0L
 
         override fun sleep(duration: Duration) {
             // No-op test clock.
@@ -2141,7 +2141,7 @@ public abstract class HttpTransportContract {
     /**
      * Clock returning `0` until [enterTransport] is called, returning `0` for `checkBeforeSend`'s
      * first read inside the transport, and then returning [deadline] on the next read when the
-     * transport calls `call.remaining()` to arm its timeout (SD-30).
+     * transport calls `call.remainingTime()` to arm its timeout (SD-30).
      */
     private class ReachDeadlineAfterCheckBeforeSendClock(
         private val deadline: Duration,
@@ -2156,7 +2156,7 @@ public abstract class HttpTransportContract {
 
         override fun now(): Instant = Instant.EPOCH
 
-        override fun monotonic(): Long {
+        override fun nanoTime(): Long {
             if (!inTransport.get()) {
                 return 0L
             }

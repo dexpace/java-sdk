@@ -69,7 +69,7 @@ public interface ChallengeHandler {
     public fun handleChallenges(
         method: Method,
         uri: URI,
-        challenges: List<AuthenticateChallenge>,
+        challenges: List<AuthChallenge>,
         isProxy: Boolean = false,
     ): AuthorizationHeader?
 
@@ -83,11 +83,11 @@ public interface ChallengeHandler {
     public fun handleChallenges(
         method: Method,
         uri: URI,
-        challenges: List<AuthenticateChallenge>,
+        challenges: List<AuthChallenge>,
     ): AuthorizationHeader? = handleChallenges(method, uri, challenges, false)
 
     /** True if any offered challenge is one this handler can satisfy. */
-    public fun canHandle(challenges: List<AuthenticateChallenge>): Boolean
+    public fun canHandle(challenges: List<AuthChallenge>): Boolean
 
     public companion object {
         /**

@@ -149,7 +149,7 @@ public abstract class ResponseBody : Closeable {
                     // Honor the idempotent-close contract even if the wrapped source throws on a
                     // second close: only the first call reaches through to the source.
                     if (closed.compareAndSet(false, true)) {
-                        leakTracker?.closed()
+                        leakTracker?.markClosed()
                         source.close()
                     }
                 }

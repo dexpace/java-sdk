@@ -12,20 +12,11 @@ import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.forEachEntry
-import org.dexpace.sdk.core.http.pipeline.SecretCheck
+import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
-import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor
+import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.net.URL
-
-/**
- * Internal marker implemented by sinks (such as `Monitor`'s sink) that can report cheaply whether
- * any subscriber is currently registered, letting the engine skip async continuation frames when
- * every installed sink is idle (NFR-18, EVT-2).
- */
-internal interface IdleAwareEventSink {
-    val hasSubscribers: Boolean
-}
 
 /**
  * Default-deny redaction for event payload URLs and headers (SD-70, EVT-6, TRUST-5, XCUT-19).
@@ -42,14 +33,14 @@ internal object EventRedactor {
 
     /** The secret check's built-in secret headers, so events redact what it strips. */
     internal val defaultSecretHeaderNames: Set<String> =
-        SecretCheck.builtInHeaders.mapTo(HashSet()) { it.caseInsensitiveName }
+        OutboundSecretFilter.builtInHeaders.mapTo(HashSet()) { it.canonicalName }
 
     internal fun redactUrl(
         call: Call,
         url: URL,
     ): String {
         val plan = call.plan
-        val allowedQuery = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
+        val allowedQuery = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
         return UrlRedactor.redactPreNormalized(url, allowedQuery, call.effectiveSecretQueryParamNames())
     }
 
@@ -62,7 +53,7 @@ internal object EventRedactor {
         }
         val plan = call.plan
         val allowedHeaderNames = plan?.allowedHeaderNames ?: Logging.defaultAllowedHeaderLowerNames
-        val allowedQueryParamNames = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
+        val allowedQueryParameterNames = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
         val secretQueryParamNames = call.effectiveSecretQueryParamNames()
         val builder = Headers.builder()
         headers.forEachEntry { name, values ->
@@ -71,7 +62,7 @@ internal object EventRedactor {
                 name = name,
                 values = values,
                 allowed = name in allowedHeaderNames && !call.isSecretHeader(name),
-                allowedQueryParamNames = allowedQueryParamNames,
+                allowedQueryParameterNames = allowedQueryParameterNames,
                 secretQueryParamNames = secretQueryParamNames,
             )
         }
@@ -83,23 +74,23 @@ internal object EventRedactor {
         name: String,
         values: List<String>,
         allowed: Boolean,
-        allowedQueryParamNames: Set<String>,
+        allowedQueryParameterNames: Set<String>,
         secretQueryParamNames: Set<String>,
     ) {
         if (!allowed) {
             repeat(values.size) {
-                builder.addUnsafeNonAscii(name, REDACTED_VALUE)
+                builder.addInbound(name, REDACTED_VALUE)
             }
-        } else if (name in HeaderValueRedactor.urlValuedLowerNames) {
+        } else if (name in UrlHeaderRedactor.urlValuedLowerNames) {
             for (i in values.indices) {
-                builder.addUnsafeNonAscii(
+                builder.addInbound(
                     name,
-                    UrlRedactor.redactUrlValuePreNormalized(values[i], allowedQueryParamNames, secretQueryParamNames),
+                    UrlRedactor.redactPreNormalized(values[i], allowedQueryParameterNames, secretQueryParamNames),
                 )
             }
         } else {
             for (i in values.indices) {
-                builder.addUnsafeNonAscii(name, values[i])
+                builder.addInbound(name, values[i])
             }
         }
     }

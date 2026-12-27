@@ -12,8 +12,8 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
-import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.withIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -90,7 +90,7 @@ class ResponseAdapterLeakTest {
         val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
 
         val ex =
-            withProvider(countingSourceCloses) {
+            withIoProvider(countingSourceCloses) {
                 assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
             }
 
@@ -121,7 +121,7 @@ class ResponseAdapterLeakTest {
         val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
 
         val ex =
-            withProvider(failingSourceClose) {
+            withIoProvider(failingSourceClose) {
                 assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
             }
 
@@ -164,7 +164,7 @@ class ResponseAdapterLeakTest {
         val response = ThrowingVersionResponse(code = 200, bodyStream = failingStream)
 
         val ex =
-            withProvider(sourceLeavesStreamOpen) {
+            withIoProvider(sourceLeavesStreamOpen) {
                 assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
             }
 

@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Verifies Java 8 ergonomics for {@link HttpPlugin} (PLUG-13, PLUG-14): a minimal Java implementer
  * overrides only {@link HttpPlugin#getId()} and {@link HttpPlugin#install(HttpPipeline.Builder)},
- * inheriting Java 8 default methods for {@code version}, {@code requires}, and {@code requiresSdk}.
+ * inheriting Java 8 default methods for {@code version}, {@code requires}, and {@code minSdkVersion}.
  */
 final class PluginJavaTest {
     private static final String X_TRACE = "X-Trace";
@@ -56,12 +56,12 @@ final class PluginJavaTest {
         }
 
         @Override
-        public Set<String> getRequires() {
+        public Set<String> getRequiredPlugins() {
             return Collections.singleton("com.example.minimal");
         }
 
         @Override
-        public String getRequiresSdk() {
+        public String getMinSdkVersion() {
             return "0.0.1-alpha.1";
         }
 
@@ -87,8 +87,8 @@ final class PluginJavaTest {
 
         HttpPlugin minimal = new MinimalJavaPlugin();
         assertEquals(null, minimal.getVersion());
-        assertTrue(minimal.getRequires().isEmpty());
-        assertEquals(null, minimal.getRequiresSdk());
+        assertTrue(minimal.getRequiredPlugins().isEmpty());
+        assertEquals(null, minimal.getMinSdkVersion());
 
         HttpPipeline pipeline =
                 HttpPipeline.builder(transport)

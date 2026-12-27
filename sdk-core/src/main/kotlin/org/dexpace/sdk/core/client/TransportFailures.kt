@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.client
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.Retryable
+import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -76,7 +76,7 @@ public object TransportFailures {
      * 3. Current thread interrupted (blocking calls only) → [InterruptedIOException] (flag kept).
      * 4. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
      *    retryable [NetworkException].
-     * 5. An [IOException] already implementing [Retryable] or carrying a non-retryable [Retryable]
+     * 5. An [IOException] already implementing [RetryClassifiable] or carrying a non-retryable [RetryClassifiable]
      *    cause → preserved unchanged; any other [IOException] → retryable [NetworkException].
      */
     @JvmStatic
@@ -105,7 +105,7 @@ public object TransportFailures {
                 } else {
                     NetworkException(messageOf(error) ?: ATTEMPT_DEADLINE_EXCEEDED, error)
                 }
-            error is Retryable || hasNonRetryableCause(error) -> error
+            error is RetryClassifiable || hasNonRetryableCause(error) -> error
             else -> NetworkException(messageOf(error), error)
         }
 
@@ -141,7 +141,7 @@ public object TransportFailures {
      * [InterruptedIOException], restoring the current thread's interrupt status first.
      */
     @JvmStatic
-    public fun interrupted(
+    public fun classifyInterrupted(
         error: InterruptedException,
         call: Call,
     ): InterruptedIOException {
@@ -215,7 +215,7 @@ public object TransportFailures {
         val first = error.cause
         return when {
             first == null || first === error -> false
-            first is Retryable -> !first.isRetryable
+            first is RetryClassifiable -> !first.isRetryable
             else -> hasNonRetryableDeepCause(error, first)
         }
     }
@@ -229,7 +229,7 @@ public object TransportFailures {
         seen[root] = true
         seen[first] = true
         while (cur != null && seen.put(cur, true) == null) {
-            if (cur is Retryable) {
+            if (cur is RetryClassifiable) {
                 return !cur.isRetryable
             }
             cur = cur.cause

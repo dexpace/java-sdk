@@ -25,27 +25,27 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.buffered
+import org.dexpace.sdk.core.http.response.buffer
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.pagination.AsyncPaginator
-import org.dexpace.sdk.core.pagination.PageInfo
+import org.dexpace.sdk.core.pagination.PageResult
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.SseTestBodies
+import org.dexpace.sdk.core.testing.StubAsyncSender
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.Closeable
 import java.io.IOException
@@ -128,7 +128,7 @@ class ErrorExitCloseSweepTest {
     fun `Sender handOff suppresses close IOException and promotes close VME`() {
         val rejectedIo = RejectedExecutionException("handler pool rejected (io)")
         val closeIo = IOException("response close io")
-        val senderIo = FutureSender { CompletableFuture.completedFuture(throwingCloseResponse(closeIo)) }
+        val senderIo = StubAsyncSender { CompletableFuture.completedFuture(throwingCloseResponse(closeIo)) }
         val futureIo =
             senderIo.sendAsync(sampleRequest(), ResponseHandler { "ok" }, RequestOptions.EMPTY) { throw rejectedIo }
         val ioErr = awaitFailure(futureIo)
@@ -137,7 +137,7 @@ class ErrorExitCloseSweepTest {
 
         val rejectedVme = RejectedExecutionException("handler pool rejected (vme)")
         val closeOom = OutOfMemoryError("response close oom")
-        val senderVme = FutureSender { CompletableFuture.completedFuture(throwingCloseResponse(closeOom)) }
+        val senderVme = StubAsyncSender { CompletableFuture.completedFuture(throwingCloseResponse(closeOom)) }
         val rethrown =
             assertFailsWith<OutOfMemoryError> {
                 senderVme.sendAsync(sampleRequest(), ResponseHandler { "ok" }, RequestOptions.EMPTY) {
@@ -183,7 +183,7 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Engine sendFastPath1 suppresses close IOException and promotes close VME`() {
+    fun `Engine sendDirectPassthrough suppresses close IOException and promotes close VME`() {
         val closeIo = IOException("fastpath1 close io")
         val ioThrown = runFastPath1InterruptedClose(closeIo)
         assertIs<InterruptedIOException>(ioThrown)
@@ -298,7 +298,7 @@ class ErrorExitCloseSweepTest {
         val bufIo =
             assertFailsWith<IOException> {
                 responseWithBody(Status.OK, SseTestBodies.failingOnOpen(readBoomIo, closeIo))
-                    .buffered(BUFFER_LIMIT_BYTES)
+                    .buffer(BUFFER_LIMIT_BYTES)
             }
         assertSame(readBoomIo, bufIo)
         assertHasSuppressed(bufIo, closeIo)
@@ -308,7 +308,7 @@ class ErrorExitCloseSweepTest {
         val bufVme =
             assertFailsWith<OutOfMemoryError> {
                 responseWithBody(Status.OK, SseTestBodies.failingOnOpen(readBoomVme, closeOom))
-                    .buffered(BUFFER_LIMIT_BYTES)
+                    .buffer(BUFFER_LIMIT_BYTES)
             }
         assertSame(closeOom, bufVme)
         assertHasSuppressed(closeOom, readBoomVme)
@@ -371,7 +371,7 @@ class ErrorExitCloseSweepTest {
         val closeIo = IOException("sse close io")
         val ioThrown =
             assertFailsWith<IOException> {
-                SseStream.from(failingReadSource(readErrIo), throwingCloseable(closeIo)).toList()
+                SseStream.of(failingReadSource(readErrIo), throwingCloseable(closeIo)).toList()
             }
         assertSame(readErrIo, ioThrown)
         assertHasSuppressed(ioThrown, closeIo)
@@ -380,7 +380,7 @@ class ErrorExitCloseSweepTest {
         val closeOom = OutOfMemoryError("sse close oom")
         val vmeThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.from(failingReadSource(readErrVme), throwingCloseable(closeOom)).toList()
+                SseStream.of(failingReadSource(readErrVme), throwingCloseable(closeOom)).toList()
             }
         assertSame(closeOom, vmeThrown)
         assertHasSuppressed(closeOom, readErrVme)
@@ -388,7 +388,7 @@ class ErrorExitCloseSweepTest {
         val eofOom = OutOfMemoryError("sse eof close oom")
         val eofThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.from(Io.provider.source(ByteArray(0)), throwingCloseable(eofOom)).toList()
+                SseStream.of(Io.provider.source(ByteArray(0)), throwingCloseable(eofOom)).toList()
             }
         assertSame(eofOom, eofThrown)
     }
@@ -416,7 +416,7 @@ class ErrorExitCloseSweepTest {
         val bufIoThrown =
             assertFailsWith<IllegalStateException> {
                 responseWithBody(Status.OK, throwingMediaTypeBody(bufMetaIo, bufCloseIo, bufIoCloses))
-                    .buffered(BUFFER_LIMIT_BYTES)
+                    .buffer(BUFFER_LIMIT_BYTES)
             }
         assertSame(bufMetaIo, bufIoThrown)
         assertHasSuppressed(bufIoThrown, bufCloseIo)
@@ -428,7 +428,7 @@ class ErrorExitCloseSweepTest {
         val bufVmeThrown =
             assertFailsWith<OutOfMemoryError> {
                 responseWithBody(Status.OK, throwingMediaTypeBody(bufMetaVme, bufCloseOom, bufVmeCloses))
-                    .buffered(BUFFER_LIMIT_BYTES)
+                    .buffer(BUFFER_LIMIT_BYTES)
             }
         assertSame(bufCloseOom, bufVmeThrown)
         assertHasSuppressed(bufCloseOom, bufMetaVme)
@@ -568,7 +568,7 @@ class ErrorExitCloseSweepTest {
         val startOom = OutOfMemoryError("paginator initial dispatch oom")
         val startPaginator =
             AsyncPaginator(
-                sender = FutureSender { CompletableFuture() },
+                sender = StubAsyncSender { CompletableFuture() },
                 initialRequest = sampleRequest(),
                 strategy = singlePageStrategy(),
                 executor = { throw startOom },
@@ -680,7 +680,7 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Futures closeUnreceivedValue keeps primary VME over secondary close VME`() {
+    fun `Futures closeUndeliveredResult keeps primary VME over secondary close VME`() {
         // (1) AsyncDriver.start: executor runs first task inline (producing Response) then throws primary VME
         val primaryDriverOom = OutOfMemoryError("driver exec primary oom")
         val secondaryDriverCloseOom = OutOfMemoryError("driver close secondary oom")
@@ -704,7 +704,7 @@ class ErrorExitCloseSweepTest {
         val secondaryOrphanCloseOom = OutOfMemoryError("handler orphan close secondary oom")
         val orphanCloses = AtomicInteger(0)
         val orphan = countingThrowingCloseable(secondaryOrphanCloseOom, orphanCloses)
-        val sender = FutureSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleRequest())) }
+        val sender = StubAsyncSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleRequest())) }
         val handlerThrown =
             assertFailsWith<OutOfMemoryError> {
                 sender.sendAsync(sampleRequest(), ResponseHandler { orphan }, RequestOptions.EMPTY) { task ->
@@ -807,14 +807,14 @@ class ErrorExitCloseSweepTest {
     ): Pair<Throwable, Throwable?> {
         val throwingPropagator =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     ContextScope { throw scopeCloseError }
                 }
             }
         val pipeline =
             HttpPipeline.builder(HttpTransport { req, _ -> throwingCloseResponse(bodyCloseError, req) })
                 .remove(Retry.ID)
-                .propagate(throwingPropagator)
+                .addContextPropagator(throwingPropagator)
                 .build()
         val tasks = ArrayDeque<Runnable>()
         val future = pipeline.sendAsync(sampleRequest(), RequestOptions.EMPTY) { tasks.add(it) }
@@ -856,7 +856,7 @@ class ErrorExitCloseSweepTest {
                 }
             }
         return withMdcAdapter(failingRestoreAdapter) {
-            val sender = FutureSender { CompletableFuture.completedFuture(throwingCloseResponse(bodyCloseError)) }
+            val sender = StubAsyncSender { CompletableFuture.completedFuture(throwingCloseResponse(bodyCloseError)) }
             val tasks = ArrayDeque<Runnable>()
             val future =
                 sender.sendAsync(sampleRequest(), ResponseHandler { "ok" }, RequestOptions.EMPTY) { tasks.add(it) }
@@ -869,7 +869,7 @@ class ErrorExitCloseSweepTest {
         handlerError: Throwable,
         bodyCloseError: Throwable,
     ): Pair<Throwable, Throwable?> {
-        val sender = FutureSender { CompletableFuture.completedFuture(throwingCloseResponse(bodyCloseError)) }
+        val sender = StubAsyncSender { CompletableFuture.completedFuture(throwingCloseResponse(bodyCloseError)) }
         val tasks = ArrayDeque<Runnable>()
         val future =
             sender.sendAsync(
@@ -984,7 +984,7 @@ class ErrorExitCloseSweepTest {
         val restores = AtomicInteger(0)
         val propagator =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     if (restores.incrementAndGet() >= 2) {
                         throw enterError
                     }
@@ -996,7 +996,7 @@ class ErrorExitCloseSweepTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
-                .propagate(propagator)
+                .addContextPropagator(propagator)
                 .build()
         val tasks = ArrayDeque<Runnable>()
         val future = pipeline.sendAsync(sampleRequest(), RequestOptions.EMPTY) { tasks.add(it) }
@@ -1013,7 +1013,7 @@ class ErrorExitCloseSweepTest {
         val restores = AtomicInteger(0)
         val propagator =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     val idx = restores.incrementAndGet()
                     ContextScope {
                         if (idx >= 2) {
@@ -1028,7 +1028,7 @@ class ErrorExitCloseSweepTest {
         val pipeline =
             HttpPipeline.builder(HttpTransport { req, _ -> TestExecutors.okResponse(req) })
                 .remove(Retry.ID)
-                .propagate(propagator)
+                .addContextPropagator(propagator)
                 .intercept(Position.CALL) { req, chain ->
                     val forkFuture = chain.call.fork { throwingCloseable(resultCloseError) }
                     forkFutureRef.set(forkFuture)
@@ -1053,7 +1053,7 @@ class ErrorExitCloseSweepTest {
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.BODY_AND_HEADERS)
-                        .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                        .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                         .build(),
                 )
                 .build()
@@ -1102,7 +1102,7 @@ class ErrorExitCloseSweepTest {
     private fun secondScopeClosePropagator(unwindScopeError: Throwable?): ContextPropagator {
         val restores = AtomicInteger(0)
         return ContextPropagator {
-            Restorer {
+            ContextSnapshot {
                 val idx = restores.incrementAndGet()
                 ContextScope {
                     if (idx == 2 && unwindScopeError != null) {
@@ -1124,7 +1124,7 @@ class ErrorExitCloseSweepTest {
         val builder =
             HttpPipeline.builder(asyncStageTransport(stage))
                 .remove(Retry.ID)
-                .propagate(secondScopeClosePropagator(unwindScopeError))
+                .addContextPropagator(secondScopeClosePropagator(unwindScopeError))
         if (failureHookError != null) {
             builder.onFailure(Position.CALL) { _, _ -> throw failureHookError }
         }
@@ -1190,7 +1190,7 @@ class ErrorExitCloseSweepTest {
         return withMdcAdapter(failingRestoreAdapter) {
             val paginator =
                 AsyncPaginator(
-                    sender = FutureSender { page1 },
+                    sender = StubAsyncSender { page1 },
                     initialRequest = sampleRequest(),
                     strategy = singlePageStrategy(),
                     executor = executor,
@@ -1217,7 +1217,7 @@ class ErrorExitCloseSweepTest {
             val tasks = ArrayDeque<Runnable>()
             val paginator =
                 AsyncPaginator(
-                    sender = FutureSender { page1 },
+                    sender = StubAsyncSender { page1 },
                     initialRequest = sampleRequest(),
                     strategy = singlePageStrategy(),
                     executor = { tasks.add(it) },
@@ -1248,7 +1248,7 @@ class ErrorExitCloseSweepTest {
         val dispatches = AtomicInteger(0)
         val paginator =
             AsyncPaginator(
-                sender = FutureSender { page1 },
+                sender = StubAsyncSender { page1 },
                 initialRequest = sampleRequest(),
                 strategy = singlePageStrategy(),
                 executor = { task ->
@@ -1278,7 +1278,7 @@ class ErrorExitCloseSweepTest {
         val tasks = ArrayDeque<Runnable>()
         val paginator =
             AsyncPaginator(
-                sender = FutureSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) },
+                sender = StubAsyncSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) },
                 initialRequest = sampleRequest(),
                 strategy = singlePageStrategy(),
                 executor = { tasks.add(it) },
@@ -1296,7 +1296,7 @@ class ErrorExitCloseSweepTest {
     }
 
     private fun singlePageStrategy(): PaginationStrategy<String> =
-        PaginationStrategy { _, _ -> PageInfo(items = listOf("item"), nextRequest = null) }
+        PaginationStrategy { _, _ -> PageResult(items = listOf("item"), nextRequest = null) }
 
     private fun rejectingScheduler(rejectError: Throwable): ScheduledExecutorService =
         object : ScheduledExecutorService by ManualScheduler() {
@@ -1341,7 +1341,7 @@ class ErrorExitCloseSweepTest {
         handler: ResponseHandler<T>,
     ): Pair<Throwable, Throwable?> {
         val tasks = ArrayDeque<Runnable>()
-        val sender = FutureSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) }
+        val sender = StubAsyncSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) }
         val future = sender.sendAsync(sampleRequest(), handler, RequestOptions.EMPTY) { tasks.add(it) }
         val threadErr = runCatching { tasks.removeFirst().run() }.exceptionOrNull()
         return awaitFailure(future) to threadErr

@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.CALL_CANCELLED
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.client.SdkTask
+import org.dexpace.sdk.core.client.ClaimableFutureTask
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.nanosUntilOnClock
@@ -140,7 +140,7 @@ internal object Suspensions {
      *
      * In async mode without a scheduler, a non-transport stage with an active deadline is awaited
      * blocking inside a [BlockingRegions] region so cancellation and deadlines both bound it
-     * (SD-21, CALL-18). Before parking or blocking on an unstarted [SdkTask], claims and runs it
+     * (SD-21, CALL-18). Before parking or blocking on an unstarted [ClaimableFutureTask], claims and runs it
      * inline to avoid starvation on single-threaded executors (SD-26).
      */
     @Throws(IOException::class)
@@ -163,9 +163,9 @@ internal object Suspensions {
 
         val driver = checkNotNull(coroutineContext[EngineDriver]) { "Suspensions requires an active EngineDriver" }
         val shouldBlock =
-            !isTransportStage && driver.isAsync && call.plan?.scheduler == null && call.hasAnyDeadlineInForce()
+            !isTransportStage && driver.isAsync && call.plan?.scheduler == null && call.hasActiveDeadline()
         if (!driver.isAsync || shouldBlock) {
-            if (awaited is SdkTask<*>) {
+            if (awaited is ClaimableFutureTask<*>) {
                 awaited.claimAndRunInline()
                 if (awaited.isDone) {
                     try {
@@ -346,7 +346,7 @@ internal object Suspensions {
             throw closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
         }
         if (isTransportStage) {
-            takeFromTransport(value as Response? ?: throw IOException(NULL_STAGE_RESPONSE))
+            adoptTransportResponse(value as Response? ?: throw IOException(NULL_STAGE_RESPONSE))
         }
         @Suppress("UNCHECKED_CAST")
         return value as T
@@ -729,7 +729,7 @@ private class StageLeaf<T>(
             if (ownerDeadlineNanos == Call.NO_DEADLINE) {
                 return
             }
-            val delayNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic()).coerceAtLeast(0L)
+            val delayNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.nanoTime()).coerceAtLeast(0L)
             scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
         }
     }
@@ -804,7 +804,7 @@ private class DelayLeaf(
         // limitation against CALL-8 and CALL-5 (#604).
         call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, winnerIsCall ->
             if (ownerDeadlineNanos != Call.NO_DEADLINE) {
-                val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic()).coerceAtLeast(0L)
+                val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.nanoTime()).coerceAtLeast(0L)
                 // Parity with Call.sleep (CALL-8): only a duration strictly longer than remaining time
                 // (or an already-expired deadline) fails with the deadline error; duration == remaining
                 // completes normally.

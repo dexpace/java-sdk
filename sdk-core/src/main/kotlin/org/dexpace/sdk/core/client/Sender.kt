@@ -9,19 +9,19 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
-import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
+import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
-import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
-import org.dexpace.sdk.core.internal.closeUnreceivedValue
+import org.dexpace.sdk.core.internal.closeUndeliveredResult
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Only [send] (`(Request, RequestOptions)`) is abstract so callers and tests can implement a
  * `Sender` with a single lambda. Default methods supply the `Request`-only sync overload,
- * cancellation-propagating `sendAsync` overloads backed by [SdkTask], and response-handler
+ * cancellation-propagating `sendAsync` overloads backed by [ClaimableFutureTask], and response-handler
  * overloads that guarantee the response is closed on every exit.
  *
  * ## Executor requirement
@@ -91,7 +91,7 @@ public fun interface Sender {
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         return capturingMdc { mdcRestorer ->
-            SdkTask.submit(
+            ClaimableFutureTask.submit(
                 executor,
                 {
                     withRestoredMdc(mdcRestorer) {
@@ -185,20 +185,20 @@ private fun Sender.requireExecutor(): Executor =
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
 
-private inline fun <R> capturingMdc(block: (Restorer?) -> CompletableFuture<R>): CompletableFuture<R> {
+private inline fun <R> capturingMdc(block: (ContextSnapshot?) -> CompletableFuture<R>): CompletableFuture<R> {
     val mdcRestorer =
         try {
             MdcPropagator.instance?.capture()
         } catch (vm: VirtualMachineError) {
             throw vm
         } catch (t: Throwable) {
-            return Futures.failed(asForeignCancellation(t))
+            return Futures.failed(wrapForeignCancellation(t))
         }
     return block(mdcRestorer)
 }
 
 private inline fun <R> withRestoredMdc(
-    restorer: Restorer?,
+    restorer: ContextSnapshot?,
     block: () -> R,
 ): R {
     if (restorer == null) {
@@ -241,7 +241,7 @@ private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
     handler: ResponseHandler<T>,
     executor: Executor,
-    mdcRestorer: Restorer?,
+    mdcRestorer: ContextSnapshot?,
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
@@ -269,7 +269,7 @@ private fun <T> sendAsyncWithHandler(
         // sendAsync throws in place of returning outer, so nobody receives it: fail it, so a handler
         // still running closes its own result, or close the result it already holds (SEAM-30).
         if (!outer.finishExceptionally(it)) {
-            closeUnreceivedValue(outer, it, alreadyClosed = callerResponse)
+            closeUndeliveredResult(outer, it, alreadyClosed = callerResponse)
         }
         throw it
     }
@@ -301,13 +301,13 @@ private fun <T> handOff(
     handler: ResponseHandler<T>,
     response: Response,
     executor: Executor,
-    mdcRestorer: Restorer?,
+    mdcRestorer: ContextSnapshot?,
 ) {
     val claimed = AtomicBoolean(false)
 
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
-            failHandlerAndCloseResponse(outer, response, asForeignCancellation(cause))
+            failHandlerAndCloseResponse(outer, response, wrapForeignCancellation(cause))
         }
     }
     try {
@@ -328,7 +328,7 @@ private fun <T> runHandlerWithMdc(
     outer: HandlerFuture<T>,
     handler: ResponseHandler<T>,
     response: Response,
-    mdcRestorer: Restorer?,
+    mdcRestorer: ContextSnapshot?,
 ) {
     if (mdcRestorer == null) {
         runHandler(outer, handler, response)
@@ -378,7 +378,7 @@ private fun <T> runHandler(
         val value = invokeHandlerAndClose(outer, handler, response)
         if (!outer.finishNormally(value) && value is AutoCloseable && value !== response) {
             // The future was settled while the handler ran, by its caller or by sendAsync failing
-            // it before rethrowing, so nobody receives this result: close it, as SdkTask closes
+            // it before rethrowing, so nobody receives this result: close it, as ClaimableFutureTask closes
             // its orphan (ASYNC-5).
             closeQuietly(value)
         }

@@ -24,14 +24,14 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.core.testing.SseTestBodies
-import org.dexpace.sdk.io.OkioIoProvider
-import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
-import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
+import org.dexpace.sdk.core.testing.StalledResponseBody
+import org.dexpace.sdk.core.testing.StubAsyncSender
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
+import org.dexpace.sdk.plugin.testing.StalledSseTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
@@ -189,7 +189,7 @@ class ReactorTest {
     fun `sendMono surfaces unwrapped errors via onError`() {
         val sentinel = IOException("net")
         val sender =
-            FutureSender {
+            StubAsyncSender {
                 CompletableFuture<Response>().apply {
                     completeExceptionally(
                         CompletionException(sentinel),
@@ -203,7 +203,7 @@ class ReactorTest {
 
     @Test
     fun `cancelling sendMono subscription aborts the call at the wire`() {
-        WireCancelProbeServer(headersHoldMs = 10_000L).use { probe ->
+        DelayedHeadersTestServer(headersHoldMs = 10_000L).use { probe ->
             OkHttpTransport.builder().build().use { transport ->
                 val pipeline = HttpPipeline.builder(transport).build()
                 val request = Request.builder().method(Method.GET).url(probe.url("/reactor-cancel")).build()
@@ -279,7 +279,7 @@ class ReactorTest {
             thrown.cause is IllegalStateException,
             "expected IllegalStateException on Reactor NonBlocking thread, got ${thrown.cause}",
         )
-        assertEquals(0, transport.callCount, "rejected NonBlocking call must never hit transport")
+        assertEquals(0, transport.requestCount, "rejected NonBlocking call must never hit transport")
 
         StepVerifier.create(pipeline.sendMono(getRequest(), RequestOptions.EMPTY, parallelExecutor))
             .expectError(IllegalStateException::class.java)
@@ -380,7 +380,7 @@ class ReactorTest {
                 bodies.add(body)
                 responseWithBody(request, body)
             }
-        val flux = sender.serverSentEvents(getRequest())
+        val flux = sender.sseFlux(getRequest())
         StepVerifier.create(flux)
             .assertNext { assertEquals(listOf("s1-a"), it.data) }
             .assertNext { assertEquals(listOf("s1-b"), it.data) }
@@ -405,23 +405,23 @@ class ReactorTest {
                     .body(body)
                     .build()
             }
-        val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).collectList().block() }
+        val failure = assertFailsWith<HttpException> { sender.sseFlux(getRequest()).collectList().block() }
         assertEquals(401, failure.status.code)
         assertTrue(body.closeCount >= 1, "the error response is closed")
     }
 
     @Test
     fun `serverSentEvents reads an error body on its scheduler, where disposal reaches it`() {
-        val errorBody = AbortableErrorBody()
+        val errorBody = StalledResponseBody()
         val pool = namedExecutor("sender")
         val scheduler = Schedulers.newSingle("sse-reader")
         try {
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
                     .executor(pool)
                     .build()
             val subscription =
-                pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+                pipeline.sseFlux(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
             assertTrue(errorBody.awaitRead())
             assertTrue(errorBody.readerThread.orEmpty().startsWith("sse-reader"), "read on ${errorBody.readerThread}")
             subscription.dispose()
@@ -438,15 +438,15 @@ class ReactorTest {
 
     @Test
     fun `serverSentEvents disposed before its error body is read closes the response unread`() {
-        val errorBody = AbortableErrorBody()
+        val errorBody = StalledResponseBody()
         val pipeline =
-            HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+            HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
                 .executor { it.run() }
                 .build()
         // Holds every task, so the read is still queued when the flux is disposed.
         val queued = CopyOnWriteArrayList<Runnable>()
         val scheduler = Schedulers.fromExecutor { queued.add(it) }
-        val subscription = pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+        val subscription = pipeline.sseFlux(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
         assertTrue(queued.isNotEmpty(), "the read must have been handed to the scheduler")
         subscription.dispose()
         assertEquals(1, errorBody.closeCount)
@@ -468,7 +468,7 @@ class ReactorTest {
                     .body(body)
                     .build()
             }
-        StepVerifier.create(sender.serverSentEvents(getRequest()))
+        StepVerifier.create(sender.sseFlux(getRequest()))
             .expectErrorMatches { it is IOException && it.message.orEmpty().contains("304") }
             .verify(FAILSAFE_TIMEOUT)
         assertEquals(1, body.closeCount, "the refused response is closed once")
@@ -486,7 +486,7 @@ class ReactorTest {
         val received = CopyOnWriteArrayList<ServerSentEvent>()
         Schedulers.parallel().schedule {
             subscriberThread.set(Thread.currentThread().name)
-            sender.serverSentEvents(getRequest())
+            sender.sseFlux(getRequest())
                 .subscribe(
                     { received.add(it) },
                     { done.countDown() },
@@ -513,7 +513,7 @@ class ReactorTest {
                 closes,
             )
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.serverSentEvents(getRequest()), 1)
+        StepVerifier.create(sender.sseFlux(getRequest()), 1)
             .assertNext { event ->
                 assertEquals(listOf("one"), event.data)
                 assertEquals(1, reads.get(), "request(1) must read at most 1 chunk")
@@ -528,7 +528,7 @@ class ReactorTest {
         val closes = AtomicInteger(0)
         val body = SseTestBodies.failingAfterFirstEvent("data: first\n\n", closes)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.serverSentEvents(getRequest()))
+        StepVerifier.create(sender.sseFlux(getRequest()))
             .assertNext { assertEquals(listOf("first"), it.data) }
             .expectErrorMatches { it is IOException && it.message == "stream broken" }
             .verify(FAILSAFE_TIMEOUT)
@@ -541,7 +541,7 @@ class ReactorTest {
         val closeBoom = IOException("close boom")
         val body = SseTestBodies.failingOnOpen(sourceBoom, closeBoom)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.serverSentEvents(getRequest()))
+        StepVerifier.create(sender.sseFlux(getRequest()))
             .expectErrorSatisfies { thrown ->
                 assertEquals(sourceBoom, thrown)
                 assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
@@ -551,13 +551,13 @@ class ReactorTest {
 
     @Test
     fun `serverSentEvents cancel mid-stream aborts blocked read on OkHttp`() {
-        StalledSseProbeServer().use { probe ->
+        StalledSseTestServer().use { probe ->
             OkHttpTransport.builder().readTimeout(Duration.ZERO).build().use { transport ->
                 val pipeline = HttpPipeline.builder(transport).build()
                 val request = Request.builder().method(Method.GET).url(probe.url("/sse")).build()
                 val firstSeen = CountDownLatch(1)
                 val disposable =
-                    pipeline.serverSentEvents(request)
+                    pipeline.sseFlux(request)
                         .subscribe({ firstSeen.countDown() }, {})
                 try {
                     assertTrue(firstSeen.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
@@ -576,7 +576,7 @@ class ReactorTest {
     @Test
     fun `serverSentEvents handles null response body cleanly`() {
         val sender = Sender { request, _ -> mockResponse(request, 204) }
-        StepVerifier.create(sender.serverSentEvents(getRequest()))
+        StepVerifier.create(sender.sseFlux(getRequest()))
             .verifyComplete()
     }
 
@@ -642,7 +642,7 @@ class ReactorTest {
         future: CompletableFuture<Response>,
         subscribed: CountDownLatch,
     ): Sender =
-        FutureSender {
+        StubAsyncSender {
             subscribed.countDown()
             future
         }

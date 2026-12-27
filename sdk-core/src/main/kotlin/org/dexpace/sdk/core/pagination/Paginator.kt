@@ -45,7 +45,7 @@ import java.util.stream.Stream
  *
  * The iterator terminates when either:
  *
- * - the current page's items are exhausted AND the strategy returned a `PageInfo` with a
+ * - the current page's items are exhausted AND the strategy returned a `PageResult` with a
  *   `null` next request (end of stream), or
  * - [maxPages] pages have already been fetched (the safety cap).
  *
@@ -81,8 +81,8 @@ import java.util.stream.Stream
  * Java callers use this class directly:
  * ```
  * Paginator<Item> paginator = new Paginator<>(sender, request, strategy);
- * for (Item item : paginator.iterateAll()) { ... }
- * paginator.streamAll().forEach(...);
+ * for (Item item : paginator.items()) { ... }
+ * paginator.stream().forEach(...);
  * ```
  *
  * @param T Element type yielded by the paginator.
@@ -90,7 +90,7 @@ import java.util.stream.Stream
  *   or a custom `Sender`).
  * @property initialRequest Request used to fetch the first page; also passed to the
  *   strategy as a template for building subsequent page requests and used as the trust anchor.
- * @property strategy Strategy that parses each response into a [PageInfo].
+ * @property strategy Strategy that parses each response into a [PageResult].
  * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the iterator
  *   will fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
  * @property options Per-call overrides applied to every page fetch (passed to
@@ -113,10 +113,10 @@ public class Paginator<T>
         }
 
         /** Lazy iterable over all items across all pages. Each call restarts pagination. */
-        public fun iterateAll(): Iterable<T> = Iterable { walker().items() }
+        public fun items(): Iterable<T> = Iterable { walker().items() }
 
         /** Sequential, ordered, unknown-size [Stream] over all items. */
-        public fun streamAll(): Stream<T> = walker().itemStream()
+        public fun stream(): Stream<T> = walker().itemStream()
 
         /**
          * Auto-closing page-level view exposing each page's live [Response] (raw status/headers).

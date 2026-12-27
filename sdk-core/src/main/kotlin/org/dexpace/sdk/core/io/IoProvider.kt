@@ -74,5 +74,5 @@ public interface IoProvider {
      * auto-resolved shim and an explicitly installed singleton are the *same* implementation and
      * suppress a spurious mixed-provider warning. Non-delegating providers keep the default.
      */
-    public val underlying: IoProvider get() = this
+    public val canonicalProvider: IoProvider get() = this
 }

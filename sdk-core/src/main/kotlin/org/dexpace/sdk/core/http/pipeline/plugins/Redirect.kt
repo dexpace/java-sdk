@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -19,13 +20,12 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import java.net.URL
 import java.util.Collections
 import java.util.EnumSet
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Built-in HTTP redirect plugin occupying the pipeline's `Redirect` slot (SD-42, SD-46, SD-59,
  * REDIR-1..31).
  *
- * Follows HTTP `301`, `302`, `307`, and `308` responses (plus `303` when [Builder.follow303] is
+ * Follows HTTP `301`, `302`, `307`, and `308` responses (plus `303` when [Builder.followSeeOther] is
  * enabled or when a custom [Builder.shouldRedirect] predicate opts in) up to [Builder.maxHops]
  * hops on both synchronous and asynchronous calls. Each hop is built from the request `Redirect`
  * passed downstream — never from `response.request` — so headers, query parameters, or path
@@ -58,7 +58,7 @@ public class Redirect private constructor(
     @get:JvmSynthetic
     internal val locationHeader: HttpHeaderName,
     @get:JvmSynthetic
-    internal val follow303: Boolean,
+    internal val followSeeOther: Boolean,
     @get:JvmSynthetic
     internal val allowSchemeDowngrade: Boolean,
     @get:JvmSynthetic
@@ -79,7 +79,7 @@ public class Redirect private constructor(
 
     override fun toString(): String =
         "Redirect(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
-            "locationHeader=${locationHeader.caseSensitiveName}, follow303=$follow303, " +
+            "locationHeader=${locationHeader.rawName}, followSeeOther=$followSeeOther, " +
             "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${shouldRedirect != null})"
 
     /**
@@ -91,7 +91,7 @@ public class Redirect private constructor(
         private var maxHops: Int = DEFAULT_MAX_HOPS
         private var allowedMethods: EnumSet<Method> = copyMethodEnumSet(defaultAllowedMethods)
         private var locationHeader: HttpHeaderName = HttpHeaderName.LOCATION
-        private var follow303: Boolean = false
+        private var followSeeOther: Boolean = false
         private var allowSchemeDowngrade: Boolean = false
         private var shouldRedirect: RedirectPredicate? = null
         private var logger: ClientLogger? = defaultLogger
@@ -100,7 +100,7 @@ public class Redirect private constructor(
             maxHops = source.maxHops
             allowedMethods = copyMethodEnumSet(source.allowedMethods)
             locationHeader = source.locationHeader
-            follow303 = source.follow303
+            followSeeOther = source.followSeeOther
             allowSchemeDowngrade = source.allowSchemeDowngrade
             shouldRedirect = source.shouldRedirect
             logger = source.logger
@@ -143,9 +143,9 @@ public class Redirect private constructor(
          * Any followed `303` — whether enabled here or chosen by [shouldRedirect] — is always
          * re-issued as a body-less `GET` with all `Content-*` headers removed (REDIR-5).
          */
-        public fun follow303(value: Boolean): Builder =
+        public fun followSeeOther(value: Boolean): Builder =
             apply {
-                follow303 = value
+                followSeeOther = value
             }
 
         /**
@@ -162,7 +162,7 @@ public class Redirect private constructor(
          * once a recognized `3xx` response's `Location` resolves to a usable target (REDIR-20,
          * REDIR-21). Pass `null` to restore the default policy.
          */
-        public fun shouldRedirect(value: RedirectPredicate?): Builder =
+        public fun redirectPredicate(value: RedirectPredicate?): Builder =
             apply {
                 shouldRedirect = value
             }
@@ -184,7 +184,7 @@ public class Redirect private constructor(
                 maxHops = maxHops,
                 allowedMethods = allowedMethods,
                 locationHeader = locationHeader,
-                follow303 = follow303,
+                followSeeOther = followSeeOther,
                 allowSchemeDowngrade = allowSchemeDowngrade,
                 shouldRedirect = shouldRedirect,
                 logger = logger,
@@ -193,7 +193,7 @@ public class Redirect private constructor(
 
         override fun toString(): String =
             "Redirect.Builder(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
-                "locationHeader=${locationHeader.caseSensitiveName}, follow303=$follow303, " +
+                "locationHeader=${locationHeader.rawName}, followSeeOther=$followSeeOther, " +
                 "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${shouldRedirect != null})"
 
         internal companion object {

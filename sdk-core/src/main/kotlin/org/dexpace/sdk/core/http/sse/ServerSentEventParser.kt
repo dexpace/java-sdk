@@ -235,7 +235,7 @@ internal class ServerSentEventParser {
         pendingEvents.addLast(
             ServerSentEvent(
                 id = id,
-                event = event,
+                type = event,
                 data = data ?: emptyList(),
                 comment = comment,
                 retry = retry,

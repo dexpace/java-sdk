@@ -53,7 +53,7 @@ class RecordingSpan internal constructor(
     val attributes: MutableMap<String, Any> = Collections.synchronizedMap(LinkedHashMap(initialAttributes))
 
     /** Counts down once [end] is called. */
-    val endedLatch: CountDownLatch = CountDownLatch(1)
+    val endLatch: CountDownLatch = CountDownLatch(1)
 
     /** Error type passed to [setError], or `null` if unset. */
     @Volatile
@@ -67,12 +67,12 @@ class RecordingSpan internal constructor(
         get() = ends.get()
 
     /** `true` once [end] has been called. */
-    val ended: Boolean
+    val isEnded: Boolean
         get() = endCount > 0
 
     /** Throwable passed to [end], or `null` when ended normally or still open. */
     @Volatile
-    var endedThrowable: Throwable? = null
+    var endError: Throwable? = null
         private set
 
     override fun setAttribute(
@@ -102,12 +102,12 @@ class RecordingSpan internal constructor(
 
     override fun end() {
         ends.incrementAndGet()
-        endedLatch.countDown()
+        endLatch.countDown()
     }
 
     override fun end(throwable: Throwable) {
-        endedThrowable = throwable
+        endError = throwable
         ends.incrementAndGet()
-        endedLatch.countDown()
+        endLatch.countDown()
     }
 }

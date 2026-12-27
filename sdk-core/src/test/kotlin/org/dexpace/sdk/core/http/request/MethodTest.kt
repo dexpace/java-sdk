@@ -13,15 +13,15 @@ import kotlin.test.assertEquals
 class MethodTest {
     @Test
     fun `all methods carry the canonical uppercase token`() {
-        assertEquals("GET", Method.GET.method)
-        assertEquals("POST", Method.POST.method)
-        assertEquals("PUT", Method.PUT.method)
-        assertEquals("DELETE", Method.DELETE.method)
-        assertEquals("PATCH", Method.PATCH.method)
-        assertEquals("HEAD", Method.HEAD.method)
-        assertEquals("OPTIONS", Method.OPTIONS.method)
-        assertEquals("TRACE", Method.TRACE.method)
-        assertEquals("CONNECT", Method.CONNECT.method)
+        assertEquals("GET", Method.GET.token)
+        assertEquals("POST", Method.POST.token)
+        assertEquals("PUT", Method.PUT.token)
+        assertEquals("DELETE", Method.DELETE.token)
+        assertEquals("PATCH", Method.PATCH.token)
+        assertEquals("HEAD", Method.HEAD.token)
+        assertEquals("OPTIONS", Method.OPTIONS.token)
+        assertEquals("TRACE", Method.TRACE.token)
+        assertEquals("CONNECT", Method.CONNECT.token)
     }
 
     @Test

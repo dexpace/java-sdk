@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.http.response.Response
 // action item 3.
 //
 // None of these subclasses sets its own retryable flag: `HttpException.isRetryable` is derived
-// from `RetryUtils.isRetryable(status.code)` (the single source of truth), so the baked flag
+// from `RetryClassifier.isRetryable(status.code)` (the single source of truth), so the baked flag
 // always mirrors the live retry policy — 408 / 429 and the 5xx range except 501 / 505 are
 // retryable, everything else is not. Fallback subclasses (`ClientErrorException`,
 // `ServerErrorException`) get the same per-code classification for free.
@@ -93,7 +93,7 @@ public open class MethodNotAllowedException
     ) : HttpException(response, message, cause, value)
 
 /**
- * `408 Request Timeout`. The server timed out waiting for the request. **Retryable** — the
+ * `408 Request Timeout`. The server timed out waiting for the request. **RetryClassifiable** — the
  * server explicitly invites the client to repeat the request without modification (RFC 7231
  * §6.5.7), so the baked `retryable` flag is `true` for this code.
  */
@@ -175,7 +175,7 @@ public open class UnprocessableEntityException
 
 /**
  * `429 Too Many Requests`. The user has sent too many requests in a given amount of time
- * ("rate limiting"). **Retryable**, with the `Retry` plugin honoring the headers its
+ * ("rate limiting"). **RetryClassifiable**, with the `Retry` plugin honoring the headers its
  * `retryAfterHeaders` lists: `Retry-After` and its millisecond variants by default, and
  * `X-RateLimit-Reset` only when added (RETRY-21).
  */
@@ -190,7 +190,7 @@ public open class TooManyRequestsException
 
 /**
  * `500 Internal Server Error`. Generic server-side failure with no more specific code
- * applicable. **Retryable** — typically a transient condition (deployment in progress, GC
+ * applicable. **RetryClassifiable** — typically a transient condition (deployment in progress, GC
  * pause, downstream blip).
  */
 public open class InternalServerErrorException
@@ -204,7 +204,7 @@ public open class InternalServerErrorException
 
 /**
  * `502 Bad Gateway`. An intermediary received an invalid response from an upstream server.
- * **Retryable** — usually a transient routing or upstream-health issue.
+ * **RetryClassifiable** — usually a transient routing or upstream-health issue.
  */
 public open class BadGatewayException
     @JvmOverloads
@@ -217,7 +217,7 @@ public open class BadGatewayException
 
 /**
  * `503 Service Unavailable`. The server is currently unable to handle the request due to
- * temporary overloading or maintenance. **Retryable** — the explicit "try again later"
+ * temporary overloading or maintenance. **RetryClassifiable** — the explicit "try again later"
  * signal from the server.
  */
 public open class ServiceUnavailableException
@@ -231,7 +231,7 @@ public open class ServiceUnavailableException
 
 /**
  * `504 Gateway Timeout`. An intermediary did not receive a timely response from an upstream
- * server. **Retryable** — typically a transient slow-path or upstream-saturation condition.
+ * server. **RetryClassifiable** — typically a transient slow-path or upstream-saturation condition.
  */
 public open class GatewayTimeoutException
     @JvmOverloads
@@ -245,7 +245,7 @@ public open class GatewayTimeoutException
 /**
  * Fallback for 4xx statuses without a dedicated subclass (402, 406, 411, 414, 416, 417, 418,
  * 421, 423–428, 431, 451). The baked `retryable` flag mirrors
- * [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for the exact
+ * [RetryClassifier.isRetryable][org.dexpace.sdk.core.internal.RetryClassifier.isRetryable] for the exact
  * status code, so these client errors are not retryable. (408 is *not* routed here — it has
  * its own [RequestTimeoutException] so its `retryable = true` is never lost to this fallback.)
  */
@@ -260,7 +260,7 @@ public open class ClientErrorException
 
 /**
  * Fallback for 5xx statuses without a dedicated subclass (501, 505–511). The baked `retryable`
- * flag mirrors [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for
+ * flag mirrors [RetryClassifier.isRetryable][org.dexpace.sdk.core.internal.RetryClassifier.isRetryable] for
  * the exact status code: most 5xx codes are retryable, but **501** (Not Implemented) and
  * **505** (HTTP Version Not Supported) are not — the field agrees with the live retry policy
  * for those codes instead of contradicting it.

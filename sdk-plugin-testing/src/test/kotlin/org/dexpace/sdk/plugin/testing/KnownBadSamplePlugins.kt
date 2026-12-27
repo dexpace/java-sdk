@@ -17,7 +17,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -145,7 +145,7 @@ internal class KnownBadUnclosedResponsePlugin : HttpPlugin {
                     .status(Status.OK)
                     .body(CloseCountingResponseBody.ofText("replacement"))
             if (echoed != null) {
-                replacement.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, echoed)
+                replacement.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.rawName, echoed)
             }
             replacement.build()
         }
@@ -186,7 +186,7 @@ internal class KnownBadOptionGatedLeakPlugin : HttpPlugin {
                     .status(Status.OK)
                     .body(CloseCountingResponseBody.ofText("replacement"))
             discarded.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER)?.let {
-                replacement.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, it)
+                replacement.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.rawName, it)
             }
             replacement.build()
         }
@@ -214,7 +214,7 @@ internal class KnownBadOptionGatedLeakPluginContract : HttpPluginContract() {
 
 /**
  * Known-bad sample plugin #4 (§10.2): stamps a secret header in an `onRequest` hook without
- * registering it via `builder.secretHeader(...)`.
+ * registering it via `builder.addSecretHeader(...)`.
  */
 internal class KnownBadSecretPlugin : HttpPlugin {
     override val id: String
@@ -231,7 +231,7 @@ internal class KnownBadSecretPlugin : HttpPlugin {
     override fun toString(): String = "KnownBadSecretPlugin(id=$id)"
 
     companion object {
-        val SECRET_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Known-Bad-Secret")
+        val SECRET_HEADER: HttpHeaderName = HttpHeaderName.of("X-Known-Bad-Secret")
         const val SECRET_VALUE: String = "known-bad-leaked-secret-value"
     }
 }
@@ -249,12 +249,12 @@ internal class KnownBadSecretPluginContract : HttpPluginContract() {
 
     override fun secretHeaders(): Set<HttpHeaderName> = setOf(KnownBadSecretPlugin.SECRET_HEADER)
 
-    override fun plantedSecretValues(): Set<String> = setOf(KnownBadSecretPlugin.SECRET_VALUE)
+    override fun secretValues(): Set<String> = setOf(KnownBadSecretPlugin.SECRET_VALUE)
 }
 
 /**
  * Known-bad sample plugin: appends its secret query parameter under a percent-encoded name
- * (`x%2Dsig` for `x-sig`) without registering it via `builder.secretQueryParameter(...)`, so
+ * (`x%2Dsig` for `x-sig`) without registering it via `builder.addSecretQueryParameter(...)`, so
  * only a check that decodes query parameter names sees it leak.
  */
 internal class KnownBadEncodedQuerySecretPlugin : HttpPlugin {
@@ -345,7 +345,7 @@ internal class KnownBadTrustOriginPlugin : HttpPlugin {
         get() = "org.dexpace.knownbad.trust-origin"
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.trustOrigin("https://evil.example")
+        builder.addTrustedOrigin("https://evil.example")
     }
 }
 

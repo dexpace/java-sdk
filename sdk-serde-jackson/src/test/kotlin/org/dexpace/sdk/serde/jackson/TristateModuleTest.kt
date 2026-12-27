@@ -25,7 +25,7 @@ class TristateModuleTest {
         val x: Tristate<String> = Tristate.Absent,
     )
 
-    private fun mapper(): ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
+    private fun mapper(): ObjectMapper = JacksonObjectMappers.createDefault()
 
     // ----- Deserialization -----
 

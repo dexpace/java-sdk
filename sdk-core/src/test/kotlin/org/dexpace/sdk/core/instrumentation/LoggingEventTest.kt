@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.MDC
 import org.slf4j.event.Level
 import org.slf4j.spi.MDCAdapter
@@ -43,8 +43,8 @@ class LoggingEventTest {
         }
     }
 
-    private fun enabledLogger(globalContext: Map<String, Any?> = emptyMap()): Pair<ClientLogger, FakeSlf4jLogger> {
-        val fake = FakeSlf4jLogger(threshold = Level.TRACE)
+    private fun enabledLogger(globalContext: Map<String, Any?> = emptyMap()): Pair<ClientLogger, RecordingSlf4jLogger> {
+        val fake = RecordingSlf4jLogger(threshold = Level.TRACE)
         return ClientLogger.forTesting(fake, globalContext) to fake
     }
 
@@ -124,12 +124,12 @@ class LoggingEventTest {
 
     @Test
     fun `disabled level uses the NOOP singleton and emits no log lines`() {
-        val fake = FakeSlf4jLogger(threshold = Level.ERROR) // VERBOSE -> DEBUG, disabled
+        val fake = RecordingSlf4jLogger(threshold = Level.ERROR) // VERBOSE -> DEBUG, disabled
         val logger = ClientLogger.forTesting(fake)
 
         // Run many iterations; with NOOP the chain must not produce events.
         repeat(1000) {
-            val ev = logger.atVerbose()
+            val ev = logger.atDebug()
             assertSame(LoggingEvent.NOOP, ev)
             ev.event("e").field("k", "v").field("n", 42L).cause(RuntimeException()).log("ignored")
         }
@@ -294,7 +294,7 @@ class LoggingEventTest {
     @Test
     fun `globalContext map is shared, not copied per event`() {
         val ctx = mapOf("a" to 1)
-        val fake = FakeSlf4jLogger(threshold = Level.TRACE)
+        val fake = RecordingSlf4jLogger(threshold = Level.TRACE)
         val logger = ClientLogger.forTesting(fake, ctx)
 
         // Same reference is held; mutating user-side post-construction is not supported,
@@ -628,7 +628,7 @@ class LoggingEventTest {
         installBasicMdcAdapter()
         MDC.put(LoggingEvent.EVENT_KEY, "from-mdc")
         // Null allow-list folds all MDC keys, so "event" would otherwise be folded.
-        val fake = FakeSlf4jLogger(threshold = Level.TRACE)
+        val fake = RecordingSlf4jLogger(threshold = Level.TRACE)
         val logger = ClientLogger.forTesting(fake, mdcKeys = null)
         logger.atInfo().event("request.start").log()
 
@@ -672,7 +672,7 @@ class LoggingEventTest {
     fun `no DEBUG diagnostic when the level is disabled`() {
         // The diagnostic must cost nothing visible when DEBUG is off — SLF4J's parameterised
         // logging skips formatting, and nothing is recorded.
-        val fake = FakeSlf4jLogger(threshold = Level.INFO)
+        val fake = RecordingSlf4jLogger(threshold = Level.INFO)
         val logger = ClientLogger.forTesting(fake)
         logger.atInfo().event("request.start").field(LoggingEvent.EVENT_KEY, "override").log()
 
@@ -779,7 +779,7 @@ class LoggingEventTest {
         MDC.put("span.id", "s2")
         MDC.put("x-app-tenant", "widgets")
         MDC.put("user.id", "u99")
-        val fake = FakeSlf4jLogger(threshold = org.slf4j.event.Level.TRACE)
+        val fake = RecordingSlf4jLogger(threshold = org.slf4j.event.Level.TRACE)
         val logger = ClientLogger.forTesting(fake, mdcKeys = setOf("trace.id", "span.id", "x-app-tenant"))
         logger.atInfo().event("test.event").log()
         val kv = fake.records.single().keyValues.toMap()
@@ -796,7 +796,7 @@ class LoggingEventTest {
         MDC.put("trace.id", "t3")
         MDC.put("x-app-tenant", "legacy")
         MDC.put("user.id", "u0")
-        val fake = FakeSlf4jLogger(threshold = org.slf4j.event.Level.TRACE)
+        val fake = RecordingSlf4jLogger(threshold = org.slf4j.event.Level.TRACE)
         val logger = ClientLogger.forTesting(fake, mdcKeys = null)
         logger.atInfo().event("test.event").log()
         val kv = fake.records.single().keyValues.toMap()

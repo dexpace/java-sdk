@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.MalformedURLException
 import java.net.URL
 
@@ -29,7 +29,7 @@ import java.net.URL
  * `'@'`, contains `'['` or `']'` in `userinfo` or outside a single bracketed host literal, has an
  * invalid bracketed host literal, or has a port containing any non-digit character has no origin
  * (`of(url) == null`). Such a URL is trusted ONLY when its authority is non-empty, its authority
- * and path boundary are valid ([UrlParts.hasMalformedAuthorityOrPath] is `false`), its scheme
+ * and path boundary are valid ([UrlSyntax.hasMalformedAuthorityOrPath] is `false`), its scheme
  * matches the trust root's (ASCII case-insensitively), and its raw authority is identical
  * character-for-character to the trust root's.
  */
@@ -42,8 +42,8 @@ internal class Origin private constructor(
      * Zero-allocation match against [url] assuming [hasValidOrigin] already succeeded for [url].
      */
     fun matchesValidUrl(url: URL): Boolean =
-        UrlParts.asciiEqualsIgnoreCase(scheme, url.protocol) &&
-            UrlParts.asciiEqualsIgnoreCase(host, url.host) &&
+        UrlSyntax.asciiEqualsIgnoreCase(scheme, url.protocol) &&
+            UrlSyntax.asciiEqualsIgnoreCase(host, url.host) &&
             port == effectivePort(url.protocol, url.port)
 
     /** Returns the canonical `scheme://host` (or `scheme://host:port` for non-default ports). */
@@ -83,7 +83,7 @@ internal class Origin private constructor(
          * and non-empty host that yields an origin tuple under SD-40. Allocates nothing.
          */
         fun hasValidOrigin(url: URL): Boolean =
-            !UrlParts.hasMalformedAuthorityOrPath(url) && hasValidOriginAfterBoundaryCheck(url)
+            !UrlSyntax.hasMalformedAuthorityOrPath(url) && hasValidOriginAfterBoundaryCheck(url)
 
         private fun hasValidOriginAfterBoundaryCheck(url: URL): Boolean {
             val authority = url.authority
@@ -97,7 +97,7 @@ internal class Origin private constructor(
             }
             val hostStart = lastAt + 1
             return hostStart < authority.length &&
-                !UrlParts.hasInvalidAuthorityColon(authority, hostStart, authority.length)
+                !UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length)
         }
 
         /**
@@ -126,7 +126,7 @@ internal class Origin private constructor(
          */
         fun parseTrustedOrigin(origin: String): Origin {
             // Messages show the input redacted: its userinfo may hold a password (OBS-11).
-            val shown = UrlRedactor.redactUrlValue(origin)
+            val shown = UrlRedactor.redact(origin)
             val url =
                 try {
                     URL(origin)
@@ -136,7 +136,7 @@ internal class Origin private constructor(
                         "Invalid trusted origin '$shown': must be an absolute http or https URL",
                     )
                 }
-            require(UrlParts.isHttpScheme(url.protocol)) {
+            require(UrlSyntax.isHttpScheme(url.protocol)) {
                 "Invalid trusted origin '$shown': scheme must be http or https"
             }
             require(hasValidOrigin(url)) {
@@ -165,13 +165,13 @@ internal class Origin private constructor(
             a: URL,
             b: URL,
         ): Boolean =
-            UrlParts.asciiEqualsIgnoreCase(a.protocol, b.protocol) &&
-                UrlParts.asciiEqualsIgnoreCase(a.host, b.host) &&
+            UrlSyntax.asciiEqualsIgnoreCase(a.protocol, b.protocol) &&
+                UrlSyntax.asciiEqualsIgnoreCase(a.host, b.host) &&
                 effectivePort(a.protocol, a.port) == effectivePort(b.protocol, b.port)
 
         /**
          * Returns `true` iff [target] is trusted against [trustRoot] alone under SD-40:
-         * - neither has a malformed authority or path boundary ([UrlParts.hasMalformedAuthorityOrPath]), AND
+         * - neither has a malformed authority or path boundary ([UrlSyntax.hasMalformedAuthorityOrPath]), AND
          * - [target] has a non-empty authority identical to [trustRoot]'s non-empty authority AND
          *   their schemes match (ASCII case-insensitively), OR
          * - both have valid origins and their normalized origins are equal.
@@ -182,13 +182,13 @@ internal class Origin private constructor(
             target: URL,
             trustRoot: URL,
         ): Boolean {
-            if (target.authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(target)) {
+            if (target.authority.isNullOrEmpty() || UrlSyntax.hasMalformedAuthorityOrPath(target)) {
                 return false
             }
             if (target === trustRoot) {
                 return true
             }
-            if (UrlParts.hasMalformedAuthorityOrPath(trustRoot)) {
+            if (UrlSyntax.hasMalformedAuthorityOrPath(trustRoot)) {
                 return false
             }
             return sameSchemeAndAuthority(target, trustRoot) ||
@@ -208,7 +208,7 @@ internal class Origin private constructor(
             call: Call,
             url: URL,
         ): Boolean {
-            if (url.authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(url)) {
+            if (url.authority.isNullOrEmpty() || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
                 return false
             }
             val root = call.trustRoot
@@ -225,7 +225,7 @@ internal class Origin private constructor(
         private fun matchesRootIdentity(
             url: URL,
             root: URL,
-        ): Boolean = url === root || (!UrlParts.hasMalformedAuthorityOrPath(root) && sameSchemeAndAuthority(url, root))
+        ): Boolean = url === root || (!UrlSyntax.hasMalformedAuthorityOrPath(root) && sameSchemeAndAuthority(url, root))
 
         private fun sameSchemeAndAuthority(
             target: URL,
@@ -235,7 +235,7 @@ internal class Origin private constructor(
             val rootAuth = trustRoot.authority
             return !targetAuth.isNullOrEmpty() &&
                 !rootAuth.isNullOrEmpty() &&
-                UrlParts.asciiEqualsIgnoreCase(target.protocol, trustRoot.protocol) &&
+                UrlSyntax.asciiEqualsIgnoreCase(target.protocol, trustRoot.protocol) &&
                 targetAuth == rootAuth
         }
 
@@ -269,14 +269,14 @@ internal class Origin private constructor(
                 return valid.toOriginString()
             }
             val authority = url.authority
-            if (authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(url)) {
+            if (authority.isNullOrEmpty() || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
                 return UrlRedactor.MALFORMED
             }
-            val at = UrlParts.userinfoEndIndex(authority)
+            val at = UrlSyntax.userinfoEndIndex(authority)
             val hostStart = at + 1
             if (
                 hostStart >= authority.length ||
-                UrlParts.hasInvalidAuthorityColon(authority, hostStart, authority.length)
+                UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length)
             ) {
                 return UrlRedactor.MALFORMED
             }
@@ -350,8 +350,8 @@ internal class Origin private constructor(
 
         private fun defaultPort(scheme: String): Int =
             when {
-                UrlParts.asciiEqualsIgnoreCase(scheme, "http") -> HTTP_DEFAULT_PORT
-                UrlParts.asciiEqualsIgnoreCase(scheme, "https") -> HTTPS_DEFAULT_PORT
+                UrlSyntax.asciiEqualsIgnoreCase(scheme, "http") -> HTTP_DEFAULT_PORT
+                UrlSyntax.asciiEqualsIgnoreCase(scheme, "https") -> HTTPS_DEFAULT_PORT
                 else -> -1
             }
 

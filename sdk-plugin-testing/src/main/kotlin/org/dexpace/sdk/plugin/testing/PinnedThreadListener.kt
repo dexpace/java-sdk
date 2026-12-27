@@ -59,20 +59,20 @@ public class PinnedThreadListener : LauncherSessionListener {
 /**
  * Process-wide capture of JDK 21 `-Djdk.tracePinnedThreads=full` traces printed to `System.out`.
  *
- * Replaces `System.out` with a [PrintStream] over a [TeeOutputStream], whose own platform thread
+ * Replaces `System.out` with a [PrintStream] over an [AsyncTeeOutputStream], whose own platform thread
  * copies what is printed to the original stream and records each line, so a printing thread never
- * waits on the original stream (see [TeeOutputStream]). Uses [ReentrantLock], never `synchronized`.
+ * waits on the original stream (see [AsyncTeeOutputStream]). Uses [ReentrantLock], never `synchronized`.
  */
 internal object PinnedThreadCapture {
     const val TRACE_PROPERTY: String = "jdk.tracePinnedThreads"
-    const val KNOWN_BAD_PINNING_CLASS: String = "org.dexpace.sdk.plugin.testing.KnownBadPinningPlugin"
+    const val EXCLUDED_PINNING_CLASS: String = "org.dexpace.sdk.plugin.testing.KnownBadPinningPlugin"
 
     private val lock = ReentrantLock()
     private var installDepth = 0
     private var originalOut: PrintStream? = null
     private var installedOut: PrintStream? = null
-    private var teeStream: TeeOutputStream? = null
-    private val buffer = PinnedThreadTraceBuffer(KNOWN_BAD_PINNING_CLASS)
+    private var teeStream: AsyncTeeOutputStream? = null
+    private val buffer = PinnedThreadTraceBuffer(EXCLUDED_PINNING_CLASS)
 
     fun isTracingEnabled(): Boolean = !System.getProperty(TRACE_PROPERTY).isNullOrBlank()
 
@@ -82,7 +82,7 @@ internal object PinnedThreadCapture {
         lock.withLock {
             if (installDepth == 0) {
                 val orig = System.out
-                val tee = TeeOutputStream(orig, ::recordLine)
+                val tee = AsyncTeeOutputStream(orig, ::recordLine)
                 // Exactly PrintStream, not a subclass: JDK 21's pinned-thread printer writes only to a
                 // stream guarded by the JDK's internal lock, which it tries without waiting.
                 val wrapped = PrintStream(tee, true, StandardCharsets.UTF_8.name())
@@ -97,7 +97,7 @@ internal object PinnedThreadCapture {
 
     fun uninstallAndCollectUnexpected(): List<String> {
         var wrapped: PrintStream? = null
-        var tee: TeeOutputStream? = null
+        var tee: AsyncTeeOutputStream? = null
         val shouldCollect =
             lock.withLock {
                 if (installDepth <= 0) {
@@ -242,7 +242,7 @@ internal class PinnedThreadTraceBuffer(
  * So output reaches the runner's stream just after its print returns, and a line printed as a test
  * ends can be reported with the next test.
  */
-internal class TeeOutputStream(
+internal class AsyncTeeOutputStream(
     private val downstream: OutputStream,
     private val onLine: (String) -> Unit,
     private val drainTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(DRAIN_TIMEOUT_SECONDS),

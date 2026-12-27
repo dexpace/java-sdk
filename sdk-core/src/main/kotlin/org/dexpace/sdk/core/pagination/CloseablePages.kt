@@ -55,7 +55,7 @@ import java.util.stream.Stream
 public class CloseablePages<T>
     internal constructor(
         private val source: Iterator<Page<T>>,
-    ) : AutoCloseable, Iterable<Page<T>> {
+    ) : java.io.Closeable, Iterable<Page<T>> {
         private var current: Page<T>? = null
 
         // A page fetched by hasNext() but not yet returned by next(). The source's hasNext() runs

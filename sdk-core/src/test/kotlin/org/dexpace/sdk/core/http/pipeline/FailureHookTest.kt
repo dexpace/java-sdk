@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
 import java.net.URL
@@ -58,12 +58,12 @@ class FailureHookTest {
 
     @Test
     fun `a failure hook's error is what a call its deadline ended fails with`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val mapped = IOException("mapped")
         val seen = ArrayList<IOException>()
         val pipeline =
-            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() })
+            HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> CompletableFuture() })
                 .clock(clock)
                 .scheduler(scheduler)
                 .executor { it.run() }

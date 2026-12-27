@@ -16,8 +16,8 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.Closeable
 import java.io.IOException
@@ -74,7 +74,7 @@ class SseStreamTest {
     @Test
     fun `full iteration yields all events and auto-closes the resource`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(source("data: a\n\ndata: b\n\n"), resource)
+        val stream = SseStream.of(source("data: a\n\ndata: b\n\n"), resource)
 
         val events = stream.toList()
 
@@ -88,7 +88,7 @@ class SseStreamTest {
     @Test
     fun `explicit close propagates to the resource`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(source("data: a\n\n"), resource)
+        val stream = SseStream.of(source("data: a\n\n"), resource)
 
         assertFalse(resource.isClosed)
         stream.close()
@@ -99,7 +99,7 @@ class SseStreamTest {
     fun `use block closes the resource even on partial consume`() {
         val resource = CountingCloseable()
         val first =
-            SseStream.from(source("data: a\n\ndata: b\n\ndata: c\n\n"), resource).use { stream ->
+            SseStream.of(source("data: a\n\ndata: b\n\ndata: c\n\n"), resource).use { stream ->
                 // Pull only the first event, then leave the use block — the rest are abandoned.
                 stream.iterator().next()
             }
@@ -112,7 +112,7 @@ class SseStreamTest {
     @Test
     fun `close is idempotent`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(source("data: a\n\n"), resource)
+        val stream = SseStream.of(source("data: a\n\n"), resource)
 
         stream.close()
         stream.close()
@@ -123,7 +123,7 @@ class SseStreamTest {
 
     @Test
     fun `iterator may only be taken once`() {
-        val stream = SseStream.from(source("data: a\n\n"), CountingCloseable())
+        val stream = SseStream.of(source("data: a\n\n"), CountingCloseable())
 
         stream.iterator()
         assertFailsWith<IllegalStateException> { stream.iterator() }
@@ -131,7 +131,7 @@ class SseStreamTest {
 
     @Test
     fun `iterator on a closed stream throws`() {
-        val stream = SseStream.from(source("data: a\n\n"), CountingCloseable())
+        val stream = SseStream.of(source("data: a\n\n"), CountingCloseable())
         stream.close()
 
         assertFailsWith<IllegalStateException> { stream.iterator() }
@@ -140,7 +140,7 @@ class SseStreamTest {
     @Test
     fun `out-of-band close ends an in-flight iteration cleanly`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(source("data: a\n\ndata: b\n\ndata: c\n\n"), resource)
+        val stream = SseStream.of(source("data: a\n\ndata: b\n\ndata: c\n\n"), resource)
         val iter = stream.iterator()
 
         // Consume the first event, then close mid-iteration (e.g. cancellation).
@@ -156,7 +156,7 @@ class SseStreamTest {
     @Test
     fun `mid-stream reader failure propagates and releases the resource`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(failingSourceAfter("data: good\n\n"), resource)
+        val stream = SseStream.of(failingSourceAfter("data: good\n\n"), resource)
         val iter = stream.iterator()
 
         assertEquals(listOf("good"), iter.next().data)
@@ -173,7 +173,7 @@ class SseStreamTest {
     @Test
     fun `toList propagates a mid-stream failure but still releases the resource`() {
         val resource = CountingCloseable()
-        val stream = SseStream.from(failingSourceAfter("data: good\n\n"), resource)
+        val stream = SseStream.of(failingSourceAfter("data: good\n\n"), resource)
 
         // A bare terminal operation (no use{}) still releases the response on a mid-stream drop.
         assertFailsWith<IOException> { stream.toList() }
@@ -183,7 +183,7 @@ class SseStreamTest {
     @Test
     fun `a resource close failure on clean end-of-stream does not discard already-read events`() {
         val stream =
-            SseStream.from(source("data: a\n\ndata: b\n\n"), Closeable { throw IOException("release failed") })
+            SseStream.of(source("data: a\n\ndata: b\n\n"), Closeable { throw IOException("release failed") })
 
         // Every event was read successfully; a failure to release the connection on the terminal
         // pull must not turn that into a thrown result and lose the collected events.
@@ -196,7 +196,7 @@ class SseStreamTest {
 
     @Test
     fun `explicit close surfaces a resource close failure`() {
-        val stream = SseStream.from(source("data: a\n\n"), Closeable { throw IOException("release failed") })
+        val stream = SseStream.of(source("data: a\n\n"), Closeable { throw IOException("release failed") })
 
         // Unlike automatic end-of-stream cleanup, an explicit close() is the caller asking to
         // release, so a release failure is propagated to them.
@@ -205,9 +205,9 @@ class SseStreamTest {
 
     @Test
     fun `a close failure during end-of-stream cleanup is logged at warning`() {
-        val fakeSlf4j = FakeSlf4jLogger("test.sse")
+        val fakeSlf4j = RecordingSlf4jLogger("test.sse")
         val stream =
-            SseStream.fromReader(
+            SseStream.of(
                 ServerSentEventReader(source("data: a\n\n")),
                 Closeable { throw IOException("release failed") },
                 ClientLogger.forTesting(fakeSlf4j),
@@ -293,11 +293,11 @@ class SseStreamTest {
     fun `close during a blocked read aborts the exchange of a body or a rebuilt response`() {
         val openers =
             mapOf<String, (Response) -> SseStream>(
-                "body" to { SseStream.from(checkNotNull(it.body).source(), checkNotNull(it.body)) },
+                "body" to { SseStream.of(checkNotNull(it.body).source(), checkNotNull(it.body)) },
                 "rebuilt response" to { it.newBuilder().addHeader("X-Copy", "1").build().sseStream() },
                 "rebuilt response's body" to { response ->
                     val copy = response.newBuilder().build()
-                    SseStream.from(checkNotNull(copy.body).source(), checkNotNull(copy.body))
+                    SseStream.of(checkNotNull(copy.body).source(), checkNotNull(copy.body))
                 },
             )
         for ((name, open) in openers) {
@@ -394,7 +394,7 @@ class SseStreamTest {
                     }
                 }
             }
-        val stream = SseStream.from(blockingSource, resource)
+        val stream = SseStream.of(blockingSource, resource)
         val iter = stream.iterator()
         val failure = AtomicReference<Throwable?>()
         val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
@@ -465,7 +465,7 @@ class SseStreamTest {
     fun `fromReader binds an existing reader to a resource`() {
         val resource = CountingCloseable()
         val reader = ServerSentEventReader(source("data: x\n\n"))
-        val stream = SseStream.fromReader(reader, resource)
+        val stream = SseStream.of(reader, resource)
 
         val events = stream.toList()
         assertEquals(listOf("x"), events.single().data)
@@ -509,7 +509,7 @@ class SseStreamTest {
         val second = reader.next()
         val end = reader.next()
 
-        assertEquals("big", first?.event)
+        assertEquals("big", first?.type)
         assertEquals(listOf(largeData), first?.data)
         assertEquals(listOf("tail"), second?.data)
         assertEquals(null, end)

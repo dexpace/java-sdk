@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -14,24 +15,23 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.Retryable
-import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
+import org.dexpace.sdk.core.internal.RetryClassifier
 import java.io.IOException
 import java.time.Duration
 import java.util.Collections
 import java.util.IdentityHashMap
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Built-in pipeline plugin configuring the runtime's Retry slot (SD-54, SD-55, RETRY-1..50).
  *
  * Retries failed exchanges iteratively on both blocking (`send`) and asynchronous (`sendAsync`)
  * paths when BOTH axes hold:
- * 1. **Retryable condition** — judged by [shouldRetry] (by default [defaultShouldRetry]: statuses `408`,
- *    `429`, and `500..599` except `501` and `505`; `IOException`s honoring [Retryable] on the
+ * 1. **RetryClassifiable condition** — judged by [shouldRetry] (by default [defaultPredicate]: statuses `408`,
+ *    `429`, and `500..599` except `501` and `505`; `IOException`s honoring [RetryClassifiable] on the
  *    error or its cause chain, falling back to `IOException`/`TimeoutException`). Cancelled calls,
  *    expired call deadlines, and interrupted threads are always terminal and never retried. Only an
- *    `IOException` fails an attempt, so a `RuntimeException` that implements [Retryable]
+ *    `IOException` fails an attempt, so a `RuntimeException` that implements [RetryClassifiable]
  *    propagates without a retry (#249 asked otherwise and was declined).
  * 2. **Re-sendable request** — a request is retry-safe iff either (a) it has no body and its
  *    method is idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`) or it carries
@@ -83,7 +83,7 @@ public class Retry private constructor(
     internal val shouldRetry: RetryPredicate,
     /** Optional caller delay override consulted before pacing headers and backoff. */
     @get:JvmSynthetic
-    internal val delay: RetryDelay?,
+    internal val delay: RetryDelayStrategy?,
     /** Request header whose presence makes a body-less non-idempotent request re-sendable. */
     @get:JvmSynthetic
     internal val idempotencyHeader: HttpHeaderName,
@@ -130,7 +130,7 @@ public class Retry private constructor(
         private var fixedDelay: Duration? = null
         private var retryAfterHeaders: List<HttpHeaderName> = defaultRetryAfterHeaders
         private var shouldRetry: RetryPredicate = DefaultRetryPredicate
-        private var delay: RetryDelay? = null
+        private var delay: RetryDelayStrategy? = null
         private var idempotencyHeader: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
         private var attemptHeader: HttpHeaderName? = null
 
@@ -207,25 +207,25 @@ public class Retry private constructor(
 
         /**
          * Sets the [RetryPredicate] deciding whether a response or `IOException` is retryable
-         * (default [defaultShouldRetry]).
+         * (default [defaultPredicate]).
          *
          * Cancellation, call-deadline expiry, and thread interruption always prevent retries even
          * when a custom predicate returns `true`. See [Retry] class KDoc and #566 regarding RFC
          * 9110 §9.2.2 idempotency and multi-retry defaults when customizing retry policy.
          */
-        public fun shouldRetry(value: RetryPredicate): Builder =
+        public fun retryPredicate(value: RetryPredicate): Builder =
             apply {
                 shouldRetry = value
             }
 
         /**
-         * Sets a custom [RetryDelay] function consulted before server pacing hints, [fixedDelay],
+         * Sets a custom [RetryDelayStrategy] function consulted before server pacing hints, [fixedDelay],
          * and exponential backoff. Returning `null` falls through to the next delay source;
          * passing `null` clears any custom delay override (restoring the built-in delay
          * precedence). A negative result counts as zero, and one above 365 days as 365 days
          * (RETRY-13).
          */
-        public fun delay(value: RetryDelay?): Builder =
+        public fun delayStrategy(value: RetryDelayStrategy?): Builder =
             apply {
                 delay = value
             }
@@ -316,16 +316,16 @@ public class Retry private constructor(
          * 1. Call cancelled or call deadline passed → `false`.
          * 2. Current thread interrupted (blocking calls only) → `false` (regardless of error type).
          * 3. Response present → `408`, `429`, or `500..599` excluding `501` and `505`.
-         * 4. Error present → first [Retryable] on the error or its cause chain, else `IOException`
+         * 4. Error present → first [RetryClassifiable] on the error or its cause chain, else `IOException`
          *    or `TimeoutException` anywhere in the cause chain.
          */
         @JvmStatic
-        public fun defaultShouldRetry(): RetryPredicate = DefaultRetryPredicate
+        public fun defaultPredicate(): RetryPredicate = DefaultRetryPredicate
     }
 }
 
 /**
- * Immutable context passed to [RetryPredicate] and [RetryDelay] for a single attempt outcome
+ * Immutable context passed to [RetryPredicate] and [RetryDelayStrategy] for a single attempt outcome
  * (SD-55, §6.8).
  *
  * Exactly one of [response] or [error] is non-null. The current 1-based attempt number is read
@@ -337,7 +337,7 @@ public class Retry private constructor(
 public class RetryContext private constructor(
     /** The request for the attempt being judged. */
     public val request: Request,
-    /** The active [Call] (exposes `call.attempt`, `call.hop`, `call.options`, `call.remaining()`). */
+    /** The active [Call] (exposes `call.attempt`, `call.hop`, `call.options`, `call.remainingTime()`). */
     public val call: Call,
     /** The received HTTP response, or `null` when the attempt failed with [error]. */
     public val response: Response?,
@@ -383,7 +383,7 @@ public fun interface RetryPredicate {
 /**
  * Functional delay calculator overriding the delay before the next retry attempt (SD-54, SD-55, §6.8).
  */
-public fun interface RetryDelay {
+public fun interface RetryDelayStrategy {
     /**
      * Returns the desired delay before the next attempt, or `null` to fall through to server
      * pacing headers, fixed delay, or exponential backoff.
@@ -398,7 +398,7 @@ internal object DefaultRetryPredicate : RetryPredicate {
         }
         val response = context.response
         if (response != null) {
-            return RetryUtils.isRetryable(response.status.code)
+            return RetryClassifier.isRetryable(response.status.code)
         }
         val error = context.error ?: return false
         return classifyRetryableError(error)
@@ -408,16 +408,16 @@ internal object DefaultRetryPredicate : RetryPredicate {
         TransportFailures.isCancelledOrInterrupted(call) || call.isCallDeadlineExceededNow()
 
     internal fun classifyRetryableError(error: Throwable): Boolean =
-        findRetryableCapability(error) ?: RetryUtils.isRetryable(error)
+        findRetryableCapability(error) ?: RetryClassifier.isRetryable(error)
 
     private fun findRetryableCapability(error: Throwable): Boolean? {
-        if (error is Retryable) {
+        if (error is RetryClassifiable) {
             return error.isRetryable
         }
         val firstCause = error.cause
         return when {
             firstCause == null || firstCause === error -> null
-            firstCause is Retryable -> firstCause.isRetryable
+            firstCause is RetryClassifiable -> firstCause.isRetryable
             else -> walkDeepCauseChain(error, firstCause)
         }
     }
@@ -431,7 +431,7 @@ internal object DefaultRetryPredicate : RetryPredicate {
         seen[root] = java.lang.Boolean.TRUE
         seen[firstCause] = java.lang.Boolean.TRUE
         while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
-            if (cur is Retryable) {
+            if (cur is RetryClassifiable) {
                 return cur.isRetryable
             }
             cur = cur.cause

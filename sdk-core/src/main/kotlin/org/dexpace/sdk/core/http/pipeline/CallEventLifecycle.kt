@@ -15,10 +15,10 @@ import org.dexpace.sdk.core.client.resolveAbortPhase
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
 import org.dexpace.sdk.core.http.pipeline.events.CallCancelled
+import org.dexpace.sdk.core.http.pipeline.events.CallDeadlineExceeded
 import org.dexpace.sdk.core.http.pipeline.events.CallFinished
 import org.dexpace.sdk.core.http.pipeline.events.CallStarted
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
-import org.dexpace.sdk.core.http.pipeline.events.DeadlineExceeded
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
@@ -28,7 +28,7 @@ import org.dexpace.sdk.core.http.response.exception.HttpException
 
 /**
  * Shared call and attempt event lifecycle helpers invoked identically by [Call.runCall] and
- * [sendFastPath2] so fast path 2 cannot diverge from the engine (SD-18, SD-70, EVT-4, EVT-5).
+ * [sendDirectWithCall] so fast path 2 cannot diverge from the engine (SD-18, SD-70, EVT-4, EVT-5).
  */
 internal fun onCallStart(
     call: Call,
@@ -38,7 +38,7 @@ internal fun onCallStart(
         return
     }
     if (!call.hasStartNanos && isAnyCallTimingEventObserved(call)) {
-        call.recordStartNanos(call.clock.monotonic())
+        call.recordStartNanos(call.clock.nanoTime())
     }
     call.emitIfObserved(CoreEvents.CALL_STARTED) {
         CallStarted(
@@ -52,7 +52,7 @@ internal fun onCallStart(
 }
 
 /**
- * Raises terminal abort (`DEADLINE_EXCEEDED` / `CALL_CANCELLED`) and `CALL_FINISHED` events on the
+ * Raises terminal abort (`CALL_DEADLINE_EXCEEDED` / `CALL_CANCELLED`) and `CALL_FINISHED` events on the
  * engine's own thread as the call unwinds (SD-70, EVT-5, PIPE-58).
  */
 internal fun onCallFinish(
@@ -65,37 +65,37 @@ internal fun onCallFinish(
         return
     }
     val outcome = resolveCallOutcome(call, delivered, failure)
-    var elapsedNanos = -1L
+    var durationNanos = -1L
     when (outcome) {
         CallFinished.Outcome.DEADLINE_EXCEEDED -> {
-            call.emitIfObserved(CoreEvents.DEADLINE_EXCEEDED) {
-                if (elapsedNanos < 0L) {
-                    elapsedNanos = computeCallElapsedNanos(call)
+            call.emitIfObserved(CoreEvents.CALL_DEADLINE_EXCEEDED) {
+                if (durationNanos < 0L) {
+                    durationNanos = computeCallDurationNanos(call)
                 }
-                DeadlineExceeded(
+                CallDeadlineExceeded(
                     callId = call.id,
                     phase = call.resolveAbortPhase(),
-                    elapsedNanos = elapsedNanos,
+                    durationNanos = durationNanos,
                 )
             }
         }
         CallFinished.Outcome.CANCELLED -> {
             call.emitIfObserved(CoreEvents.CALL_CANCELLED) {
-                if (elapsedNanos < 0L) {
-                    elapsedNanos = computeCallElapsedNanos(call)
+                if (durationNanos < 0L) {
+                    durationNanos = computeCallDurationNanos(call)
                 }
                 CallCancelled(
                     callId = call.id,
                     phase = call.resolveAbortPhase(),
-                    elapsedNanos = elapsedNanos,
+                    durationNanos = durationNanos,
                 )
             }
         }
         else -> Unit
     }
     call.emitIfObserved(CoreEvents.CALL_FINISHED) {
-        if (elapsedNanos < 0L) {
-            elapsedNanos = computeCallElapsedNanos(call)
+        if (durationNanos < 0L) {
+            durationNanos = computeCallDurationNanos(call)
         }
         CallFinished(
             callId = call.id,
@@ -105,7 +105,7 @@ internal fun onCallFinish(
             outcome = outcome,
             status = delivered?.status?.code ?: (failure as? HttpException)?.status?.code,
             errorType = if (delivered == null) failure?.javaClass?.name else null,
-            durationNanos = elapsedNanos,
+            durationNanos = durationNanos,
             attempts = call.totalAttempts,
             hops = call.hop,
             isSideCall = call.isSideCall,
@@ -138,7 +138,7 @@ internal fun emitAttemptFinished(
     call.emitIfObserved(CoreEvents.ATTEMPT_FINISHED) {
         val timeToHeadersNanos =
             if (measureAttempt) {
-                (call.clock.monotonic() - attemptStartNanos).coerceAtLeast(0L)
+                (call.clock.nanoTime() - attemptStartNanos).coerceAtLeast(0L)
             } else {
                 0L
             }
@@ -171,7 +171,7 @@ internal fun recordTransportAbortPhaseIfNeeded(
 
 private fun isAnyCallTimingEventObserved(call: Call): Boolean =
     call.isObserved(CoreEvents.CALL_FINISHED) ||
-        call.isObserved(CoreEvents.DEADLINE_EXCEEDED) ||
+        call.isObserved(CoreEvents.CALL_DEADLINE_EXCEEDED) ||
         call.isObserved(CoreEvents.CALL_CANCELLED)
 
 private fun resolveCallOutcome(
@@ -188,9 +188,9 @@ private fun resolveCallOutcome(
         else -> CallFinished.Outcome.FAILURE
     }
 
-private fun computeCallElapsedNanos(call: Call): Long =
+private fun computeCallDurationNanos(call: Call): Long =
     if (call.hasStartNanos) {
-        (call.clock.monotonic() - call.startNanos).coerceAtLeast(0L)
+        (call.clock.nanoTime() - call.startNanos).coerceAtLeast(0L)
     } else {
         0L
     }

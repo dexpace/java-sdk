@@ -13,9 +13,9 @@ package org.dexpace.sdk.core.instrumentation
  *
  * Restore order is fixed:
  * 1. The built-in SLF4J MDC propagator (when SLF4J is loadable on the classpath).
- * 2. Application propagators registered via `HttpPipeline.Builder.propagate(...)`, in registration
+ * 2. Application propagators registered via `HttpPipeline.Builder.addContextPropagator(...)`, in registration
  *    order.
- * 3. The call's tracing span (`Span.makeCurrentWithLoggingContext()`), last so `trace.id` and
+ * 3. The call's tracing span (`Span.makeCurrentWithMdc()`), last so `trace.id` and
  *    `span.id` sit on top of the restored MDC and the span sits on top of any restored tracing
  *    context.
  *
@@ -27,7 +27,7 @@ package org.dexpace.sdk.core.instrumentation
  * - Java: `try (ContextScope scope = call.getContext().restore()) { … }`
  */
 public class CapturedContext private constructor(
-    private val restorers: Array<Restorer>,
+    private val restorers: Array<ContextSnapshot>,
     private val supportsCallSpan: Boolean,
 ) {
     @Volatile
@@ -65,7 +65,7 @@ public class CapturedContext private constructor(
     }
 
     internal companion object {
-        private val emptyRestorers: Array<Restorer> = emptyArray()
+        private val emptyRestorers: Array<ContextSnapshot> = emptyArray()
 
         /**
          * Shared empty context with zero restorers, used for blocking `send`, `Call.NONE`, and
@@ -118,7 +118,7 @@ public class CapturedContext private constructor(
     }
 }
 
-private fun openRestorers(restorers: Array<Restorer>): Array<ContextScope?> {
+private fun openRestorers(restorers: Array<ContextSnapshot>): Array<ContextScope?> {
     if (restorers.isEmpty()) {
         return emptyScopes
     }
@@ -137,7 +137,7 @@ private fun openRestorers(restorers: Array<Restorer>): Array<ContextScope?> {
 }
 
 private fun restoreComposite(
-    restorers: Array<Restorer>,
+    restorers: Array<ContextSnapshot>,
     span: Span?,
 ): ContextScope {
     val scopes = openRestorers(restorers)

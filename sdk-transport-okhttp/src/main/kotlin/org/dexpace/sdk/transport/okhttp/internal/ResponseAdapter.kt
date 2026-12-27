@@ -57,7 +57,7 @@ internal class ResponseAdapter(
                 .request(sdkRequest)
                 .protocol(toSdkProtocol(okhttpResponse.protocol))
                 .status(Status.fromCode(okhttpResponse.code))
-                .message(okhttpResponse.message)
+                .reasonPhrase(okhttpResponse.message)
                 .headers(headersBuilder.build())
                 .body(created)
                 .build()

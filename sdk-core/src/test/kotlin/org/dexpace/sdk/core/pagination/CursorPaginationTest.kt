@@ -65,7 +65,7 @@ class CursorPaginationTest {
                 }
             }
         val paginator = Paginator(client, initialRequest(), CursorPaginationStrategy(javaStyle))
-        assertEquals(listOf("a", "b", "c", "d"), paginator.iterateAll().toList())
+        assertEquals(listOf("a", "b", "c", "d"), paginator.items().toList())
         assertEquals(2, client.callCount)
     }
 
@@ -82,10 +82,10 @@ class CursorPaginationTest {
             textResponse(req, "items=g,h,i\ncursor=")
         }
 
-        val strategy = CursorPaginationStrategy(extractor, cursorQueryParam = "cursor")
+        val strategy = CursorPaginationStrategy(extractor, cursorParam = "cursor")
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val collected: List<String> = paginator.iterateAll().toList()
+        val collected: List<String> = paginator.items().toList()
 
         assertEquals(listOf("a", "b", "c", "d", "e", "f", "g", "h", "i"), collected)
         assertEquals(3, client.callCount)
@@ -107,7 +107,7 @@ class CursorPaginationTest {
         }
         val strategy = CursorPaginationStrategy(extractor, "cursor")
         val paginator = Paginator(client, initialRequest(), strategy)
-        assertEquals(listOf("only-1", "only-2"), paginator.iterateAll().toList())
+        assertEquals(listOf("only-1", "only-2"), paginator.items().toList())
         assertEquals(1, client.callCount)
     }
 
@@ -133,7 +133,7 @@ class CursorPaginationTest {
 
         val strategy = CursorPaginationStrategy(extractor)
         val paginator = Paginator(client, authRequest, strategy)
-        assertEquals(listOf("a", "b"), paginator.iterateAll().toList())
+        assertEquals(listOf("a", "b"), paginator.items().toList())
     }
 
     @Test
@@ -148,7 +148,7 @@ class CursorPaginationTest {
 
         val strategy = CursorPaginationStrategy(extractor)
         val paginator = Paginator(client, initialRequest(), strategy)
-        val streamed: List<String> = paginator.streamAll().collect(Collectors.toList())
+        val streamed: List<String> = paginator.stream().collect(Collectors.toList())
         assertEquals(listOf("1", "2", "3", "4"), streamed)
     }
 
@@ -167,9 +167,9 @@ class CursorPaginationTest {
             textResponse(req, "items=two\ncursor=")
         }
 
-        val strategy = CursorPaginationStrategy(extractor, cursorQueryParam = "page_token")
+        val strategy = CursorPaginationStrategy(extractor, cursorParam = "page_token")
         val paginator = Paginator(client, initialRequest(), strategy)
-        assertEquals(listOf("one", "two"), paginator.iterateAll().toList())
+        assertEquals(listOf("one", "two"), paginator.items().toList())
         assertEquals(
             listOf(
                 "https://api.example.com/items",
@@ -180,12 +180,12 @@ class CursorPaginationTest {
     }
 
     @Test
-    fun `cursor strategy returns PageInfo with next request when cursor present`() {
+    fun `cursor strategy returns PageResult with next request when cursor present`() {
         val client = StubSender()
         client.on("https://api.example.com/items") { req -> textResponse(req, "items=a,b\ncursor=abc") }
-        val strategy = CursorPaginationStrategy(extractor, cursorQueryParam = "cursor")
+        val strategy = CursorPaginationStrategy(extractor, cursorParam = "cursor")
         val response = client.send(initialRequest())
-        val info: PageInfo<String> = strategy.parse(response, initialRequest())
+        val info: PageResult<String> = strategy.parse(response, initialRequest())
         assertEquals(listOf("a", "b"), info.items)
         assertEquals("https://api.example.com/items?cursor=abc", info.nextRequest?.url.toString())
     }

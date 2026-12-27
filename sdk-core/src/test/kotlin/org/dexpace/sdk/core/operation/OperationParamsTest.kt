@@ -26,11 +26,11 @@ class OperationParamsTest {
         override val method: Method,
         override val pathTemplate: String,
         private val path: Map<String, String> = emptyMap(),
-        private val query: QueryParams = QueryParams.empty(),
+        private val query: QueryParams = QueryParams.EMPTY,
         private val hdrs: Headers = Headers.builder().build(),
         private val bdy: RequestBody? = null,
         override val operationName: String? = null,
-    ) : OperationParams {
+    ) : OperationRequest {
         override fun pathParams(): Map<String, String> = path
 
         override fun queryParams(): QueryParams = query
@@ -41,7 +41,7 @@ class OperationParamsTest {
     }
 
     /** Minimal operation — exercises every default projection. */
-    private class MinimalOp : OperationParams {
+    private class MinimalOp : OperationRequest {
         override val method: Method = Method.GET
         override val pathTemplate: String = "/ping"
     }

@@ -34,7 +34,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 public object ResponseAssembly {
     /**
      * Copies one inbound response header into [headersBuilder], preserving non-ASCII obs-text via
-     * [Headers.Builder.addUnsafeNonAscii] and dropping any header carrying forbidden control bytes
+     * [Headers.Builder.addInbound] and dropping any header carrying forbidden control bytes
      * with a verbose log under [droppedEvent].
      */
     public fun addInboundHeader(
@@ -45,9 +45,9 @@ public object ResponseAssembly {
         droppedEvent: String,
     ) {
         try {
-            headersBuilder.addUnsafeNonAscii(name, value)
+            headersBuilder.addInbound(name, value)
         } catch (e: IllegalArgumentException) {
-            logger.atVerbose()
+            logger.atDebug()
                 .event(droppedEvent)
                 .field("name", name)
                 .cause(e)

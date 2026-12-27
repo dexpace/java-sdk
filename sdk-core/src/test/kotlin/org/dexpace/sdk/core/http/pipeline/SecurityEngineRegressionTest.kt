@@ -38,19 +38,19 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.Retryable
+import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.IOException
@@ -86,7 +86,7 @@ import kotlin.test.assertTrue
 
 /**
  * Targeted regression tests for RFC 3986 query normalization, nested pipeline ancestor secrets and
- * non-blocking `asTransport()`, `sendFastPath1` parity, async thread-interrupt hygiene,
+ * non-blocking `asTransport()`, `sendDirectPassthrough` parity, async thread-interrupt hygiene,
  * `Suspensions` error/VME/boundary handling, `RetryStage` overflow safety, `FetchBoundSender`
  * cleanup, idle `Monitor` zero-frame detection, `Sender.sendAsync` MDC propagation, and
  * `Headers.forEachEntry`.
@@ -116,7 +116,7 @@ class SecurityEngineRegressionTest {
                         .request(req)
                         .status(Status.FOUND)
                         .protocol(Protocol.HTTP_1_1)
-                        .addHeader(HttpHeaderName.LOCATION.caseSensitiveName, targetUrl)
+                        .addHeader(HttpHeaderName.LOCATION.rawName, targetUrl)
                         .body(CloseCountingResponseBody.ofText("302"))
                         .build()
                 }
@@ -129,11 +129,11 @@ class SecurityEngineRegressionTest {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(ApiKeyAuthenticator.query("k", "a+b", "KEYVAL"))
+                        .addAuthenticator(ApiKeyAuthenticator.query("k", "a+b", "KEYVAL"))
                         .defaultSecurity(SecurityRequirement.of("k"))
                         .build(),
                 )
-                .secretQueryParameter("%20")
+                .addSecretQueryParameter("%20")
                 .build()
 
         pipeline.send(getRequest("https://api.example/start")).close()
@@ -176,7 +176,7 @@ class SecurityEngineRegressionTest {
                         .request(req)
                         .status(Status.FOUND)
                         .protocol(Protocol.HTTP_1_1)
-                        .addHeader(HttpHeaderName.LOCATION.caseSensitiveName, targetUrl)
+                        .addHeader(HttpHeaderName.LOCATION.rawName, targetUrl)
                         .body(CloseCountingResponseBody.ofText("302"))
                         .build()
                 }
@@ -187,7 +187,7 @@ class SecurityEngineRegressionTest {
 
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretQueryParameter("a+b_c")
+                .addSecretQueryParameter("a+b_c")
                 .build()
 
         pipeline.send(getRequest("https://api.example/start")).close()
@@ -230,7 +230,7 @@ class SecurityEngineRegressionTest {
                             .status(Status.FOUND)
                             .protocol(Protocol.HTTP_1_1)
                             .addHeader(
-                                HttpHeaderName.LOCATION.caseSensitiveName,
+                                HttpHeaderName.LOCATION.rawName,
                                 "https://other.example/x?api_key=S3CR3T&keep=ok",
                             )
                             .body(CloseCountingResponseBody.ofText("302"))
@@ -242,7 +242,7 @@ class SecurityEngineRegressionTest {
                     }
             val pipeline =
                 HttpPipeline.builder(transport)
-                    .secretQueryParameter("API_KEY")
+                    .addSecretQueryParameter("API_KEY")
                     .build()
             pipeline.send(getRequest("https://api.example/start")).close()
             assertEquals("keep=ok", sent[1].url.query)
@@ -252,22 +252,22 @@ class SecurityEngineRegressionTest {
     }
 
     @Test
-    fun `UrlParts isValidScheme validates RFC 3986 scheme syntax`() {
-        assertTrue(UrlParts.isValidScheme("http"))
-        assertTrue(UrlParts.isValidScheme("https"))
-        assertTrue(UrlParts.isValidScheme("custom+1.0-a"))
-        assertFalse(UrlParts.isValidScheme(""))
-        assertFalse(UrlParts.isValidScheme("1http"))
-        assertFalse(UrlParts.isValidScheme("+http"))
-        assertFalse(UrlParts.isValidScheme("http_s"))
-        assertFalse(UrlParts.isValidScheme("http:"))
+    fun `UrlSyntax isValidScheme validates RFC 3986 scheme syntax`() {
+        assertTrue(UrlSyntax.isValidScheme("http"))
+        assertTrue(UrlSyntax.isValidScheme("https"))
+        assertTrue(UrlSyntax.isValidScheme("custom+1.0-a"))
+        assertFalse(UrlSyntax.isValidScheme(""))
+        assertFalse(UrlSyntax.isValidScheme("1http"))
+        assertFalse(UrlSyntax.isValidScheme("+http"))
+        assertFalse(UrlSyntax.isValidScheme("http_s"))
+        assertFalse(UrlSyntax.isValidScheme("http:"))
     }
 
     // ---- 2. Nested HttpPipeline.asTransport(): ancestor secrets + non-blocking executeAsync ----
 
     @Test
     fun `nested pipeline strips and redacts ancestor custom secret headers and query params`() {
-        val outerHeader = HttpHeaderName.fromString("X-Outer-Secret")
+        val outerHeader = HttpHeaderName.of("X-Outer-Secret")
         val seenByLeaf = CopyOnWriteArrayList<Request>()
         val strippedEvents = CopyOnWriteArrayList<SecretStripped>()
         val startedUrls = CopyOnWriteArrayList<String>()
@@ -302,10 +302,10 @@ class SecurityEngineRegressionTest {
                         .status(Status.FOUND)
                         .protocol(Protocol.HTTP_1_1)
                         .addHeader(
-                            HttpHeaderName.LOCATION.caseSensitiveName,
+                            HttpHeaderName.LOCATION.rawName,
                             "https://other.example/next?outer_key=QSECRET&api-version=1",
                         )
-                        .addHeader(outerHeader.caseSensitiveName, "RESP_SECRET")
+                        .addHeader(outerHeader.rawName, "RESP_SECRET")
                         .body(CloseCountingResponseBody.ofText("302"))
                         .build()
                 }
@@ -315,19 +315,19 @@ class SecurityEngineRegressionTest {
                         .request(req)
                         .status(Status.OK)
                         .protocol(Protocol.HTTP_1_1)
-                        .addHeader(outerHeader.caseSensitiveName, "RESP_SECRET2")
+                        .addHeader(outerHeader.rawName, "RESP_SECRET2")
                         .body(CloseCountingResponseBody.ofText("ok"))
                         .build()
                 }
 
         val inner =
             HttpPipeline.builder(leafTransport)
-                .eventSink(innerSink)
+                .addEventSink(innerSink)
                 .build()
         val outer =
             HttpPipeline.builder(inner.asTransport())
-                .secretHeader(outerHeader)
-                .secretQueryParameter("outer_key")
+                .addSecretHeader(outerHeader)
+                .addSecretQueryParameter("outer_key")
                 .build()
 
         val req =
@@ -339,10 +339,10 @@ class SecurityEngineRegressionTest {
         outer.send(req).close()
 
         assertEquals(2, seenByLeaf.size)
-        assertNull(seenByLeaf[1].headers.get(outerHeader), "inner SecretCheck must strip outer secret header")
-        assertEquals("api-version=1", seenByLeaf[1].url.query, "inner SecretCheck must strip outer secret query param")
+        assertNull(seenByLeaf[1].headers.get(outerHeader), "inner OutboundSecretFilter must strip outer secret header")
+        assertEquals("api-version=1", seenByLeaf[1].url.query, "inner OutboundSecretFilter must strip outer secret query param")
         assertEquals(1, strippedEvents.size)
-        assertTrue(outerHeader.caseSensitiveName in strippedEvents.single().headerNames)
+        assertTrue(outerHeader.rawName in strippedEvents.single().headerNames)
         assertTrue("outer_key" in strippedEvents.single().queryParameterNames)
         assertTrue(startedUrls.all { !it.contains("QSECRET") }, "EventRedactor must redact ancestor secret query param")
         assertTrue(
@@ -353,7 +353,7 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `empty outer pipeline with custom secrets still passes parent Call to nested pipeline`() {
-        val outerHeader = HttpHeaderName.fromString("X-Empty-Outer-Secret")
+        val outerHeader = HttpHeaderName.of("X-Empty-Outer-Secret")
         val seenByLeaf = CopyOnWriteArrayList<Request>()
         val blockingLeaf =
             object : HttpTransport {
@@ -368,7 +368,7 @@ class SecurityEngineRegressionTest {
                             .status(Status.FOUND)
                             .protocol(Protocol.HTTP_1_1)
                             .addHeader(
-                                HttpHeaderName.LOCATION.caseSensitiveName,
+                                HttpHeaderName.LOCATION.rawName,
                                 "https://other.example/next?outer_key=QSECRET&keep=ok",
                             )
                             .body(CloseCountingResponseBody.ofText("302"))
@@ -383,8 +383,8 @@ class SecurityEngineRegressionTest {
             HttpPipeline.builder(inner.asTransport())
                 .remove(Redirect.ID)
                 .remove(Retry.ID)
-                .secretHeader(outerHeader)
-                .secretQueryParameter("outer_key")
+                .addSecretHeader(outerHeader)
+                .addSecretQueryParameter("outer_key")
                 .build()
 
         val req =
@@ -402,7 +402,7 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `nested side call rejects untrusted request carrying ancestor secret header or query param`() {
-        val outerHeader = HttpHeaderName.fromString("X-Outer-Side-Secret")
+        val outerHeader = HttpHeaderName.of("X-Outer-Side-Secret")
         val leafTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val inner =
             HttpPipeline.builder(leafTransport)
@@ -413,19 +413,19 @@ class SecurityEngineRegressionTest {
                             .url(URL("https://evil.example/side?outer_q=S"))
                             .setHeader(outerHeader, "VAL")
                             .build()
-                    // Both bound call.send and unbound call.sideSender must reject ancestor secrets.
-                    assertFailsWith<IllegalStateException> { chain.call.send(untrusted) }
-                    val sideSender = chain.call.sideSender
-                    assertFailsWith<IllegalStateException> { sideSender.send(untrusted) }
+                    // Both bound call.send and unbound call.detachedSideSender must reject ancestor secrets.
+                    assertFailsWith<IllegalStateException> { chain.call.sendSubrequest(untrusted) }
+                    val detachedSideSender = chain.call.detachedSideSender
+                    assertFailsWith<IllegalStateException> { detachedSideSender.send(untrusted) }
                     // Second send reuses cached override plan cleanly.
-                    assertFailsWith<IllegalStateException> { sideSender.send(untrusted) }
+                    assertFailsWith<IllegalStateException> { detachedSideSender.send(untrusted) }
                     chain.proceed(req)
                 }
                 .build()
         val outer =
             HttpPipeline.builder(inner.asTransport())
-                .secretHeader(outerHeader)
-                .secretQueryParameter("outer_q")
+                .addSecretHeader(outerHeader)
+                .addSecretQueryParameter("outer_q")
                 .build()
         outer.send(getRequest("https://api.example/v1")).close()
     }
@@ -438,7 +438,7 @@ class SecurityEngineRegressionTest {
             val enteredTransport = CountDownLatch(1)
             val stage = CompletableFuture<Response>()
             val asyncLeaf =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                     enteredTransport.countDown()
                     stage
                 }
@@ -466,7 +466,7 @@ class SecurityEngineRegressionTest {
             val enteredCancelLeaf = CountDownLatch(1)
             val aborted = CountDownLatch(1)
             val cancelLeaf =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                     call.onAbort { aborted.countDown() }
                     enteredCancelLeaf.countDown()
                     CompletableFuture()
@@ -488,13 +488,13 @@ class SecurityEngineRegressionTest {
         }
     }
 
-    // ---- 3. sendFastPath1 contract parity ----
+    // ---- 3. sendDirectPassthrough contract parity ----
 
     @Test
-    fun `sendFastPath1 checks pre-send interrupt before dispatch and classifies IOException like the engine`() {
+    fun `sendDirectPassthrough checks pre-send interrupt before dispatch and classifies IOException like the engine`() {
         val dispatched = AtomicInteger(0)
         val nonRetryable =
-            object : IOException("permanent"), Retryable {
+            object : IOException("permanent"), RetryClassifiable {
                 override val isRetryable: Boolean = false
             }
         val transport =
@@ -516,7 +516,7 @@ class SecurityEngineRegressionTest {
         Thread.currentThread().interrupt()
         try {
             assertFailsWith<InterruptedIOException> { bare.send(getRequest("https://api.example/fp1")) }
-            assertEquals(0, dispatched.get(), "sendFastPath1 must check interrupt before dispatching")
+            assertEquals(0, dispatched.get(), "sendDirectPassthrough must check interrupt before dispatching")
             assertTrue(Thread.interrupted(), "interrupt flag must remain set")
         } finally {
             Thread.interrupted()
@@ -528,7 +528,7 @@ class SecurityEngineRegressionTest {
         val classified = assertFailsWith<NetworkException> { bare.send(getRequest("https://api.example/fp1")) }
         assertSame(plain, classified.cause)
 
-        // Non-retryable Retryable IOException is preserved unchanged
+        // Non-retryable RetryClassifiable IOException is preserved unchanged
         transport.nextError = nonRetryable
         val preserved = assertFailsWith<IOException> { bare.send(getRequest("https://api.example/fp1")) }
         assertSame(nonRetryable, preserved)
@@ -538,7 +538,7 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `async calls ignore ambient thread interrupt across transport, redirect, retry, and zero-delay suspension`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val dispatches = AtomicInteger(0)
         val transport =
@@ -560,7 +560,7 @@ class SecurityEngineRegressionTest {
                                     .request(request)
                                     .status(Status.FOUND)
                                     .protocol(Protocol.HTTP_1_1)
-                                    .addHeader(HttpHeaderName.LOCATION.caseSensitiveName, "https://api.example/hop2")
+                                    .addHeader(HttpHeaderName.LOCATION.rawName, "https://api.example/hop2")
                                     .body(CloseCountingResponseBody.ofText("302"))
                                     .build(),
                             )
@@ -607,13 +607,13 @@ class SecurityEngineRegressionTest {
     @Test
     fun `TimedLeaf resumeInSegment preserves VirtualMachineError when ContextScope close also throws`() {
         val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val vme = object : VirtualMachineError("oom-in-resumption") {}
         val closeBoom = IllegalStateException("scope-close-boom")
         val failClose = AtomicBoolean(false)
         val propagator =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     ContextScope {
                         if (failClose.get()) {
                             throw closeBoom
@@ -634,7 +634,7 @@ class SecurityEngineRegressionTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(captureResumptionExecutor)
-                .propagate(propagator)
+                .addContextPropagator(propagator)
                 .onResponse(Position.CALL) { resp, _ ->
                     resp.close()
                     throw vme
@@ -654,7 +654,7 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `awaitStageSuspended cleans up activeLeaf, timer, and phase when stage whenComplete throws`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val observedCall = AtomicReference<Call?>()
         val brokenStage =
@@ -699,7 +699,7 @@ class SecurityEngineRegressionTest {
     @Test
     fun `scheduleTimer handles non-RejectedExecutionException and closes late Response`() {
         val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val throwingScheduler: ScheduledExecutorService =
             object : ScheduledThreadPoolExecutor(1) {
                 override fun schedule(
@@ -741,7 +741,7 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `Suspensions delay exact boundary duration equals remaining completes normally matching Call sleep`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val completedDelay = AtomicBoolean(false)
         val delaySlot =
@@ -759,7 +759,7 @@ class SecurityEngineRegressionTest {
                     return call.descend(nextStage, request, chainAttributes)
                 }
             }
-        val transport = FakeHttpTransport(asyncMode = true).respond { req, _ -> okResponse(req) }
+        val transport = FakeHttpTransport(nonBlocking = true).respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
@@ -798,7 +798,7 @@ class SecurityEngineRegressionTest {
     fun `FetchBoundSender unregisters call when AsyncDriver start throws VirtualMachineError`() {
         val vme = object : VirtualMachineError("exec-vme") {}
         val throwingExec = Executor { throw vme }
-        val transport = FakeHttpTransport(asyncMode = true).respond { req, _ -> okResponse(req) }
+        val transport = FakeHttpTransport(nonBlocking = true).respond { req, _ -> okResponse(req) }
         val pipeline = HttpPipeline.builder(transport).executor(directExecutor).build()
         val capturedCall = AtomicReference<Call>()
         val probe =
@@ -827,7 +827,7 @@ class SecurityEngineRegressionTest {
         val monitor = Monitor.create()
         val observedActive = CopyOnWriteArrayList<Boolean>()
         val transport =
-            FakeHttpTransport(asyncMode = true).respond { req, call ->
+            FakeHttpTransport(nonBlocking = true).respond { req, call ->
                 observedActive.add(call.hasActiveEventSinks())
                 okResponse(req)
             }
@@ -871,7 +871,7 @@ class SecurityEngineRegressionTest {
 
                 // Verify HttpPipeline.sendAsync(req, handler, opts, pool) also restores MDC in handler.
                 val pipeline =
-                    HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { req, _ -> okResponse(req) })
+                    HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { req, _ -> okResponse(req) })
                         .build()
                 val (_, seenInPipelineHandler) =
                     sendCapturingReqIdMdc(pipeline, "https://api.example/pipe-mdc", "pipe-456", pool)

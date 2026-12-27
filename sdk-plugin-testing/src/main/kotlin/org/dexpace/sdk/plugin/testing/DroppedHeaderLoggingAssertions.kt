@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.testing.attachRecordingSlf4jLogger
+import org.dexpace.sdk.core.testing.injectTransportLogger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.slf4j.event.Level
@@ -42,14 +42,14 @@ public fun assertDroppedHeaderLoggingModes(
 ) {
     val expectedLevelsByPolicy =
         mapOf(
-            DroppedHeaderLogging.PER_OCCURRENCE to listOf(Level.WARN, Level.WARN),
-            DroppedHeaderLogging.ONCE_PER_HEADER to listOf(Level.WARN, Level.DEBUG),
-            DroppedHeaderLogging.VERBOSE_ONLY to listOf(Level.DEBUG, Level.DEBUG),
+            DroppedHeaderLogging.WARN_ALWAYS to listOf(Level.WARN, Level.WARN),
+            DroppedHeaderLogging.WARN_ONCE_PER_HEADER to listOf(Level.WARN, Level.DEBUG),
+            DroppedHeaderLogging.DEBUG_ONLY to listOf(Level.DEBUG, Level.DEBUG),
         )
     for ((policy, expectedLevels) in expectedLevelsByPolicy) {
         for ((source, createTransport) in factories) {
             createTransport(policy).use { candidate ->
-                val fake = attachRecordingSlf4jLogger(candidate, loggerName)
+                val fake = injectTransportLogger(candidate, loggerName)
                 repeat(DROPPED_HEADER_SENDS) {
                     server.enqueue(MockResponse.Builder().code(HTTP_OK).body("ok").build())
                     val request =

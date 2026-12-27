@@ -55,7 +55,7 @@ final class PipelineJavaCallerTest {
                         .onRequest(Position.CALL, (req, call) -> req.newBuilder().addHeader(X_JAVA, "yes").build())
                         .onRequest(
                                 Position.ATTEMPT,
-                                Order.after("acme.missing").andBefore("acme.other"),
+                                Order.after("acme.missing").before("acme.other"),
                                 (req, call) -> req)
                         .onResponse(Position.CALL, (resp, call) -> resp)
                         .onFailure(Position.CALL, (err, call) -> err)
@@ -154,8 +154,8 @@ final class PipelineJavaCallerTest {
                                     try (Response side = chain.getCall().send(sideReq)) {
                                         assertEquals(Status.OK, side.getStatus());
                                     }
-                                    Sender sideSender = chain.getCall().getSideSender();
-                                    try (Response unbound = sideSender.send(sideReq)) {
+                                    Sender detachedSideSender = chain.getCall().getDetachedSideSender();
+                                    try (Response unbound = detachedSideSender.send(sideReq)) {
                                         assertEquals(Status.OK, unbound.getStatus());
                                     }
                                     return chain.proceed(req);

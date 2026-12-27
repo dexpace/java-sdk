@@ -47,8 +47,8 @@ public class BearerToken(
     @JvmOverloads
     public fun isExpiredAt(
         now: Instant,
-        marginBefore: Duration = Duration.ZERO,
-    ): Boolean = expiresAt != null && now.plus(marginBefore).isAfter(expiresAt)
+        leeway: Duration = Duration.ZERO,
+    ): Boolean = expiresAt != null && now.plus(leeway).isAfter(expiresAt)
 
     /** Value equality on [token] and [expiresAt]. */
     override fun equals(other: Any?): Boolean =

@@ -22,17 +22,17 @@ class CompositeChallengeHandlerTest {
     /** A fake handler that always claims to handle and emits a constant value. */
     private class FakeHandler(
         private val label: String,
-        private val accept: (List<AuthenticateChallenge>) -> Boolean = { true },
+        private val accept: (List<AuthChallenge>) -> Boolean = { true },
     ) : ChallengeHandler {
         var invocations = 0
             private set
 
-        override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean = accept(challenges)
+        override fun canHandle(challenges: List<AuthChallenge>): Boolean = accept(challenges)
 
         override fun handleChallenges(
             method: Method,
             uri: URI,
-            challenges: List<AuthenticateChallenge>,
+            challenges: List<AuthChallenge>,
             isProxy: Boolean,
         ): AuthorizationHeader? {
             if (!canHandle(challenges)) return null
@@ -91,8 +91,8 @@ class CompositeChallengeHandlerTest {
     fun `Digest-before-Basic ordering picks Digest when both offered`() {
         val challenges =
             listOf(
-                AuthenticateChallenge("Basic", mapOf("realm" to "r")),
-                AuthenticateChallenge(
+                AuthChallenge("Basic", mapOf("realm" to "r")),
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
                 ),
@@ -110,8 +110,8 @@ class CompositeChallengeHandlerTest {
         // Confirms order matters — this is the anti-test for the canonical recipe.
         val challenges =
             listOf(
-                AuthenticateChallenge("Basic", mapOf("realm" to "r")),
-                AuthenticateChallenge(
+                AuthChallenge("Basic", mapOf("realm" to "r")),
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
                 ),

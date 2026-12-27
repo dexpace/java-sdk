@@ -29,7 +29,7 @@ import java.io.IOException
 @Throws(IOException::class)
 public fun requireSseSuccess(response: Response) {
     val status = response.status
-    if (status.isSuccess) {
+    if (status.isSuccessful) {
         return
     }
     if (status.isError) {
@@ -60,4 +60,4 @@ public fun abortExchange(response: Response): Unit = response.fireAbortHandle()
  * for both Kotlin and Java callers.
  */
 @InternalDexpaceApi
-public fun hasParsedEvent(stream: SseStream): Boolean = stream.hasParsedEvent
+public fun hasBufferedEvent(stream: SseStream): Boolean = stream.hasBufferedEvent

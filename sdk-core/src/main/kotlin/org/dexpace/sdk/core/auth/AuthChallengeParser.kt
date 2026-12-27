@@ -39,10 +39,10 @@ public object AuthChallengeParser {
      * values are stored verbatim with quoting and escaping removed.
      */
     @JvmStatic
-    public fun parse(header: String): List<AuthenticateChallenge> {
+    public fun parse(header: String): List<AuthChallenge> {
         if (header.isBlank()) return emptyList()
         val cursor = Cursor(header)
-        val out = ArrayList<AuthenticateChallenge>(2)
+        val out = ArrayList<AuthChallenge>(2)
         while (cursor.hasMore()) {
             cursor.skipOwsAndCommas()
             if (!cursor.hasMore()) break
@@ -62,7 +62,7 @@ public object AuthChallengeParser {
      * path. Combining would force a sentinel result and obscure the per-mode logging.
      */
     @Suppress("ReturnCount", "LoopWithTooManyJumpStatements")
-    private fun parseChallenge(cursor: Cursor): AuthenticateChallenge? {
+    private fun parseChallenge(cursor: Cursor): AuthChallenge? {
         val rawScheme =
             cursor.readToken() ?: run {
                 cursor.recoverToNextChallenge()
@@ -77,7 +77,7 @@ public object AuthChallengeParser {
         // bare token68. If we see EOF or a comma immediately, the challenge has no
         // params — still emit it (some Bearer challenges look like `Bearer`).
         if (!cursor.hasMore() || cursor.peek() == ',') {
-            return AuthenticateChallenge(scheme, emptyMap())
+            return AuthChallenge(scheme, emptyMap())
         }
 
         val params = LinkedHashMap<String, String>(PARAM_MAP_INITIAL_CAP)
@@ -126,7 +126,7 @@ public object AuthChallengeParser {
                 cursor.skipOws()
                 val value =
                     cursor.readTokenOrQuotedString()
-                        ?: return AuthenticateChallenge(scheme, params) // malformed — bail
+                        ?: return AuthChallenge(scheme, params) // malformed — bail
                 params[nextToken.lowercase(Locale.US)] = value
             } else {
                 // The token we just consumed is actually the next challenge's
@@ -135,7 +135,7 @@ public object AuthChallengeParser {
                 break
             }
         }
-        return AuthenticateChallenge(scheme, params)
+        return AuthChallenge(scheme, params)
     }
 
     /**

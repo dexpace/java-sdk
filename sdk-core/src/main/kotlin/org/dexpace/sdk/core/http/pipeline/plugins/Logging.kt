@@ -7,23 +7,22 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.util.Collections
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * Built-in logging and tracing plugin for [HttpPipeline] (SD-62, SD-63, SD-64, OBS-17, OBS-18,
+ * Built-in HTTP logging plugin for [HttpPipeline] (SD-62, SD-63, SD-64, OBS-17, OBS-18,
  * OBS-34, OBS-45, OBS-46, TRUST-5).
  *
- * Emits structured `http.request` and `http.response` log events with allow-listed headers and
- * redacted URLs, and — when a [Tracer] is configured via [Builder.tracer] — starts one call span
- * around the whole call and one child span per transport attempt.
+ * Emits structured `http.request`, `http.response`, and `http.response.body` log events with
+ * allow-listed headers and redacted URLs, and configures pipeline-wide event redaction allow-lists.
+ * For distributed tracing spans, install [Tracing] separately.
  *
  * ## Effective log level (`OBS-46`, `CALL-13`)
  * - Base level: [LEVEL] from the call's merged
@@ -35,13 +34,13 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * - Side calls: capped at [HttpLogLevel.HEADERS] so side requests never log bodies.
  *
  * ## Zero-cost [HttpLogLevel.NONE] (`OBS-45`)
- * Installing `Logging` at [HttpLogLevel.NONE] with no [Tracer] keeps the slot in the compiled plan
- * so per-call options can still raise the level, while the engine skips the slot inline without
- * allocating a frame for every call whose effective level is [HttpLogLevel.NONE].
+ * Installing `Logging` at [HttpLogLevel.NONE] keeps the slot in the compiled plan so per-call
+ * options can still raise the level, while the engine skips the slot inline without allocating a
+ * frame for every call whose effective level is [HttpLogLevel.NONE].
  *
  * ## Secret hygiene (`TRUST-5`, `OBS-18`)
  * Any header or query parameter in the pipeline's secret registry (built-in secret headers plus
- * registered `secretHeader` / `secretQueryParameter` names) is never logged verbatim, even when
+ * registered secret header / query parameter names) is never logged verbatim, even when
  * allow-listed.
  *
  * ## Thread-safety
@@ -57,17 +56,15 @@ public class Logging private constructor(
     @get:JvmSynthetic
     internal val allowedHeaderLowerNames: Set<String>,
     @get:JvmSynthetic
-    internal val allowedQueryParamNames: Set<String>,
+    internal val allowedQueryParameterNames: Set<String>,
     @get:JvmSynthetic
-    internal val allowedQueryParamLowerNames: Set<String>,
+    internal val allowedQueryParameterLowerNames: Set<String>,
     @get:JvmSynthetic
-    internal val redactedHeaderNamesLogged: Boolean,
-    @get:JvmSynthetic
-    internal val tracer: Tracer?,
+    internal val logRedactedHeaderNames: Boolean,
     @get:JvmSynthetic
     internal val bodyPreviewMaxBytes: Int,
     @get:JvmSynthetic
-    internal val readAheadPreview: Boolean,
+    internal val enableReadAheadPreview: Boolean,
     private val configuredLogger: ClientLogger?,
 ) : HttpPlugin {
     override val id: String
@@ -78,8 +75,7 @@ public class Logging private constructor(
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.configureLoggingSlot(LoggingStage(this))
-        builder.configureEventRedaction(allowedHeaderLowerNames, allowedQueryParamLowerNames)
-        builder.configureCallSpan(tracer?.let { LoggingCallSpanLifecycle(it) })
+        builder.configureEventRedaction(allowedHeaderLowerNames, allowedQueryParameterLowerNames)
     }
 
     /**
@@ -90,7 +86,7 @@ public class Logging private constructor(
 
     override fun toString(): String =
         "Logging(level=$level, bodyPreviewMaxBytes=$bodyPreviewMaxBytes, " +
-            "readAheadPreview=$readAheadPreview, tracer=${if (tracer != null) "configured" else "none"})"
+            "enableReadAheadPreview=$enableReadAheadPreview)"
 
     /**
      * Mutable builder for [Logging]. Obtain via [Logging.builder] or [Logging.newBuilder].
@@ -100,11 +96,10 @@ public class Logging private constructor(
     public class Builder private constructor() : SdkBuilder<Logging> {
         private var level: HttpLogLevel = HttpLogLevel.NONE
         private var allowedHeaderNames: Set<HttpHeaderName> = DEFAULT_ALLOWED_HEADERS
-        private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
-        private var redactedHeaderNamesLogged: Boolean = true
-        private var tracer: Tracer? = null
+        private var allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
+        private var logRedactedHeaderNames: Boolean = true
         private var bodyPreviewMaxBytes: Int = DEFAULT_BODY_PREVIEW_MAX_BYTES
-        private var readAheadPreview: Boolean = false
+        private var enableReadAheadPreview: Boolean = false
         private var configuredLogger: ClientLogger? = null
 
         /**
@@ -136,9 +131,9 @@ public class Logging private constructor(
          *
          * Copies [value] defensively so later caller mutations never affect the built plugin.
          */
-        public fun allowedQueryParamNames(value: Set<String>): Builder =
+        public fun allowedQueryParameterNames(value: Set<String>): Builder =
             apply {
-                allowedQueryParamNames =
+                allowedQueryParameterNames =
                     if (value === UrlRedactor.DEFAULT_ALLOWED) {
                         UrlRedactor.DEFAULT_ALLOWED
                     } else {
@@ -150,22 +145,7 @@ public class Logging private constructor(
          * Controls whether non-allow-listed and secret headers are emitted with `"REDACTED"`
          * (`true`, the default) or omitted from log lines (`false`).
          */
-        public fun redactedHeaderNamesLogged(value: Boolean): Builder = apply { redactedHeaderNamesLogged = value }
-
-        /**
-         * Configures the [Tracer] used to open one call span per call and one child span per
-         * transport attempt, or `null` to disable tracing (for example when deriving from
-         * [newBuilder]).
-         *
-         * The call span starts on the thread that calls `send` or `sendAsync`, so the span current
-         * there is its parent, and it ends once, on every exit. A call cancelled in its executor's
-         * queue ends its span when the executor reaches it; an executor that drops the call instead,
-         * as `shutdownNow` does, leaves the span open.
-         *
-         * In hooks, and on the thread that runs the transport, the current span is the call span, not
-         * the attempt span, so a `traceparent` injected there names the call span.
-         */
-        public fun tracer(value: Tracer?): Builder = apply { tracer = value }
+        public fun logRedactedHeaderNames(value: Boolean): Builder = apply { logRedactedHeaderNames = value }
 
         /**
          * Sets the maximum number of body bytes retained for logging previews under
@@ -177,7 +157,7 @@ public class Logging private constructor(
          * Enables opt-in bounded read-ahead preview via [org.dexpace.sdk.core.http.response.peek]
          * for known-length non-SSE responses at or below [bodyPreviewMaxBytes]. Defaults to `false`.
          */
-        public fun readAheadPreview(value: Boolean): Builder = apply { readAheadPreview = value }
+        public fun enableReadAheadPreview(value: Boolean): Builder = apply { enableReadAheadPreview = value }
 
         @JvmSynthetic
         internal fun logger(value: ClientLogger): Builder = apply { configuredLogger = value }
@@ -186,11 +166,10 @@ public class Logging private constructor(
             apply {
                 level = source.level
                 allowedHeaderNames = source.allowedHeaderNames
-                allowedQueryParamNames = source.allowedQueryParamNames
-                redactedHeaderNamesLogged = source.redactedHeaderNamesLogged
-                tracer = source.tracer
+                allowedQueryParameterNames = source.allowedQueryParameterNames
+                logRedactedHeaderNames = source.logRedactedHeaderNames
                 bodyPreviewMaxBytes = source.bodyPreviewMaxBytes
-                readAheadPreview = source.readAheadPreview
+                enableReadAheadPreview = source.enableReadAheadPreview
                 configuredLogger = source.configuredLogger
             }
 
@@ -207,10 +186,10 @@ public class Logging private constructor(
                     defaultAllowedHeaderLowerNames
                 } else {
                     Collections.unmodifiableSet(
-                        copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.caseInsensitiveName },
+                        copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.canonicalName },
                     )
                 }
-            val copiedQuery = allowedQueryParamNames
+            val copiedQuery = allowedQueryParameterNames
             val normalizedQuery = UrlRedactor.normalizeAllowedSet(copiedQuery)
             val lowerQuery =
                 if (normalizedQuery === UrlRedactor.DEFAULT_ALLOWED) {
@@ -222,19 +201,18 @@ public class Logging private constructor(
                 level = level,
                 allowedHeaderNames = copiedHeaders,
                 allowedHeaderLowerNames = lowerHeaders,
-                allowedQueryParamNames = copiedQuery,
-                allowedQueryParamLowerNames = lowerQuery,
-                redactedHeaderNamesLogged = redactedHeaderNamesLogged,
-                tracer = tracer,
+                allowedQueryParameterNames = copiedQuery,
+                allowedQueryParameterLowerNames = lowerQuery,
+                logRedactedHeaderNames = logRedactedHeaderNames,
                 bodyPreviewMaxBytes = bodyPreviewMaxBytes,
-                readAheadPreview = readAheadPreview,
+                enableReadAheadPreview = enableReadAheadPreview,
                 configuredLogger = configuredLogger,
             )
         }
 
         override fun toString(): String =
             "Logging.Builder(level=$level, bodyPreviewMaxBytes=$bodyPreviewMaxBytes, " +
-                "readAheadPreview=$readAheadPreview, tracer=${if (tracer != null) "configured" else "none"})"
+                "enableReadAheadPreview=$enableReadAheadPreview)"
 
         internal companion object {
             @JvmSynthetic
@@ -297,7 +275,7 @@ public class Logging private constructor(
         @get:JvmSynthetic
         internal val defaultAllowedHeaderLowerNames: Set<String> =
             Collections.unmodifiableSet(
-                DEFAULT_ALLOWED_HEADERS.mapTo(HashSet(DEFAULT_ALLOWED_HEADERS.size)) { it.caseInsensitiveName },
+                DEFAULT_ALLOWED_HEADERS.mapTo(HashSet(DEFAULT_ALLOWED_HEADERS.size)) { it.canonicalName },
             )
 
         private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {

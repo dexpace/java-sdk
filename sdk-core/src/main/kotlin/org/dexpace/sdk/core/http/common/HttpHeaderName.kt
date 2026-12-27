@@ -13,9 +13,9 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * An interned, case-insensitive HTTP header name.
  *
- * Two [HttpHeaderName] instances are considered equal when their [caseInsensitiveName]
+ * Two [HttpHeaderName] instances are considered equal when their [canonicalName]
  * forms match. The original case supplied to [fromString] is preserved in
- * [caseSensitiveName] so it can be used on the wire or in logs, but identity, hashing
+ * [rawName] so it can be used on the wire or in logs, but identity, hashing
  * and equality are driven entirely by the lower-cased form.
  *
  * All instances returned by [fromString] (and by the well-known constants below) are
@@ -31,17 +31,17 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class HttpHeaderName private constructor(
     /** The original, case-preserved form of the name as supplied to [fromString]. */
-    public val caseSensitiveName: String,
+    public val rawName: String,
     /** The lower-cased (US locale) form used for hashing and equality. */
-    public val caseInsensitiveName: String,
+    public val canonicalName: String,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is HttpHeaderName && caseInsensitiveName == other.caseInsensitiveName)
+        this === other || (other is HttpHeaderName && canonicalName == other.canonicalName)
 
-    override fun hashCode(): Int = caseInsensitiveName.hashCode()
+    override fun hashCode(): Int = canonicalName.hashCode()
 
     /** Returns the case-preserved form, suitable for wire emission and logging. */
-    override fun toString(): String = caseSensitiveName
+    override fun toString(): String = rawName
 
     public companion object {
         // The intern map MUST be declared (and initialised) before the well-known
@@ -236,7 +236,7 @@ public class HttpHeaderName private constructor(
          *   non-ASCII byte
          */
         @JvmStatic
-        public fun fromString(name: String): HttpHeaderName {
+        public fun of(name: String): HttpHeaderName {
             // requireValidHeaderName trims and validates, returning the trimmed form so we do not
             // trim a second time before interning.
             val trimmed = requireValidHeaderName(name)

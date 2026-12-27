@@ -31,10 +31,10 @@ internal object MdcPropagator {
         }
 
     /**
-     * Shared [Restorer] returned when the caller's MDC was empty (zero per-call allocation), or
+     * Shared [ContextSnapshot] returned when the caller's MDC was empty (zero per-call allocation), or
      * `null` when SLF4J is absent.
      */
-    internal val emptyRestorer: Restorer? =
+    internal val emptyRestorer: ContextSnapshot? =
         if (isSlf4jAvailable) {
             Slf4jMdcPropagator.emptyRestorer
         } else {
@@ -76,8 +76,8 @@ private object Slf4jMdcPropagator : ContextPropagator {
      * the executing thread carries stale entries (e.g. from an earlier pooled task), clears MDC for
      * the segment and restores the stale map on close.
      */
-    val emptyRestorer: Restorer =
-        Restorer {
+    val emptyRestorer: ContextSnapshot =
+        ContextSnapshot {
             val previous = MDC.getCopyOfContextMap()
             if (previous.isNullOrEmpty()) {
                 clearMdcScope
@@ -89,7 +89,7 @@ private object Slf4jMdcPropagator : ContextPropagator {
             }
         }
 
-    override fun capture(): Restorer {
+    override fun capture(): ContextSnapshot {
         val captured = MDC.getCopyOfContextMap()
         return if (captured.isNullOrEmpty()) emptyRestorer else NonEmptyMdcRestorer(captured)
     }
@@ -97,7 +97,7 @@ private object Slf4jMdcPropagator : ContextPropagator {
 
 private class NonEmptyMdcRestorer(
     private val captured: Map<String, String>,
-) : Restorer {
+) : ContextSnapshot {
     override fun restore(): ContextScope {
         val previous = MDC.getCopyOfContextMap()
         MDC.setContextMap(captured)
@@ -118,5 +118,5 @@ private val clearMdcScope: ContextScope =
 
 /** Separate class so `SpanLoggingExtensions` (which imports `org.slf4j.MDC`) loads only when SLF4J is present. */
 private object Slf4jSpanActivator {
-    fun activate(span: Span): TracingScope = span.makeCurrentWithLoggingContext()
+    fun activate(span: Span): TracingScope = span.makeCurrentWithMdc()
 }

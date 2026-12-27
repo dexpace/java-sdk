@@ -33,14 +33,14 @@ import org.dexpace.sdk.core.http.request.Request
  */
 public class HttpBasicAuthenticator(
     override val scheme: String,
-    user: String,
+    username: String,
     password: String,
 ) : Authenticator {
     private val headerValue: String
 
     init {
         require(scheme.isNotBlank()) { "scheme must not be blank" }
-        headerValue = basicCredential("user", user, password)
+        headerValue = basicCredential("username", username, password)
     }
 
     override fun authenticate(

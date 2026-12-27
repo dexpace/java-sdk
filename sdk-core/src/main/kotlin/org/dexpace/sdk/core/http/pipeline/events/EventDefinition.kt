@@ -72,6 +72,15 @@ public interface EventSink {
 }
 
 /**
+ * Internal marker implemented by sinks (such as `Monitor`'s sink) that can report cheaply whether
+ * any subscriber is currently registered, letting the engine skip async continuation frames when
+ * every installed sink is idle (NFR-18, EVT-2).
+ */
+internal interface IdleAwareEventSink {
+    val isActive: Boolean
+}
+
+/**
  * Lifecycle phase where a cancellation or call-deadline expiry found the call (SD-70, §6.9).
  */
 public enum class CallPhase {

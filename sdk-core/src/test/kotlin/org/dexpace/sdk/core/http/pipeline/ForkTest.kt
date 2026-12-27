@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.net.URL
@@ -315,7 +315,7 @@ class ForkTest {
         call.fork(
             Callable {
                 try {
-                    call.send(sideReq)
+                    call.sendSubrequest(sideReq)
                 } finally {
                     done.countDown()
                 }
@@ -544,7 +544,7 @@ class ForkTest {
                 val pipeline =
                     HttpPipeline.builder(okTransport())
                         .executor(if (mode == "direct") Executor(Runnable::run) else pool)
-                        .propagate(threadLocalPropagator(customLocal))
+                        .addContextPropagator(threadLocalPropagator(customLocal))
                         .intercept(Position.CALL) { req, chain ->
                             val f = chain.call.fork(Callable { customLocal.get() })
                             seenInFork.set(chain.call.await(f))
@@ -702,7 +702,7 @@ class ForkTest {
                     // Refused cleanly under table lock.
                 }
                 try {
-                    call.send(sideReq).close()
+                    call.sendSubrequest(sideReq).close()
                 } catch (_: IOException) {
                     // Cancelled cleanly before send.
                 }
@@ -771,7 +771,7 @@ class ForkTest {
             val pipeline =
                 HttpPipeline.builder(okTransport())
                     .executor(vt!!)
-                    .propagate(threadLocalPropagator(customLocal))
+                    .addContextPropagator(threadLocalPropagator(customLocal))
                     .intercept(Position.CALL) { req, chain ->
                         val f =
                             chain.call.fork(

@@ -15,7 +15,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -52,7 +52,7 @@ class ResponseTest {
                 .request(request())
                 .protocol(Protocol.HTTP_1_1)
                 .status(Status.OK)
-                .message("OK")
+                .reasonPhrase("OK")
                 .addHeader("X-A", "1")
                 .build()
 
@@ -61,7 +61,7 @@ class ResponseTest {
         assertEquals(original.request, copy.request)
         assertEquals(original.protocol, copy.protocol)
         assertEquals(original.status, copy.status)
-        assertEquals(original.message, copy.message)
+        assertEquals(original.reasonPhrase, copy.reasonPhrase)
         assertEquals(original.headers, copy.headers)
         assertEquals(original.body, copy.body)
         assertEquals(original, copy)
@@ -101,7 +101,7 @@ class ResponseTest {
                 .request(request())
                 .protocol(Protocol.HTTP_2)
                 .status(Status.CREATED)
-                .message("Created")
+                .reasonPhrase("Created")
                 .addHeader("X-A", "1")
                 .body(body)
                 .build()
@@ -111,7 +111,7 @@ class ResponseTest {
         assertEquals(source.request, rebuilt.request)
         assertEquals(source.protocol, rebuilt.protocol)
         assertEquals(source.status, rebuilt.status)
-        assertEquals(source.message, rebuilt.message)
+        assertEquals(source.reasonPhrase, rebuilt.reasonPhrase)
         assertEquals(source.headers, rebuilt.headers)
         assertSame(body, rebuilt.body)
     }
@@ -157,9 +157,9 @@ class ResponseTest {
                 .request(request())
                 .protocol(Protocol.HTTP_1_1)
                 .status(Status.OK)
-                .message("All good")
+                .reasonPhrase("All good")
                 .build()
-        assertEquals("All good", resp.message)
+        assertEquals("All good", resp.reasonPhrase)
     }
 
     @Test

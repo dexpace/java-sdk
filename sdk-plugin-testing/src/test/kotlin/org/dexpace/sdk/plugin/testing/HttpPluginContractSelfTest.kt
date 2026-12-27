@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 
 /**
- * Self-tests for [HttpPluginContract], [PluginHarness], [Route], and [PinnedThreadListener]
+ * Self-tests for [HttpPluginContract], [PluginHarness], [CallDriver], and [PinnedThreadListener]
  * (SD-76, SD-78, §10.2, §10.6 plant "The plugin contract can fail").
  *
  * Drives each known-bad sample plugin through JUnit Platform's [EngineTestKit] and asserts that
@@ -104,7 +104,7 @@ class HttpPluginContractSelfTest {
             ) +
                 listOfNotNull(
                     "noMonitorHeldAcrossAParkOnAVirtualThread".takeIf {
-                        BuiltInRoutes.isVirtualThreadSupported() && PinnedThreadCapture.isTracingEnabled()
+                        BuiltInCallDrivers.isVirtualThreadSupported() && PinnedThreadCapture.isTracingEnabled()
                     },
                 )
         OptionsRecordingPluginContract.operationsByCase.clear()
@@ -132,7 +132,7 @@ class HttpPluginContractSelfTest {
 
     @Test
     fun knownBadPinningPluginFailsOnlyPinningCaseOnJdk21() {
-        assumeTrue(BuiltInRoutes.isVirtualThreadSupported(), "Virtual threads require JDK 21+")
+        assumeTrue(BuiltInCallDrivers.isVirtualThreadSupported(), "Virtual threads require JDK 21+")
         assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
         assertFailsExactly(
             KnownBadPinningPluginContract::class.java,
@@ -166,9 +166,9 @@ class HttpPluginContractSelfTest {
             results.testEvents().succeeded().count() > 0L,
             "Well-behaved sample plugin must execute and pass contract cases",
         )
-        // Each per-route case runs the contract's own routes() beside the built-in ones.
+        // Each per-route case runs the contract's own callDrivers() beside the built-in ones.
         val succeeded = results.testEvents().succeeded().list().map { it.testDescriptor.displayName }
-        val directRuns = succeeded.count { it == BuiltInRoutes.DIRECT }
+        val directRuns = succeeded.count { it == BuiltInCallDrivers.DIRECT }
         assertTrue(directRuns > 0, "The built-in direct route must run")
         assertEquals(
             directRuns,
@@ -190,7 +190,7 @@ class HttpPluginContractSelfTest {
     fun pluginHarnessAssertsUnclosedResponseFails() {
         PluginHarness().use { harness ->
             harness.transport.respond { req, _ -> ContractDefaults.okResponse(req) }
-            val pipeline = harness.pipeline().build()
+            val pipeline = harness.pipelineBuilder().build()
             val response = pipeline.send(ContractDefaults.defaultRequest())
             assertThrows(AssertionError::class.java) {
                 harness.assertEveryResponseClosedOnce()
@@ -212,7 +212,7 @@ class HttpPluginContractSelfTest {
                     .body(ResponseBody.create(Io.provider.source("plain".toByteArray())))
                     .build()
             }
-            val response = harness.pipeline().build().send(ContractDefaults.defaultRequest())
+            val response = harness.pipelineBuilder().build().send(ContractDefaults.defaultRequest())
             assertThrows(AssertionError::class.java) {
                 harness.assertEveryResponseClosedOnce()
             }
@@ -229,7 +229,7 @@ class HttpPluginContractSelfTest {
             harness.transport.respond { req, _ ->
                 ContractDefaults.okResponse(req)
                     .newBuilder()
-                    .setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, "call-0")
+                    .setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.rawName, "call-0")
                     .build()
             }
             val request =
@@ -237,7 +237,7 @@ class HttpPluginContractSelfTest {
                     .newBuilder()
                     .setHeader(PluginHarness.CONTRACT_CALL_ID_HEADER, "call-1")
                     .build()
-            harness.pipeline().build().send(request).use { response ->
+            harness.pipelineBuilder().build().send(request).use { response ->
                 assertEquals("call-0", response.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER))
             }
         }
@@ -250,14 +250,14 @@ class HttpPluginContractSelfTest {
         val plugin =
             object : HttpPlugin {
                 override val id: String = "acme.needsNewerSdk"
-                override val requiresSdk: String = "9999.0.0"
+                override val minSdkVersion: String = "9999.0.0"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
                 }
             }
         PluginHarness().use { harness ->
-            val failure = assertThrows(IllegalStateException::class.java) { harness.pipeline(plugin).build() }
+            val failure = assertThrows(IllegalStateException::class.java) { harness.pipelineBuilder(plugin).build() }
             assertTrue(failure.message.orEmpty().contains("requires SDK >= 9999.0.0"), failure.message)
         }
     }
@@ -283,11 +283,11 @@ class HttpPluginContractSelfTest {
 
     @Test
     fun pinnedThreadCaptureDistinguishesUnexpectedFromKnownBadTraces() {
-        val buffer = PinnedThreadTraceBuffer(PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS)
+        val buffer = PinnedThreadTraceBuffer(PinnedThreadCapture.EXCLUDED_PINNING_CLASS)
         buffer.recordLine("VirtualThread[#99]/runnable@ForkJoinPool-1-worker-1 reason:MONITOR")
-        buffer.recordLine("    ${PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS}.install(Sample.kt:1)")
+        buffer.recordLine("    ${PinnedThreadCapture.EXCLUDED_PINNING_CLASS}.install(Sample.kt:1)")
         buffer.recordLine("non-indented terminator")
-        assertEquals(1, buffer.tracesContaining(PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS).size)
+        assertEquals(1, buffer.tracesContaining(PinnedThreadCapture.EXCLUDED_PINNING_CLASS).size)
         assertEquals(0, buffer.unexpectedTraceCount(), "Known-bad pinning trace must not count as unexpected")
 
         buffer.recordLine("VirtualThread[#100]/runnable@ForkJoinPool-1-worker-1 reason:MONITOR")
@@ -351,14 +351,14 @@ class HttpPluginContractSelfTest {
 
 @Tag("known-bad")
 internal class WellBehavedSamplePluginContract : HttpPluginContract() {
-    private val headerName = HttpHeaderName.fromString("X-Sample-Registered-Secret")
+    private val headerName = HttpHeaderName.of("X-Sample-Registered-Secret")
     private val secretVal = "sample-secret-token"
     private val samplePlugin =
         object : HttpPlugin {
             override val id: String = "org.dexpace.sample.well-behaved"
 
             override fun install(builder: HttpPipeline.Builder) {
-                builder.secretHeader(headerName)
+                builder.addSecretHeader(headerName)
                 builder.onRequest(Position.CALL) { request, _ ->
                     request.newBuilder().setHeader(headerName, secretVal).build()
                 }
@@ -386,12 +386,12 @@ internal class WellBehavedSamplePluginContract : HttpPluginContract() {
 
     override fun secretHeaders(): Set<HttpHeaderName> = setOf(headerName)
 
-    override fun plantedSecretValues(): Set<String> = setOf(secretVal)
+    override fun secretValues(): Set<String> = setOf(secretVal)
 
-    override fun routes(): Map<String, Route> =
+    override fun callDrivers(): Map<String, CallDriver> =
         mapOf(
             "custom-single-thread" to
-                Route { pipeline, request, options ->
+                CallDriver { pipeline, request, options ->
                     pipeline.sendAsync(request, options, customExecutor)
                 },
         )

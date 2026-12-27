@@ -60,8 +60,8 @@ public data class MediaType private constructor(
         }
     }
 
-    /** The bare type/subtype form, without any parameters. */
-    val fullType: String
+    /** The bare type/subtype essence, without any parameters (RFC 9110 / WHATWG MIME). */
+    public val essence: String
         get() = "$type/$subtype"
 
     /**

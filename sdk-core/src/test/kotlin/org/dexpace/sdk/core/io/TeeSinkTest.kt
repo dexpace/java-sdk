@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.io
 
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.Charset
@@ -567,7 +567,7 @@ class TeeSinkTest {
                     recordedTotal += 1L
                 }
 
-                override fun onSkipped(byteCount: Long) {
+                override fun onOverflow(byteCount: Long) {
                     skippedTotal += byteCount
                     recordedTotal += byteCount
                 }

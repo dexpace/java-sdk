@@ -60,9 +60,9 @@ end-to-end usage sample), and `sdk-benchmarks` (JMH benchmarks and JDK 21 per-ca
 |---|---|---|
 | `sdk-core` | All public contracts: HTTP models, unified plugin-based `HttpPipeline` + `Call` engine, core events, auth, SSE, paging, pagination, serde abstractions, instrumentation, I/O seam. Zero runtime deps beyond SLF4J API (compileOnly) + Kotlin stdlib. | 8 |
 | `sdk-io-okio3` | Okio 3.x implementation of `IoProvider` — the only I/O adapter today. | 8 |
-| `sdk-async-coroutines` | Kotlin coroutines adapter: `suspend` extensions (`sendAwait`, `serverSentEvents`), MDC propagation. | 8 |
-| `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter (`sendMono`, `serverSentEvents`, `toFlux`) with backpressure. | 8 |
-| `sdk-async-netty` | Netty `Future` adapter (`sendNetty`) with bidirectional cancellation. | 8 |
+| `sdk-async-coroutines` | Kotlin coroutines adapter: `suspend` extensions (`sendAwait`, `sseFlow`), MDC propagation. | 8 |
+| `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter (`sendMono`, `sseFlux`, `toFlux`) with backpressure. | 8 |
+| `sdk-async-netty` | Netty `Future` adapter (`sendNettyFuture`) with bidirectional cancellation. | 8 |
 | `sdk-transport-okhttp` | OkHttp 5.x `HttpTransport` transport (blocking `execute`; `executeAsync` stays `null`). | 8 |
 | `sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) `HttpTransport` transport (sync + async). | **11** |
 | `sdk-serde-jackson` | Jackson 2.18 `Serde` implementation + `Tristate<T>` ser/de. | 8 |
@@ -72,12 +72,12 @@ Key `sdk-core` packages (`org.dexpace.sdk.core.*`): `client` (`HttpTransport`, `
 `http.common` (immutable models), `http.sse` (WHATWG Server-Sent Events with push-based
 `ServerSentEventParser`), `http.pipeline` (+`.plugins`, `.events` — unified plugin-based `HttpPipeline`,
 `HttpPlugin`, `Position` (`CALL`/`ATTEMPT`), `Order`, hooks & `Interceptor`, `SecretCheck`, built-in plugins
-`Redirect`, `Retry`, `Auth`, `Logging`, `Monitor`, `Idempotency`, `SetDate`, `ThrowOnHttpError`, `UserAgent`,
+`Redirect`, `Retry`, `Auth`, `Logging`, `Tracing`, `Monitor`, `Idempotency`, `DateHeader`, `HttpErrorMapping`, `UserAgent`,
 and `CoreEvents`), `auth` (credentials, `Authenticator`s, `SecurityRequirement`, RFC 7235 challenges, Digest),
-`pagination` (unified paging: `Page` (raw per-page `Response`, `Closeable`) / `PageInfo`,
+`pagination` (unified paging: `Page` (raw per-page `Response`, `Closeable`) / `PageResult`,
 `Paginator`/`AsyncPaginator` with item- and page-level views, the auto-closing `CloseablePages`
 view returned by `byPage()`, `PagedIterable`, 3 strategies, internal `PageWalker` driver),
-`operation` (`OperationParams`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
+`operation` (`OperationRequest`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
 `OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`, `HeaderValueRedactor`, `LeakDetector`,
 `Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readNonZero`),
 `config` (`Configuration`, `Clock`), `internal` (shared internal helpers such as `Closeables`, `Futures`,

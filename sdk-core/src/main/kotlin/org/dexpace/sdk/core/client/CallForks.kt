@@ -7,12 +7,12 @@
 
 package org.dexpace.sdk.core.client
 
-import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
+import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.closeSuppressing
-import org.dexpace.sdk.core.internal.closeUnreceivedValue
+import org.dexpace.sdk.core.internal.closeUndeliveredResult
 import org.dexpace.sdk.core.internal.lockYielding
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.IOException
@@ -25,7 +25,7 @@ import java.util.concurrent.Executor
  * Thread-local frame active while a thread executes a [Call.fork] task (either on an executor
  * worker or claimed inline), tracking the fork's [call] and [owner] so:
  * - nested `call.fork(...)` inside a fork inherits its parent fork's [owner] (SD-51),
- * - `call.send(...)` inside a fork binds its registration to the fork's [owner] so owner return
+ * - `call.sendSubrequest(...)` inside a fork binds its registration to the fork's [owner] so owner return
  *   cancels or refuses it (SD-27), and
  * - `Chain.proceed(...)` inside a fork (including inline claim on the interceptor's own thread)
  *   is rejected with [IllegalStateException] (SD-51).
@@ -53,7 +53,7 @@ internal fun Call.currentThreadForkOwner(): Any? {
 
 internal fun <T> Call.forkInternal(task: Callable<T>): CompletableFuture<T> {
     if (this === Call.NONE) {
-        return SdkTask(task = task, claimable = true)
+        return ClaimableFutureTask(task = task, claimable = true)
     }
     val owner = currentThreadForkOwner() ?: currentForkOwner ?: this
     val forkContext = captureContextForFork()
@@ -111,10 +111,10 @@ private fun <T> submitForkToExecutor(
     } catch (vm: VirtualMachineError) {
         forkTask.completeExceptionally(vm)
         call.unregisterFork(forkTask)
-        closeUnreceivedValue(forkTask, vm)
+        closeUndeliveredResult(forkTask, vm)
         throw vm
     } catch (t: Throwable) {
-        forkTask.completeExceptionally(asForeignCancellation(t))
+        forkTask.completeExceptionally(wrapForeignCancellation(t))
         call.unregisterFork(forkTask)
     }
 }

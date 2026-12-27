@@ -350,8 +350,8 @@ class MediaTypeTest {
 
     @Test
     fun `fullType returns type slash subtype`() {
-        assertEquals("text/plain", MediaType.parse("text/plain").fullType)
-        assertEquals("application/json", MediaType.parse("application/json; charset=utf-8").fullType)
+        assertEquals("text/plain", MediaType.parse("text/plain").essence)
+        assertEquals("application/json", MediaType.parse("application/json; charset=utf-8").essence)
     }
 
     // ---- toString ---------------------------------------------------------------

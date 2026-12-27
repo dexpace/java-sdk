@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
-import org.dexpace.sdk.core.internal.DateTimeRfc1123
+import org.dexpace.sdk.core.internal.HttpDateFormat
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,7 +107,7 @@ class RequestConditionsTest {
             .build()
             .applyTo(builder)
         val headers = builder.build()
-        assertEquals(DateTimeRfc1123.format(instant), headers.get(HttpHeaderName.IF_MODIFIED_SINCE))
+        assertEquals(HttpDateFormat.format(instant), headers.get(HttpHeaderName.IF_MODIFIED_SINCE))
         assertEquals("Mon, 01 Jan 2024 00:00:00 GMT", headers.get(HttpHeaderName.IF_MODIFIED_SINCE))
     }
 
@@ -120,7 +120,7 @@ class RequestConditionsTest {
             .build()
             .applyTo(builder)
         val headers = builder.build()
-        assertEquals(DateTimeRfc1123.format(instant), headers.get(HttpHeaderName.IF_UNMODIFIED_SINCE))
+        assertEquals(HttpDateFormat.format(instant), headers.get(HttpHeaderName.IF_UNMODIFIED_SINCE))
     }
 
     @Test
@@ -135,8 +135,8 @@ class RequestConditionsTest {
             .build()
             .applyTo(builder)
         val headers = builder.build()
-        assertEquals(DateTimeRfc1123.format(modified), headers.get(HttpHeaderName.IF_MODIFIED_SINCE))
-        assertEquals(DateTimeRfc1123.format(unmodified), headers.get(HttpHeaderName.IF_UNMODIFIED_SINCE))
+        assertEquals(HttpDateFormat.format(modified), headers.get(HttpHeaderName.IF_MODIFIED_SINCE))
+        assertEquals(HttpDateFormat.format(unmodified), headers.get(HttpHeaderName.IF_UNMODIFIED_SINCE))
     }
 
     @Test

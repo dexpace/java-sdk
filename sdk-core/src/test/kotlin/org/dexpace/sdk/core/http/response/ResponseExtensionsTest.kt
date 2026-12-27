@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.Serializer
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -143,7 +143,7 @@ class ResponseExtensionsTest {
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
 
         // First read: decode via bodyAs using a deserializer that consumes the whole stream.
-        val firstRead = ex.bodyAs(streamReadingDeserializer(), String::class.java)
+        val firstRead = ex.deserializeBodyOrNull(streamReadingDeserializer(), String::class.java)
         assertEquals(bodyText, firstRead)
 
         // Second read: the buffered body is replayable, so string() re-reads the full bytes.
@@ -245,7 +245,7 @@ class ResponseExtensionsTest {
         val fakeDeserializer = constantDeserializer(expected)
         val r = response(Status.BAD_REQUEST, """{"code":"err_code"}""")
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
-        val result = ex.bodyAs(fakeDeserializer, ErrorPayload::class.java)
+        val result = ex.deserializeBodyOrNull(fakeDeserializer, ErrorPayload::class.java)
         assertEquals(expected, result)
     }
 
@@ -258,14 +258,14 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = null,
             ) {}
-        assertNull(ex.bodyAs(neverDeserializer, ErrorPayload::class.java))
+        assertNull(ex.deserializeBodyOrNull(neverDeserializer, ErrorPayload::class.java))
     }
 
     @Test
     fun `bodyAs returns null when Deserializer throws`() {
         val r = response(Status.INTERNAL_SERVER_ERROR, """{"x":1}""")
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
-        assertNull(ex.bodyAs(throwingDeserializer(), ErrorPayload::class.java))
+        assertNull(ex.deserializeBodyOrNull(throwingDeserializer(), ErrorPayload::class.java))
     }
 
     @Test
@@ -278,7 +278,7 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = fakeBody,
             ) {}
-        ex.bodyAs(constantDeserializer("ok"), String::class.java)
+        ex.deserializeBodyOrNull(constantDeserializer("ok"), String::class.java)
         assertTrue(closed, "ResponseBody.close() must be called after successful decode")
     }
 
@@ -292,7 +292,7 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = fakeBody,
             ) {}
-        ex.bodyAs(throwingDeserializer(), String::class.java)
+        ex.deserializeBodyOrNull(throwingDeserializer(), String::class.java)
         assertTrue(closed, "ResponseBody.close() must be called even when the deserializer throws")
     }
 

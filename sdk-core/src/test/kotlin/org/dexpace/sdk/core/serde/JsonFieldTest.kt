@@ -19,17 +19,17 @@ import kotlin.test.assertTrue
 class JsonFieldTest {
     @Test
     fun `sentinels render stable identity-free strings`() {
-        assertEquals("Missing", JsonField.Missing.toString())
+        assertEquals("Absent", JsonField.Absent.toString())
         assertEquals("Null", JsonField.Null.toString())
         assertEquals("Known(value=hi)", JsonField.Known("hi").toString())
-        assertEquals("Raw(json=\"x\")", JsonField.Raw(RawJson.Str("x")).toString())
+        assertEquals("Raw(json=\"x\")", JsonField.Raw(JsonValue.JsonString("x")).toString())
     }
 
     @Test
     fun `predicates report exactly the active state`() {
         val states: List<JsonField<Int>> =
-            listOf(JsonField.Missing, JsonField.Null, JsonField.Known(1), JsonField.Raw(RawJson.Str("x")))
-        val flags = states.map { listOf(it.isMissing, it.isNull, it.isKnown, it.isRaw) }
+            listOf(JsonField.Absent, JsonField.Null, JsonField.Known(1), JsonField.Raw(JsonValue.JsonString("x")))
+        val flags = states.map { listOf(it.isAbsent, it.isNull, it.isKnown, it.isRaw) }
         assertEquals(
             listOf(
                 listOf(true, false, false, false),
@@ -43,18 +43,18 @@ class JsonFieldTest {
 
     @Test
     fun `factories return the matching state`() {
-        assertSame(JsonField.Missing, JsonField.missing<String>())
+        assertSame(JsonField.Absent, JsonField.absent<String>())
         assertSame(JsonField.Null, JsonField.nullValue<String>())
         assertEquals(JsonField.Known("v"), JsonField.known("v"))
-        val raw: JsonField<String> = JsonField.raw(RawJson.Bool.TRUE)
-        assertEquals(JsonField.Raw(RawJson.Bool.TRUE), raw)
+        val raw: JsonField<String> = JsonField.raw(JsonValue.JsonBoolean.TRUE)
+        assertEquals(JsonField.Raw(JsonValue.JsonBoolean.TRUE), raw)
     }
 
     @Test
     fun `Raw rejects the JSON null so it cannot alias Null`() {
-        val direct = assertFailsWith<IllegalArgumentException> { JsonField.Raw(RawJson.Null) }
+        val direct = assertFailsWith<IllegalArgumentException> { JsonField.Raw(JsonValue.JsonNull) }
         assertTrue(direct.message!!.contains("JsonField.Null"), direct.message)
-        assertFailsWith<IllegalArgumentException> { JsonField.raw<String>(RawJson.Null) }
+        assertFailsWith<IllegalArgumentException> { JsonField.raw<String>(JsonValue.JsonNull) }
     }
 
     @Test
@@ -67,16 +67,16 @@ class JsonFieldTest {
     fun `Known never equals another state carrying the same text`() {
         val known: JsonField<String> = JsonField.known("anything")
         assertNotEquals<JsonField<String>>(known, JsonField.Null)
-        assertNotEquals<JsonField<String>>(known, JsonField.Missing)
-        assertNotEquals<JsonField<String>>(known, JsonField.Raw(RawJson.Str("anything")))
+        assertNotEquals<JsonField<String>>(known, JsonField.Absent)
+        assertNotEquals<JsonField<String>>(known, JsonField.Raw(JsonValue.JsonString("anything")))
     }
 
     @Test
     fun `getOrNull yields the value only for Known`() {
         assertEquals("v", JsonField.known("v").getOrNull())
         assertNull(JsonField.Null.getOrNull())
-        assertNull(JsonField.Missing.getOrNull())
-        assertNull(JsonField.Raw(RawJson.Str("v")).getOrNull())
+        assertNull(JsonField.Absent.getOrNull())
+        assertNull(JsonField.Raw(JsonValue.JsonString("v")).getOrNull())
     }
 
     @Test
@@ -88,15 +88,15 @@ class JsonFieldTest {
                 onKnown = { "known:$it" },
                 onRaw = { "raw:$it" },
             )
-        assertEquals("missing", label(JsonField.Missing))
+        assertEquals("missing", label(JsonField.Absent))
         assertEquals("null", label(JsonField.Null))
         assertEquals("known:7", label(JsonField.known(7)))
-        assertEquals("raw:[1.0]", label(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("1.0"))))))
+        assertEquals("raw:[1.0]", label(JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1.0"))))))
     }
 
     @Test
     fun `fromTristate maps the three states and never produces Raw`() {
-        assertSame(JsonField.Missing, JsonField.fromTristate(Tristate.absent<String>()))
+        assertSame(JsonField.Absent, JsonField.fromTristate(Tristate.absent<String>()))
         assertSame(JsonField.Null, JsonField.fromTristate(Tristate.nullValue<String>()))
         assertEquals(JsonField.Known("v"), JsonField.fromTristate(Tristate.present("v")))
         assertFalse(JsonField.fromTristate(Tristate.present("v")).isRaw)

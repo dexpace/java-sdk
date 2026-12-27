@@ -57,7 +57,7 @@ class PaginatorCapTest {
         val paginator = Paginator(client, initialRequest(), strategy, maxPages = 3L)
 
         // Each page yields one item; the cap stops fetching after 3 pages.
-        assertEquals(listOf("item", "item", "item"), paginator.iterateAll().toList())
+        assertEquals(listOf("item", "item", "item"), paginator.items().toList())
         assertEquals(3, client.callCount)
     }
 
@@ -67,7 +67,7 @@ class PaginatorCapTest {
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy, maxPages = 1L)
 
-        assertEquals(listOf("item"), paginator.iterateAll().toList())
+        assertEquals(listOf("item"), paginator.items().toList())
         assertEquals(1, client.callCount)
     }
 
@@ -90,7 +90,7 @@ class PaginatorCapTest {
         // No maxPages argument → defaults to Long.MAX_VALUE.
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        assertEquals(listOf("a", "b", "c"), paginator.iterateAll().toList())
+        assertEquals(listOf("a", "b", "c"), paginator.items().toList())
         assertEquals(2, client.callCount)
     }
 

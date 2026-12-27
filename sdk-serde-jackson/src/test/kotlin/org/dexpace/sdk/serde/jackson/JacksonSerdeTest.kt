@@ -65,7 +65,7 @@ class JacksonSerdeTest {
                 description = Tristate.Present("readable"),
             )
         val asString = serde.serializer.serialize(original)
-        val parsed: FullModel = serde.deserializeAs(asString, object : TypeReference<FullModel>() {})
+        val parsed: FullModel = serde.deserialize(asString, object : TypeReference<FullModel>() {})
         assertEquals(original, parsed)
     }
 
@@ -74,7 +74,7 @@ class JacksonSerdeTest {
         val serde = JacksonSerde.withDefaults()
         val item = Inner("x", 42)
         val bytes = serde.serializer.serializeToByteArray(item)
-        val back: Inner = serde.deserializeAs(bytes, object : TypeReference<Inner>() {})
+        val back: Inner = serde.deserialize(bytes, object : TypeReference<Inner>() {})
         assertEquals(item, back)
     }
 
@@ -213,7 +213,7 @@ class JacksonSerdeTest {
     fun `from plain mapper leaves the caller OutputStream open on serialize`() {
         // A mapper with AUTO_CLOSE_TARGET still enabled (the default). The from() path must not
         // close the caller's stream regardless.
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val tracker = TrackingOutputStream(ByteArrayOutputStream())
         serde.serializer.serialize(Inner("open", 1), tracker)
         assertTrue(tracker.bytesWritten > 0)
@@ -222,7 +222,7 @@ class JacksonSerdeTest {
 
     @Test
     fun `from plain mapper leaves the caller InputStream open on deserialize`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val json = """{"tag":"s","score":5}"""
         val tracker = TrackingInputStream(java.io.ByteArrayInputStream(json.toByteArray()))
         val dto: Inner = serde.deserializer.deserialize(tracker, Inner::class.java)
@@ -232,15 +232,15 @@ class JacksonSerdeTest {
 
     @Test
     fun `deserializeAs InputStream TypeReference leaves the caller stream open on a from-mapper serde`() {
-        // The deserializeAs(InputStream, TypeReference) overload drives a per-call parser with
+        // The deserialize(InputStream, TypeReference) overload drives a per-call parser with
         // AUTO_CLOSE_SOURCE disabled, so even a from(plain mapper) serde (whose copy inherits
         // AUTO_CLOSE_SOURCE=true) must read to EOF and leave the caller's stream open.
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val json = """{"tag":"s","score":5}"""
         val tracker = TrackingInputStream(ByteArrayInputStream(json.toByteArray()))
-        val dto: Inner = serde.deserializeAs(tracker, object : TypeReference<Inner>() {})
+        val dto: Inner = serde.deserialize(tracker, object : TypeReference<Inner>() {})
         assertEquals(Inner("s", 5), dto)
-        assertEquals(0, tracker.closeCount, "deserializeAs(InputStream, TypeReference) must not close the stream")
+        assertEquals(0, tracker.closeCount, "deserialize(InputStream, TypeReference) must not close the stream")
     }
 
     @Test
@@ -251,7 +251,7 @@ class JacksonSerdeTest {
             listOf<Pair<String, (InputStream) -> Any>>(
                 "Class" to { serde.deserializer.deserialize(it, Batch::class.java) },
                 "TypeRef" to { serde.deserializer.deserialize(it, object : TypeRef<List<Inner>>() {}) },
-                "TypeReference" to { serde.deserializeAs(it, object : TypeReference<List<Inner>>() {}) },
+                "TypeReference" to { serde.deserialize(it, object : TypeReference<List<Inner>>() {}) },
             )
         for ((overload, read) in reads) {
             val list = """[{"tag":"a","score":1},{"tag":"b","sc"""
@@ -274,7 +274,7 @@ class JacksonSerdeTest {
 
     @Test
     fun `from bare ObjectMapper round-trips Tristate present`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "x", description = Tristate.Present("patch-value"))
         val json = serde.serializer.serialize(dto)
         assertTrue(json.contains("\"description\""), "Present field must appear in JSON: $json")
@@ -283,7 +283,7 @@ class JacksonSerdeTest {
 
     @Test
     fun `from bare ObjectMapper serializes Tristate absent by omitting the field`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "y", description = Tristate.Absent)
         val json = serde.serializer.serialize(dto)
         assertFalse(json.contains("\"description\""), "Absent field must be omitted from JSON: $json")
@@ -291,7 +291,7 @@ class JacksonSerdeTest {
 
     @Test
     fun `from bare ObjectMapper serializes Tristate null as JSON null`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "z", description = Tristate.Null)
         val json = serde.serializer.serialize(dto)
         assertTrue(json.contains("\"description\""), "Null field key must appear in JSON: $json")
@@ -301,7 +301,7 @@ class JacksonSerdeTest {
     @Test
     fun `from does not mutate the caller's original mapper`() {
         val original = ObjectMapper().registerKotlinModule()
-        JacksonSerde.from(original)
+        JacksonSerde.create(original)
         // If from() mutated original (added TristateModule), Tristate.Absent would be omitted.
         // Without TristateModule, ObjectMapper treats Tristate.Absent as a regular object and
         // includes the field in the output.
@@ -311,11 +311,11 @@ class JacksonSerdeTest {
     }
 
     @Test
-    fun `from with registerTristate false skips auto-registration`() {
+    fun `from with registerTristateModule false skips auto-registration`() {
         // Callers who already registered TristateModule manually should opt out to avoid
         // a double registration. The copy of their mapper already has the module.
         val pre = ObjectMapper().registerKotlinModule().also { it.registerModule(TristateModule()) }
-        val serde = JacksonSerde.from(pre, registerTristate = false)
+        val serde = JacksonSerde.create(pre, registerTristateModule = false)
         // Serde is functional because TristateModule was pre-registered by the caller.
         val dto = PatchDto(name = "a", description = Tristate.Present("v"))
         val json = serde.serializer.serialize(dto)
@@ -362,7 +362,7 @@ class JacksonSerdeTest {
     fun `builder-style Java class with JsonDeserialize builder deserializes correctly`() {
         val serde = JacksonSerde.withDefaults()
         val json = """{"title":"task","priority":5}"""
-        val parsed: BuilderModel = serde.deserializeAs(json, object : TypeReference<BuilderModel>() {})
+        val parsed: BuilderModel = serde.deserialize(json, object : TypeReference<BuilderModel>() {})
         assertNotNull(parsed)
         assertEquals("task", parsed.title)
         assertEquals(5, parsed.priority)
@@ -370,8 +370,8 @@ class JacksonSerdeTest {
 
     @Test
     fun `JacksonSerde from caller-supplied mapper produces a working serde backed by a copy`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
-        val serde = JacksonSerde.from(mapper)
+        val mapper = JacksonObjectMappers.createDefault()
+        val serde = JacksonSerde.create(mapper)
         // from() works on a defensive copy — never the same reference as the caller's mapper.
         assertFalse(serde.mapper === mapper, "from() must back the serde with a copy, not the original mapper")
         // The serde is fully functional via the copy.
@@ -436,10 +436,10 @@ class JacksonSerdeTest {
     fun `deserializeAs with malformed JSON surfaces SerdeException across all overloads`() {
         val serde = JacksonSerde.withDefaults()
         val ref = object : TypeReference<Inner>() {}
-        assertFailsWith<DeserializationException> { serde.deserializeAs("""{bad""", ref) }
-        assertFailsWith<DeserializationException> { serde.deserializeAs("""{bad""".toByteArray(), ref) }
+        assertFailsWith<DeserializationException> { serde.deserialize("""{bad""", ref) }
+        assertFailsWith<DeserializationException> { serde.deserialize("""{bad""".toByteArray(), ref) }
         assertFailsWith<DeserializationException> {
-            serde.deserializeAs(ByteArrayInputStream("""{bad""".toByteArray()), ref)
+            serde.deserialize(ByteArrayInputStream("""{bad""".toByteArray()), ref)
         }
     }
 
@@ -470,10 +470,10 @@ class JacksonSerdeTest {
         }
 
         // deserializeAs (TypeReference) overloads
-        assertFailsWith<DeserializationException> { serde.deserializeAs(nullJson, typeRef) }
-        assertFailsWith<DeserializationException> { serde.deserializeAs(nullJson.toByteArray(), typeRef) }
+        assertFailsWith<DeserializationException> { serde.deserialize(nullJson, typeRef) }
+        assertFailsWith<DeserializationException> { serde.deserialize(nullJson.toByteArray(), typeRef) }
         assertFailsWith<DeserializationException> {
-            serde.deserializeAs(ByteArrayInputStream(nullJson.toByteArray()), typeRef)
+            serde.deserialize(ByteArrayInputStream(nullJson.toByteArray()), typeRef)
         }
     }
 

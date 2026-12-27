@@ -85,7 +85,7 @@ internal class SyncDriver(
         failure = scope.closeAfter(ownFailure)
         if (failure != null) {
             if (outcome !== COROUTINE_SUSPENDED) {
-                val primary = if (failure === ownFailure) asCallerSees(failure) else asForeignCancellation(failure)
+                val primary = if (failure === ownFailure) normalizeCallerFailure(failure) else wrapForeignCancellation(failure)
                 throw closeSuppressing(outcome as Response?, primary)
             }
             failSegmentExit(failure)
@@ -93,7 +93,7 @@ internal class SyncDriver(
         try {
             return finishOrPark(outcome, ignoreAmbientInterrupt = false)
         } catch (e: CancellationException) {
-            throw asCallerSees(e)
+            throw normalizeCallerFailure(e)
         }
     }
 
@@ -103,7 +103,7 @@ internal class SyncDriver(
             startCallSpan(call)
             call.context.restore()
         } catch (e: CancellationException) {
-            throw asCallerSees(e)
+            throw normalizeCallerFailure(e)
         }
 
     /**
@@ -111,8 +111,8 @@ internal class SyncDriver(
      * was cancelled, and foreign otherwise, as an asynchronous call reports it. What closing the segment's
      * scope threw is foreign either way.
      */
-    private fun asCallerSees(error: Throwable): Throwable =
-        if (call.isCancelled) error else asForeignCancellation(error)
+    private fun normalizeCallerFailure(error: Throwable): Throwable =
+        if (call.isCancelled) error else wrapForeignCancellation(error)
 
     /**
      * Cancels the call, and [finishOrPark] fails what this driver runs with [cause] once that has
@@ -159,7 +159,7 @@ internal class SyncDriver(
         parkLoop(ignoreAmbientInterrupt)
         val res = terminalResult
         segmentExitFailure?.let {
-            throw closeSuppressing(res as? Response, asForeignCancellation(it))
+            throw closeSuppressing(res as? Response, wrapForeignCancellation(it))
         }
         if (res is Throwable) {
             throw res
@@ -191,13 +191,13 @@ internal class SyncDriver(
         if (Thread.currentThread().isInterrupted) {
             if (!ignoreAmbientInterrupt && !call.isSelfOrAncestorAborted()) {
                 call.cancel(byDeadline = false)
-            } else if (call.hasAnyDeadlineInForce() && call.remainingNanos() <= 0L) {
+            } else if (call.hasActiveDeadline() && call.remainingNanos() <= 0L) {
                 handleDeadlineAtPark()
             }
             // Yield rather than parking (park returns immediately when interrupted) so the
             // aborting thread can finish handing off its resumption even on a 1-carrier VT pool.
             Thread.yield()
-        } else if (call.hasAnyDeadlineInForce()) {
+        } else if (call.hasActiveDeadline()) {
             // The park follows the clock alone (CALL-8). Each park is bounded by the time left when
             // it begins, unbounded with no deadline in force, and the deadlines are read again when it
             // returns, on its bound or a resumption, so a deadline stopped, re-armed or coming into

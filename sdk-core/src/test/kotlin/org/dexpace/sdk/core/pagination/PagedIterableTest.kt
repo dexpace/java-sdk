@@ -323,13 +323,13 @@ class PagedIterableTest {
     }
 
     // -------------------------------------------------------------------------
-    // Behavior 6: PagingOptions forwarded to both fetchers
+    // Behavior 6: PaginationOptions forwarded to both fetchers
     // -------------------------------------------------------------------------
 
     @Test
-    fun `byPage forwards PagingOptions instance to firstPage and nextPage`() {
-        val seenFirst = arrayOfNulls<PagingOptions>(1)
-        val seenNext = arrayOfNulls<PagingOptions>(1)
+    fun `byPage forwards PaginationOptions instance to firstPage and nextPage`() {
+        val seenFirst = arrayOfNulls<PaginationOptions>(1)
+        val seenNext = arrayOfNulls<PaginationOptions>(1)
         val iterable =
             PagedIterable<Int>(
                 firstPage = { opts ->
@@ -341,10 +341,10 @@ class PagedIterableTest {
                     page(listOf(2))
                 },
             )
-        val opts = PagingOptions(offset = 5L, pageSize = 10L)
+        val opts = PaginationOptions(offset = 5L, pageSize = 10L)
         iterable.byPage(opts).use { it.toList() }
-        assertSame(opts, seenFirst[0], "firstPage must receive the exact PagingOptions passed to byPage")
-        assertSame(opts, seenNext[0], "nextPage must receive the exact PagingOptions passed to byPage")
+        assertSame(opts, seenFirst[0], "firstPage must receive the exact PaginationOptions passed to byPage")
+        assertSame(opts, seenNext[0], "nextPage must receive the exact PaginationOptions passed to byPage")
     }
 
     // -------------------------------------------------------------------------

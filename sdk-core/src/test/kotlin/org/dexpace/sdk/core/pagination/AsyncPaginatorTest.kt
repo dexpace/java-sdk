@@ -20,7 +20,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.withMdcAdapter
@@ -1385,7 +1385,7 @@ class AsyncPaginatorTest {
                     .executor(pool)
                     .propagate {
                         val captured = tenant.get()
-                        Restorer {
+                        ContextSnapshot {
                             val prior = tenant.get()
                             tenant.set(captured)
                             ContextScope { tenant.set(prior) }

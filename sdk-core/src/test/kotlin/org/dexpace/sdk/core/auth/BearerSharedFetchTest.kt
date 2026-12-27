@@ -23,9 +23,9 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -62,7 +62,7 @@ import kotlin.test.assertTrue
 
 /** One token fetch serving many calls: how it ends when it hangs, and what each call gets when it fails. */
 class BearerSharedFetchTest {
-    private val clock = FixedClock()
+    private val clock = ManualClock()
     private val sampleReq = TestExecutors.sampleRequest("/shared-fetch")
     private lateinit var pool: ExecutorService
 
@@ -265,7 +265,7 @@ class BearerSharedFetchTest {
     fun `a call waiting for a token outlives the attempt timeout of the call that ran its fetch`() {
         val firstFetch = CountDownLatch(1)
         val transport =
-            FakeHttpTransport(asyncMode = true)
+            FakeHttpTransport(nonBlocking = true)
                 .enqueueHandler { _, call ->
                     // A token endpoint that does not answer; the client fails the exchange once it is aborted.
                     CompletableFuture<Response>().also { answer ->
@@ -295,7 +295,7 @@ class BearerSharedFetchTest {
         val bearer = HttpBearerAuthenticator("oauth", credential)
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
                 .build()
         val short = RequestOptions.builder().attemptTimeout(Duration.ofMillis(500)).maxRetries(0).build()
         val runner = pool.submit<Response> { pipeline.send(sampleReq, short) }
@@ -393,7 +393,7 @@ class BearerSharedFetchTest {
     private fun pipeline(bearer: HttpBearerAuthenticator): HttpPipeline.Builder =
         HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
             .clock(clock)
-            .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+            .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
 
     private fun authorizationOf(pipeline: HttpPipeline): String? =
         pipeline.send(sampleReq).use { it.request.headers.get(HttpHeaderName.AUTHORIZATION) }

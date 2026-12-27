@@ -28,6 +28,11 @@ import com.fasterxml.jackson.databind.ser.BeanPropertyWriter
 import com.fasterxml.jackson.databind.ser.BeanSerializerModifier
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
 import org.dexpace.sdk.core.serde.Tristate
+import org.dexpace.sdk.serde.jackson.internal.ANY_TYPE
+import org.dexpace.sdk.serde.jackson.internal.firstTypeArgumentOrNull
+import org.dexpace.sdk.serde.jackson.internal.isTristate
+
+private const val TRISTATE_MODULE_NAME: String = "TristateModule"
 
 /**
  * Jackson module wiring [Tristate]<T> ser/de.
@@ -60,11 +65,7 @@ import org.dexpace.sdk.core.serde.Tristate
  * The serializer also overrides `isEmpty` so callers relying on `@JsonInclude(NON_EMPTY)` get
  * Absent omission for free even without the bean-property wrapper.
  */
-public class TristateModule : SimpleModule(MODULE_NAME, Version(1, 0, 0, null, null, null)) {
-    public companion object {
-        private const val MODULE_NAME = "TristateModule"
-    }
-
+public class TristateModule : SimpleModule(TRISTATE_MODULE_NAME, Version(1, 0, 0, null, null, null)) {
     override fun setupModule(context: SetupContext) {
         super.setupModule(context)
         context.addDeserializers(TristateDeserializers())
@@ -86,7 +87,7 @@ internal class TristateDeserializers internal constructor() : Deserializers.Base
     ): JsonDeserializer<*>? =
         if (type.isTristate()) {
             // Inner type defaults to Object when the user wrote `Tristate<*>` or raw `Tristate`.
-            TristateDeserializer(type.firstContainedOrNull() ?: ANY_TYPE)
+            TristateDeserializer(type.firstTypeArgumentOrNull() ?: ANY_TYPE)
         } else {
             null
         }
@@ -104,7 +105,7 @@ internal class TristateDeserializer internal constructor(
         // `Tristate<T>`. Falling back to the constructor-provided innerType lets callers that
         // deserialize Tristate directly (without a wrapping bean) still get correct typing.
         val resolved: JavaType =
-            property?.type?.takeIf { it.isTristate() }?.firstContainedOrNull()
+            property?.type?.takeIf { it.isTristate() }?.firstTypeArgumentOrNull()
                 ?: innerType ?: ANY_TYPE
         return TristateDeserializer(resolved)
     }

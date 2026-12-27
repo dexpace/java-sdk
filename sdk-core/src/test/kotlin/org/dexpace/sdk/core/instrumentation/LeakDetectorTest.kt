@@ -61,7 +61,7 @@ class LeakDetectorTest {
         withLeakDetection(null) {
             val tracker = LeakDetector.track(resource, "Disabled")
             // Settle it first, so a regression cannot leave a stray registration to be reported later.
-            tracker?.closed()
+            tracker?.markClosed()
             assertNull(tracker)
         }
         keepAlive(resource)
@@ -83,7 +83,7 @@ class LeakDetectorTest {
             // allocations stay out of the measurement.
             repeat(DISABLED_CALLS) {
                 LeakDetector.track(resource, "Disabled")?.let {
-                    it.closed()
+                    it.markClosed()
                     tracked++
                 }
             }
@@ -91,7 +91,7 @@ class LeakDetectorTest {
             val before = counter.getThreadAllocatedBytes(self)
             repeat(DISABLED_CALLS) {
                 LeakDetector.track(resource, "Disabled")?.let {
-                    it.closed()
+                    it.markClosed()
                     tracked++
                 }
             }
@@ -116,7 +116,7 @@ class LeakDetectorTest {
         withLeakDetection(null) {
             withLeakSystemProperties("dexpace.leak.detection" to "true") {
                 val tracker = LeakDetector.track(resource, "Late")
-                tracker?.closed()
+                tracker?.markClosed()
                 assertNull(tracker, "enablement is read once; a later configuration change must not enable it")
             }
         }
@@ -131,7 +131,7 @@ class LeakDetectorTest {
         assertSame(settings, tracker.settings)
         assertEquals(1, LeakDetector.liveCount(settings))
 
-        tracker.closed()
+        tracker.markClosed()
 
         assertEquals(0, LeakDetector.liveCount(settings))
         keepAlive(resource)
@@ -187,9 +187,9 @@ class LeakDetectorTest {
         val tracker = assertNotNull(LeakDetector.register(resource, "Twice", settings))
         assertEquals(1, LeakDetector.liveCount(settings))
 
-        tracker.closed()
-        tracker.closed()
-        tracker.closed()
+        tracker.markClosed()
+        tracker.markClosed()
+        tracker.markClosed()
 
         assertEquals(0, LeakDetector.liveCount(settings))
         assertTrue(fake.records.isEmpty())
@@ -274,16 +274,16 @@ class LeakDetectorTest {
         val fromEnv =
             Configuration(
                 emptyMap(),
-                envSource = Function { name -> if (name == "DEXPACE_LEAK_DETECTION") "true" else null },
-                propsSource = Function { null },
+                environmentSource = Function { name -> if (name == "DEXPACE_LEAK_DETECTION") "true" else null },
+                propertySource = Function { null },
             )
         assertNotNull(LeakDetector.resolve(fromEnv))
 
         val fromProperty =
             Configuration(
                 emptyMap(),
-                envSource = Function { null },
-                propsSource = Function { name -> if (name == "dexpace.leak.detection") "true" else null },
+                environmentSource = Function { null },
+                propertySource = Function { name -> if (name == "dexpace.leak.detection") "true" else null },
             )
         assertNotNull(LeakDetector.resolve(fromProperty))
     }
@@ -296,8 +296,8 @@ class LeakDetectorTest {
             val throwing =
                 Configuration(
                     emptyMap(),
-                    envSource = Function { throw failure },
-                    propsSource = Function { null },
+                    environmentSource = Function { throw failure },
+                    propertySource = Function { null },
                 )
             assertNull(LeakDetector.resolve(throwing), "${failure::class.simpleName} must leave detection off")
         }
@@ -311,8 +311,8 @@ class LeakDetectorTest {
             val throwing =
                 Configuration(
                     emptyMap(),
-                    envSource = Function { throw failure },
-                    propsSource = Function { null },
+                    environmentSource = Function { throw failure },
+                    propertySource = Function { null },
                 )
             assertNull(LeakDetector.resolve(throwing), "${failure::class.simpleName} must leave detection off")
         }
@@ -370,10 +370,10 @@ class LeakDetectorTest {
         val (_, settings) = recordingSettings()
         val first = Any()
         val second = Any()
-        assertNotNull(LeakDetector.register(first, "First", settings)).closed()
+        assertNotNull(LeakDetector.register(first, "First", settings)).markClosed()
         val reaper = assertNotNull(LeakDetector.reaperThread())
 
-        assertNotNull(LeakDetector.register(second, "Second", settings)).closed()
+        assertNotNull(LeakDetector.register(second, "Second", settings)).markClosed()
 
         assertSame(reaper, LeakDetector.reaperThread())
         assertTrue(reaper.isAlive)
@@ -418,7 +418,7 @@ class LeakDetectorTest {
             assertTrue(assertNotNull(registry.reaperThread()).isDaemon, "the registry must mark its reaper a daemon")
             assertEquals(RACERS, registry.liveCount(settings))
 
-            trackers.forEach { it.closed() }
+            trackers.forEach { it.markClosed() }
             assertEquals(0, registry.liveCount())
         } finally {
             pool.shutdownNow()
@@ -440,7 +440,7 @@ class LeakDetectorTest {
         URLClassLoader(arrayOf<URL>(), null).use { foreign ->
             caller.contextClassLoader = foreign
             try {
-                assertNotNull(registry.register(resource, "Tccl", settings)).closed()
+                assertNotNull(registry.register(resource, "Tccl", settings)).markClosed()
             } finally {
                 caller.contextClassLoader = original
             }
@@ -537,7 +537,7 @@ class LeakDetectorTest {
         val tracker = assertNotNull(registry.register(resource, "Retried", settings))
         assertEquals(2, attempts.get())
         assertNotNull(registry.reaperThread())
-        tracker.closed()
+        tracker.markClosed()
         keepAlive(resource)
     }
 
@@ -570,7 +570,7 @@ class LeakDetectorTest {
     fun `the reaper keeps draining after an interrupt`() {
         val (fake, settings) = recordingSettings()
         val starter = Any()
-        assertNotNull(LeakDetector.register(starter, "Starter", settings)).closed()
+        assertNotNull(LeakDetector.register(starter, "Starter", settings)).markClosed()
         val reaper = assertNotNull(LeakDetector.reaperThread())
         // Interrupt it where it matters, blocked in remove(), not while it may still be starting up.
         awaitUntil("the reaper to block in remove()") { parkedInRemove(reaper) }
@@ -607,7 +607,7 @@ class LeakDetectorTest {
         val resource = Any()
         val tracker = assertNotNull(LeakDetector.register(resource, description, settings))
         if (close) {
-            tracker.closed()
+            tracker.markClosed()
         }
         return WeakReference(resource)
     }

@@ -74,7 +74,7 @@ public fun BufferedSource.readServerSentEventsAsIterable(): Iterable<ServerSentE
  */
 public fun Response.sseStream(): SseStream {
     val responseBody = checkNotNull(body) { "Response has no body to stream as Server-Sent Events" }
-    return SseStream.from(responseBody.source(), this)
+    return SseStream.of(responseBody.source(), this)
 }
 
 /**
@@ -85,6 +85,6 @@ public fun Response.sseStream(): SseStream {
  * The [mapper] is the per-endpoint seam — it is where the [org.dexpace.sdk.core.serde.Serde]
  * SPI is called and where done-sentinel / error-envelope conventions live.
  *
- * @param mapper Maps a raw event to a [SseEventMapper.Result].
+ * @param mapper Maps a raw event to a [SseMapper.Result].
  */
-public fun <T> SseStream.typed(mapper: SseEventMapper<T>): TypedSseStream<T> = TypedSseStream(this, mapper)
+public fun <T> SseStream.map(mapper: SseMapper<T>): TypedSseStream<T> = TypedSseStream(this, mapper)

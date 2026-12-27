@@ -21,7 +21,7 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.junit.jupiter.api.Assertions.assertEquals
 import java.io.IOException
@@ -33,27 +33,27 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Deterministic test harness for driving an [HttpPlugin] through an [HttpPipeline] over a scripted
- * [FakeHttpTransport], [FixedClock], and coupled [ManualScheduler], while tracking every produced
+ * [FakeHttpTransport], [ManualClock], and coupled [ManualScheduler], while tracking every produced
  * response body so tests can assert exact close-once ownership (SD-76, §6.15).
  */
 public class PluginHarness
     @JvmOverloads
     constructor(
-        asyncTransport: Boolean = false,
+        nonBlockingTransport: Boolean = false,
     ) : AutoCloseable {
         /** Scripted transport receiving every pipeline dispatch. */
-        public val transport: FakeHttpTransport = FakeHttpTransport(asyncMode = asyncTransport)
+        public val transport: FakeHttpTransport = FakeHttpTransport(nonBlocking = nonBlockingTransport)
 
-        /** Deterministic clock installed on every pipeline created by [pipeline]. */
-        public val clock: FixedClock = FixedClock(DEFAULT_START_INSTANT)
+        /** Deterministic clock installed on every pipeline created by [pipelineBuilder]. */
+        public val clock: ManualClock = ManualClock(DEFAULT_START_INSTANT)
 
-        /** Manual scheduler coupled to [clock] and installed on every pipeline created by [pipeline]. */
+        /** Manual scheduler coupled to [clock] and installed on every pipeline created by [pipelineBuilder]. */
         public val scheduler: ManualScheduler = ManualScheduler(clock)
 
         private val trackedBodies: CopyOnWriteArrayList<TrackedCloseCount> = CopyOnWriteArrayList()
 
         private val trackingTransport: HttpTransport =
-            if (asyncTransport) {
+            if (nonBlockingTransport) {
                 AsyncTrackingHttpTransport(transport, trackedBodies)
             } else {
                 TrackingHttpTransport(transport, trackedBodies)
@@ -63,7 +63,7 @@ public class PluginHarness
          * Returns an [HttpPipeline.Builder] wired to [transport], [clock], and [scheduler], with the
          * default `Redirect` and `Retry` plugins cleared and [plugins] installed in order.
          */
-        public fun pipeline(vararg plugins: HttpPlugin): HttpPipeline.Builder =
+        public fun pipelineBuilder(vararg plugins: HttpPlugin): HttpPipeline.Builder =
             HttpPipeline.builder(trackingTransport)
                 .remove(Redirect.ID)
                 .remove(Retry.ID)
@@ -72,16 +72,16 @@ public class PluginHarness
                 .apply { plugins.forEach { install(it) } }
 
         /**
-         * Asserts that every response body produced through [pipeline] in this harness has been
+         * Asserts that every response body produced through [pipelineBuilder] in this harness has been
          * closed exactly once (`closeCount == 1`).
          */
         public fun assertEveryResponseClosedOnce() {
             for ((index, tracked) in trackedBodies.withIndex()) {
                 assertEquals(
                     1,
-                    tracked.closeCount(),
+                    tracked.closeCount,
                     "Expected response #$index (${tracked.label}) to be closed exactly once, " +
-                        "but closeCount was ${tracked.closeCount()}",
+                        "but closeCount was ${tracked.closeCount}",
                 )
             }
         }
@@ -93,19 +93,18 @@ public class PluginHarness
         }
 
         internal companion object {
-            val CONTRACT_CALL_ID_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Contract-Call-Id")
-            val CONTRACT_ECHO_ID_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Contract-Echo-Id")
+            val CONTRACT_CALL_ID_HEADER: HttpHeaderName = HttpHeaderName.of("X-Contract-Call-Id")
+            val CONTRACT_ECHO_ID_HEADER: HttpHeaderName = HttpHeaderName.of("X-Contract-Echo-Id")
             private val DEFAULT_START_INSTANT: Instant = Instant.parse("2026-01-01T00:00:00Z")
         }
     }
 
 internal interface TrackedCloseCount {
     val label: String
-
-    fun closeCount(): Int
+    val closeCount: Int
 }
 
-internal class CountingResponseBodyWrapper(
+internal class CloseCountingResponseBodyWrapper(
     private val delegate: ResponseBody,
 ) : ResponseBody(), TrackedCloseCount {
     private val closes = AtomicInteger(0)
@@ -113,7 +112,8 @@ internal class CountingResponseBodyWrapper(
     override val label: String
         get() = delegate.javaClass.simpleName.ifEmpty { "ResponseBody" }
 
-    override fun closeCount(): Int = closes.get()
+    override val closeCount: Int
+        get() = closes.get()
 
     override fun mediaType(): MediaType? = delegate.mediaType()
 
@@ -134,7 +134,8 @@ private class DirectTrackedBody(
     override val label: String
         get() = "CloseCountingResponseBody"
 
-    override fun closeCount(): Int = body.closeCount
+    override val closeCount: Int
+        get() = body.closeCount
 }
 
 /**
@@ -170,8 +171,8 @@ private open class TrackingHttpTransport(
             when (existingBody) {
                 null -> null
                 is CloseCountingResponseBody -> existingBody.also { trackedBodies.add(DirectTrackedBody(it)) }
-                is CountingResponseBodyWrapper -> existingBody.also { trackedBodies.add(it) }
-                else -> CountingResponseBodyWrapper(existingBody).also { trackedBodies.add(it) }
+                is CloseCountingResponseBodyWrapper -> existingBody.also { trackedBodies.add(it) }
+                else -> CloseCountingResponseBodyWrapper(existingBody).also { trackedBodies.add(it) }
             }
         val echoMarker = marker?.takeIf { response.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER) == null }
         val needsBodyReplace = updatedBody !== existingBody
@@ -183,7 +184,7 @@ private open class TrackingHttpTransport(
             builder.body(updatedBody)
         }
         if (echoMarker != null) {
-            builder.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, echoMarker)
+            builder.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.rawName, echoMarker)
         }
         return builder.build()
     }

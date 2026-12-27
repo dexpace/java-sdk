@@ -24,7 +24,7 @@ public class Order private constructor(
     internal val afterIds: Set<String>,
 ) {
     /** Returns a new [Order] that also runs before every plugin id in [pluginIds]. */
-    public fun andBefore(vararg pluginIds: String): Order =
+    public fun before(vararg pluginIds: String): Order =
         if (pluginIds.isEmpty()) {
             this
         } else {
@@ -32,7 +32,7 @@ public class Order private constructor(
         }
 
     /** Returns a new [Order] that also runs after every plugin id in [pluginIds]. */
-    public fun andAfter(vararg pluginIds: String): Order =
+    public fun after(vararg pluginIds: String): Order =
         if (pluginIds.isEmpty()) {
             this
         } else {

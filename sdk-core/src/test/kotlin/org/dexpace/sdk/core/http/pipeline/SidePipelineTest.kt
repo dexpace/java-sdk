@@ -36,10 +36,10 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -66,7 +66,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Tests [Call.send], [Call.sideSender], and the lazily built side pipeline (SD-52, SD-21, SD-27,
+ * Tests [Call.send], [Call.detachedSideSender], and the lazily built side pipeline (SD-52, SD-21, SD-27,
  * CALL-3, CALL-13, CALL-14, TRUST-8):
  * - lazy lock-free single-init on first use,
  * - no Auth and no handlers on side pipeline,
@@ -76,12 +76,12 @@ import kotlin.test.assertTrue
  * - bound deadlines (`call.send`: parent's `attemptTimeout` -> retryable `NetworkException`,
  *   parent's call deadline cascade & refused registration -> `DeadlineExceededException`, parent
  *   cancel -> side `onAbort` + late response closed),
- * - unbound `call.sideSender` outliving originating call with own options,
- * - `Call.NONE.send` and `Call.NONE.sideSender` rejection, and virtual-thread compatibility.
+ * - unbound `call.detachedSideSender` outliving originating call with own options,
+ * - `Call.NONE.send` and `Call.NONE.detachedSideSender` rejection, and virtual-thread compatibility.
  */
 class SidePipelineTest {
     private val apiReq = Request.builder().method(Method.GET).url(URL("https://api.example/v1/items")).build()
-    private val customKeyHeader = HttpHeaderName.fromString("X-Api-Key")
+    private val customKeyHeader = HttpHeaderName.of("X-Api-Key")
 
     @BeforeTest
     fun setUp() {
@@ -167,11 +167,11 @@ class SidePipelineTest {
         val pipeline =
             HttpPipeline.builder(okTransport())
                 .configureAuthSlot(fakeAuthSlot)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     callHookCalls.incrementAndGet()
-                    call.send(sideReq).close()
-                    unboundSenderRef.set(call.sideSender)
+                    call.sendSubrequest(sideReq).close()
+                    unboundSenderRef.set(call.detachedSideSender)
                     req
                 }
                 .onRequest(Position.ATTEMPT) { req, _ ->
@@ -190,7 +190,7 @@ class SidePipelineTest {
         assertEquals(3, startedEvents.size)
         assertEquals(3, finishedEvents.size)
         assertEquals(listOf(false, true, true), startedEvents.map { it.isSideCall })
-        // Bound call.send finishes before the enclosing main call finishes; unbound sideSender runs third.
+        // Bound call.send finishes before the enclosing main call finishes; unbound detachedSideSender runs third.
         assertEquals(listOf(true, false, true), finishedEvents.map { it.isSideCall })
     }
 
@@ -203,13 +203,13 @@ class SidePipelineTest {
                 val pipeline =
                     HttpPipeline.builder(transport)
                         .executor(if (driverMode == "direct") Executor(Runnable::run) else pool)
-                        .secretHeader(customKeyHeader)
-                        .secretQueryParameter("api_key")
+                        .addSecretHeader(customKeyHeader)
+                        .addSecretQueryParameter("api_key")
                         .onRequest(Position.CALL) { req, call ->
                             verifyUntrustedSideSecretsRejected(call)
                             val publicSide =
                                 Request.builder().method(Method.GET).url(URL("https://public.example/ok")).build()
-                            call.send(publicSide).close()
+                            call.sendSubrequest(publicSide).close()
                             req
                         }
                         .build()
@@ -240,13 +240,13 @@ class SidePipelineTest {
                 .url(URL("https://login.example/token"))
                 .addHeader(HttpHeaderName.AUTHORIZATION, "Basic $secretVal")
                 .build()
-        val ex1 = assertFailsWith<IllegalStateException> { call.send(evilWithAuth) }
+        val ex1 = assertFailsWith<IllegalStateException> { call.sendSubrequest(evilWithAuth) }
         assertMessageValidOrigin(ex1.message!!, "Authorization", "https://login.example", secretVal)
-        val ex1b = assertFailsWith<IllegalStateException> { call.sideSender.send(evilWithAuth) }
+        val ex1b = assertFailsWith<IllegalStateException> { call.detachedSideSender.send(evilWithAuth) }
         assertMessageValidOrigin(ex1b.message!!, "Authorization", "https://login.example", secretVal)
         val asyncEx =
             assertFailsWith<ExecutionException> {
-                call.sideSender.sendAsync(evilWithAuth).get(5, TimeUnit.SECONDS)
+                call.detachedSideSender.sendAsync(evilWithAuth).get(5, TimeUnit.SECONDS)
             }
         assertIs<IllegalStateException>(asyncEx.cause)
         assertMessageValidOrigin(asyncEx.cause!!.message!!, "Authorization", "https://login.example", secretVal)
@@ -257,10 +257,10 @@ class SidePipelineTest {
                 .url(URL("https://other.example/x"))
                 .addHeader(customKeyHeader, secretVal)
                 .build()
-        val ex2 = assertFailsWith<IllegalStateException> { call.send(evilCustom) }
+        val ex2 = assertFailsWith<IllegalStateException> { call.sendSubrequest(evilCustom) }
         assertMessageValidOrigin(
             ex2.message!!,
-            customKeyHeader.caseSensitiveName,
+            customKeyHeader.rawName,
             "https://other.example",
             secretVal,
         )
@@ -270,7 +270,7 @@ class SidePipelineTest {
                 .method(Method.GET)
                 .url(URL("https://other.example/q?safe=1;api%5Fkey=$querySecret"))
                 .build()
-        val ex3 = assertFailsWith<IllegalStateException> { call.send(evilQuery) }
+        val ex3 = assertFailsWith<IllegalStateException> { call.sendSubrequest(evilQuery) }
         assertMessageValidOrigin(ex3.message!!, "api_key", "https://other.example", querySecret)
 
         val evilUserinfo =
@@ -278,7 +278,7 @@ class SidePipelineTest {
                 .method(Method.GET)
                 .url(URL("https://bob@corp:$passSecret@other.example/u"))
                 .build()
-        val ex4 = assertFailsWith<IllegalStateException> { call.send(evilUserinfo) }
+        val ex4 = assertFailsWith<IllegalStateException> { call.sendSubrequest(evilUserinfo) }
         assertMessageNoOrigin(ex4.message!!, "userinfo", passSecret)
 
         val lookalike =
@@ -287,7 +287,7 @@ class SidePipelineTest {
                 .url(URL("https://\u0131bm.example/x"))
                 .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer $secretVal")
                 .build()
-        val ex5 = assertFailsWith<IllegalStateException> { call.send(lookalike) }
+        val ex5 = assertFailsWith<IllegalStateException> { call.sendSubrequest(lookalike) }
         assertMessageNoOrigin(ex5.message!!, "Authorization", secretVal)
 
         val singleUserinfo =
@@ -295,7 +295,7 @@ class SidePipelineTest {
                 .method(Method.GET)
                 .url(URL("https://user:$passSecret@other.example/u"))
                 .build()
-        val ex6 = assertFailsWith<IllegalStateException> { call.send(singleUserinfo) }
+        val ex6 = assertFailsWith<IllegalStateException> { call.sendSubrequest(singleUserinfo) }
         assertMessageValidOrigin(ex6.message!!, "userinfo", "https://other.example", passSecret)
     }
 
@@ -327,19 +327,19 @@ class SidePipelineTest {
                 .configureAuthSlot(authSlot)
                 .onResponse(Position.CALL) { resp, call ->
                     val copiedToEvil = resp.request.newBuilder().url(URL("https://login.example/hook")).build()
-                    assertFailsWith<IllegalStateException> { call.send(copiedToEvil) }
-                    assertFailsWith<IllegalStateException> { call.sideSender.send(copiedToEvil) }
+                    assertFailsWith<IllegalStateException> { call.sendSubrequest(copiedToEvil) }
+                    assertFailsWith<IllegalStateException> { call.detachedSideSender.send(copiedToEvil) }
                     resp
                 }
                 .build()
         pipe1.send(apiReq).close()
         assertEquals(1, transport1.requestCount, "evil copied request must never reach transport")
 
-        // With trustOrigin("https://login.example"): token POST with Authorization succeeds via send & sideSender
+        // With trustOrigin("https://login.example"): token POST with Authorization succeeds via send & detachedSideSender
         val transport2 = okTransport()
         val pipe2 =
             HttpPipeline.builder(transport2)
-                .trustOrigin("https://login.example")
+                .addTrustedOrigin("https://login.example")
                 .onRequest(Position.CALL) { req, call ->
                     val tokenPost =
                         Request.builder()
@@ -347,8 +347,8 @@ class SidePipelineTest {
                             .url(URL("https://login.example/token"))
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Basic $secretVal")
                             .build()
-                    call.send(tokenPost).close()
-                    call.sideSender.send(tokenPost).close()
+                    call.sendSubrequest(tokenPost).close()
+                    call.detachedSideSender.send(tokenPost).close()
                     req
                 }
                 .build()
@@ -357,7 +357,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `side call redirect hop strips secrets instead of throwing and nested sideSender inherits outer trust`() {
+    fun `side call redirect hop strips secrets instead of throwing and nested detachedSideSender inherits outer trust`() {
         val strippedEvents = CopyOnWriteArrayList<SecretStripped>()
         val sink =
             object : EventSink {
@@ -403,7 +403,7 @@ class SidePipelineTest {
             HttpPipeline.builder(transport)
                 .remove(Redirect.ID)
                 .configureRedirectSlot(fakeRedirectSlot)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     val sameOriginSecret =
                         Request.builder()
@@ -411,7 +411,7 @@ class SidePipelineTest {
                             .url(URL("https://api.example/start"))
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer hop-secret")
                             .build()
-                    call.send(sameOriginSecret).close()
+                    call.sendSubrequest(sameOriginSecret).close()
                     req
                 }
                 .build()
@@ -424,20 +424,20 @@ class SidePipelineTest {
         )
         assertEquals(1, strippedEvents.size)
 
-        // Nested pipeline's sideSender inherits BOTH outer trustRoot + outer trustOrigin + inner trustOrigin
+        // Nested pipeline's detachedSideSender inherits BOTH outer trustRoot + outer trustOrigin + inner trustOrigin
         val nestedTransport = okTransport()
         val capturedNestedSender = AtomicReference<Sender>()
         val inner =
             HttpPipeline.builder(nestedTransport)
-                .trustOrigin("https://inner-trusted.example")
+                .addTrustedOrigin("https://inner-trusted.example")
                 .onRequest(Position.CALL) { req, call ->
-                    capturedNestedSender.set(call.sideSender)
+                    capturedNestedSender.set(call.detachedSideSender)
                     req
                 }
                 .build()
         val outer =
             HttpPipeline.builder(inner.asTransport())
-                .trustOrigin("https://outer-trusted.example")
+                .addTrustedOrigin("https://outer-trusted.example")
                 .build()
         outer.send(apiReq).close()
 
@@ -469,7 +469,7 @@ class SidePipelineTest {
 
     @Test
     fun `SD-21 bound call takes parent attempt deadline as retryable NetworkException and retries`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val attempts = AtomicInteger(0)
         val sideErrors = CopyOnWriteArrayList<Throwable>()
 
@@ -521,7 +521,7 @@ class SidePipelineTest {
                 .onRequest(Position.ATTEMPT) { req, call ->
                     attempts.incrementAndGet()
                     try {
-                        call.send(sideSlowReq).close()
+                        call.sendSubrequest(sideSlowReq).close()
                     } catch (t: Throwable) {
                         sideErrors.add(t)
                         throw t
@@ -584,14 +584,14 @@ class SidePipelineTest {
                 .intercept(Position.CALL) { req, chain ->
                     parentCallRef.set(chain.call)
                     try {
-                        chain.call.send(sideInflightReq).close()
+                        chain.call.sendSubrequest(sideInflightReq).close()
                     } catch (t: Throwable) {
                         sideErrRef.set(t)
                     }
                     // Now parent is already aborted by call deadline -> refused registration must also throw
                     // DeadlineExceededException and reach no transport!
                     try {
-                        chain.call.send(sideLateReq).close()
+                        chain.call.sendSubrequest(sideLateReq).close()
                     } catch (t: Throwable) {
                         postAbortSendErrRef.set(t)
                     }
@@ -625,7 +625,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `cancelling parent cancels bound call send while unbound sideSender outlives parent`() {
+    fun `cancelling parent cancels bound call send while unbound detachedSideSender outlives parent`() {
         val sideAborts = AtomicInteger(0)
         val sideEntered = CountDownLatch(1)
         val sideSenderRef = AtomicReference<Sender>()
@@ -651,9 +651,9 @@ class SidePipelineTest {
                 HttpPipeline.builder(transport)
                     .executor(pool)
                     .intercept(Position.CALL) { req, chain ->
-                        sideSenderRef.set(chain.call.sideSender)
+                        sideSenderRef.set(chain.call.detachedSideSender)
                         try {
-                            chain.call.send(sideCancelReq).close()
+                            chain.call.sendSubrequest(sideCancelReq).close()
                         } catch (t: Throwable) {
                             sideErrRef.set(t)
                             sideErrObserved.countDown()
@@ -671,7 +671,7 @@ class SidePipelineTest {
             assertIs<InterruptedIOException>(sideErrRef.get())
             assertEquals(1, sideAborts.get(), "cancelling parent must fire bound side attempt onAbort")
 
-            // Unbound sideSender still succeeds after the originating call was cancelled and ended!
+            // Unbound detachedSideSender still succeeds after the originating call was cancelled and ended!
             val unboundResp = sideSenderRef.get().send(unboundReq)
             unboundResp.use { assertEquals(Status.OK, it.status) }
             sideSenderRef.get().sendAsync(unboundReq).get(5, TimeUnit.SECONDS).use {
@@ -683,10 +683,10 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `Call NONE send and sideSender throw IllegalStateException before any request`() {
+    fun `Call NONE send and detachedSideSender throw IllegalStateException before any request`() {
         val ex1 = assertFailsWith<IllegalStateException> { Call.NONE.send(apiReq) }
         assertTrue(ex1.message!!.contains("NONE"))
-        val ex2 = assertFailsWith<IllegalStateException> { Call.NONE.sideSender }
+        val ex2 = assertFailsWith<IllegalStateException> { Call.NONE.detachedSideSender }
         assertTrue(ex2.message!!.contains("NONE"))
     }
 
@@ -706,14 +706,14 @@ class SidePipelineTest {
                                 .method(Method.GET)
                                 .url(URL("https://api.example/vt-side"))
                                 .build()
-                        call.send(trusted).use { sideOk.set(it.status == Status.OK) }
+                        call.sendSubrequest(trusted).use { sideOk.set(it.status == Status.OK) }
                         val evil =
                             Request.builder()
                                 .method(Method.GET)
                                 .url(URL("https://evil.example/steal"))
                                 .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer secret")
                                 .build()
-                        assertFailsWith<IllegalStateException> { call.send(evil) }
+                        assertFailsWith<IllegalStateException> { call.sendSubrequest(evil) }
                         req
                     }
                     .build()
@@ -759,7 +759,7 @@ class SidePipelineTest {
                     },
                 )
                 .onRequest(Position.CALL) { req, call ->
-                    call.send(
+                    call.sendSubrequest(
                         Request.builder()
                             .method(Method.GET)
                             .url(URL("https://api.example/side-defaults"))
@@ -781,7 +781,7 @@ class SidePipelineTest {
         val direct = Executor { it.run() }
 
         for (pluginLevel in listOf(HttpLogLevel.BODY_AND_HEADERS, HttpLogLevel.NONE)) {
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val transport =
                 FakeHttpTransport().respond { req, _ ->
                     val body = CloseCountingResponseBody.ofText("""{"access_token":"$respSecret"}""")
@@ -801,13 +801,13 @@ class SidePipelineTest {
                     .install(
                         Logging.builder()
                             .level(pluginLevel)
-                            .readAheadPreview(true)
+                            .enableReadAheadPreview(true)
                             .logger(ClientLogger.forTesting(fake))
                             .build(),
                     )
                     .onRequest(Position.CALL) { req, call ->
-                        call.send(sidePost).use { it.body?.source()?.use { s -> s.readUtf8() } }
-                        sideSenderRef.set(call.sideSender)
+                        call.sendSubrequest(sidePost).use { it.body?.source()?.use { s -> s.readUtf8() } }
+                        sideSenderRef.set(call.detachedSideSender)
                         req
                     }
             if (pluginLevel == HttpLogLevel.NONE) {
@@ -831,7 +831,7 @@ class SidePipelineTest {
         val widened =
             Redirect.builder()
                 .allowedMethods(setOf(Method.GET, Method.HEAD, Method.POST))
-                .follow303(true)
+                .followSeeOther(true)
                 .build()
         val customAllowAll =
             Redirect.builder()
@@ -847,8 +847,8 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `side Retry follows Retry-After and computes identical delays on the pipeline FixedClock`() {
-        val clock = FixedClock()
+    fun `side Retry follows Retry-After and computes identical delays on the pipeline ManualClock`() {
+        val clock = ManualClock()
         val mainDelays = CopyOnWriteArrayList<Duration>()
         val sideDelays = CopyOnWriteArrayList<Duration>()
         val mainCallId = AtomicReference<Long>()
@@ -881,19 +881,19 @@ class SidePipelineTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .install(retryPlugin)
                 .onRequest(Position.CALL) { req, call ->
                     mainCallId.set(call.id)
-                    call.send(sideReq).use { assertEquals(Status.OK, it.status) }
+                    call.sendSubrequest(sideReq).use { assertEquals(Status.OK, it.status) }
                     req
                 }
                 .build()
 
-        val startNanos = clock.monotonic()
+        val startNanos = clock.nanoTime()
         pipeline.send(apiReq).use { assertEquals(Status.OK, it.status) }
-        val elapsed = Duration.ofNanos(clock.monotonic() - startNanos)
-        assertEquals(Duration.ofSeconds(4), elapsed, "side and main Retry-After: 2 waits must total 4s on FixedClock")
+        val elapsed = Duration.ofNanos(clock.nanoTime() - startNanos)
+        assertEquals(Duration.ofSeconds(4), elapsed, "side and main Retry-After: 2 waits must total 4s on ManualClock")
         assertEquals(listOf(Duration.ofSeconds(2)), sideDelays.toList())
         assertEquals(mainDelays.toList(), sideDelays.toList(), "RETRY-13: side and main Retry delays must match")
         assertEquals(4, transport.requestCount)
@@ -901,7 +901,7 @@ class SidePipelineTest {
 
     @Test
     fun `SD-21 bound side call gives up at parent attempt deadline after one attempt without waiting`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val direct = Executor { it.run() }
         val parentAttempts = AtomicInteger(0)
@@ -938,11 +938,11 @@ class SidePipelineTest {
                 .clock(clock)
                 .executor(direct)
                 .scheduler(scheduler)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(100)).build())
                 .onRequest(Position.ATTEMPT) { req, call ->
                     parentAttempts.incrementAndGet()
-                    call.send(sideReq).close()
+                    call.sendSubrequest(sideReq).close()
                     req
                 }
                 .build()
@@ -960,7 +960,7 @@ class SidePipelineTest {
     }
 
     private fun assertSideLogsHoldNoBody(
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         reqSecret: String,
         respSecret: String,
     ) {
@@ -1020,8 +1020,8 @@ class SidePipelineTest {
                 .executor(direct)
                 .install(redirectPlugin)
                 .onRequest(Position.CALL) { req, call ->
-                    call.send(sidePost).use { assertEquals(status, it.status) }
-                    sideSenderRef.set(call.sideSender)
+                    call.sendSubrequest(sidePost).use { assertEquals(status, it.status) }
+                    sideSenderRef.set(call.detachedSideSender)
                     req
                 }
                 .build()
@@ -1065,7 +1065,7 @@ class SidePipelineTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(direct)
-                .trustOrigin("https://login.example")
+                .addTrustedOrigin("https://login.example")
                 .install(redirectPlugin)
                 .onRequest(Position.CALL) { req, call ->
                     val trustedPost =
@@ -1074,14 +1074,14 @@ class SidePipelineTest {
                             .url(URL("https://api.example/trusted-307"))
                             .body(RequestBody.create("client_secret=OK"))
                             .build()
-                    call.send(trustedPost).use { assertEquals(Status.OK, it.status) }
+                    call.sendSubrequest(trustedPost).use { assertEquals(Status.OK, it.status) }
                     val post303 =
                         Request.builder()
                             .method(Method.POST)
                             .url(URL("https://api.example/untrusted-303"))
                             .body(RequestBody.create("client_secret=DROPPED"))
                             .build()
-                    call.send(post303).use { assertEquals(Status.OK, it.status) }
+                    call.sendSubrequest(post303).use { assertEquals(Status.OK, it.status) }
                     req
                 }
                 .build()

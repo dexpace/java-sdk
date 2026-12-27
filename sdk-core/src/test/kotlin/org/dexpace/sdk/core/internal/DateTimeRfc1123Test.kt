@@ -17,7 +17,7 @@ class DateTimeRfc1123Test {
     fun `format epoch produces canonical RFC 1123 string`() {
         assertEquals(
             "Thu, 01 Jan 1970 00:00:00 GMT",
-            DateTimeRfc1123.format(Instant.EPOCH),
+            HttpDateFormat.format(Instant.EPOCH),
         )
     }
 
@@ -25,7 +25,7 @@ class DateTimeRfc1123Test {
     fun `format 2024-01-01 midnight UTC`() {
         assertEquals(
             "Mon, 01 Jan 2024 00:00:00 GMT",
-            DateTimeRfc1123.format(Instant.parse("2024-01-01T00:00:00Z")),
+            HttpDateFormat.format(Instant.parse("2024-01-01T00:00:00Z")),
         )
     }
 
@@ -33,7 +33,7 @@ class DateTimeRfc1123Test {
     fun `format pre-EPOCH instant`() {
         assertEquals(
             "Wed, 31 Dec 1969 23:59:59 GMT",
-            DateTimeRfc1123.format(Instant.parse("1969-12-31T23:59:59Z")),
+            HttpDateFormat.format(Instant.parse("1969-12-31T23:59:59Z")),
         )
     }
 
@@ -48,7 +48,7 @@ class DateTimeRfc1123Test {
                 Instant.parse("1999-06-15T12:34:56Z"),
             )
         for (sample in samples) {
-            val formatted = DateTimeRfc1123.format(sample)
+            val formatted = HttpDateFormat.format(sample)
             val parsed = RetryAfter.parseHttpDateInstant(formatted, sample)
             assertEquals(sample, parsed, "round-trip failed for $sample (formatted=$formatted)")
         }

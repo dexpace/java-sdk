@@ -10,8 +10,8 @@ package org.dexpace.sdk.core.instrumentation
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.dexpace.sdk.core.http.pipeline.Origin
-import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.UrlResolver
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.URI
 import java.net.URL
 import kotlin.test.Test
@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Generated URL corpus holding `Origin.isSameOriginOrIdentity`, `UrlParts.stripUserinfo`, and
+ * Generated URL corpus holding `Origin.isSameOriginOrIdentity`, `UrlSyntax.stripUserinfo`, and
  * `UrlRedactor` against OkHttp's `HttpUrl` and `java.net.URI` across RFC 3986 authority grammar
  * spellings and hostile classes.
  *
@@ -336,7 +336,7 @@ class UrlCorpusTest {
         }
         val stripped =
             try {
-                UrlParts.stripUserinfo(resolved)
+                UrlSyntax.stripUserinfo(resolved)
             } catch (_: Exception) {
                 return
             }
@@ -388,7 +388,7 @@ class UrlCorpusTest {
         value: String,
         tokens: Tokens,
     ) {
-        val redacted = UrlRedactor.redactUrlValue(value, allowedParams, secretParams)
+        val redacted = UrlRedactor.redact(value, allowedParams, secretParams)
         val resolved = UrlResolver.resolveReference(root, value)
         val exposed =
             buildSet {
@@ -445,7 +445,7 @@ class UrlCorpusTest {
 
     private fun strippedHttpUrlOrNull(url: URL): HttpUrl? =
         try {
-            UrlParts.stripUserinfo(url).toExternalForm().toHttpUrlOrNull()
+            UrlSyntax.stripUserinfo(url).toExternalForm().toHttpUrlOrNull()
         } catch (_: Exception) {
             null
         }
@@ -480,7 +480,7 @@ class UrlCorpusTest {
         }
         if (url != null) {
             val auth = url.authority
-            val at = UrlParts.userinfoEndIndex(auth)
+            val at = UrlSyntax.userinfoEndIndex(auth)
             val userinfo = if (at >= 0) auth.substring(0, at) else null
             for (tok in tokens.all()) {
                 val inUserinfo = userinfo?.contains(tok) == true

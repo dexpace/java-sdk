@@ -252,16 +252,16 @@ public class QueryParams private constructor(
         @JvmStatic
         public fun builder(): Builder = Builder()
 
-        /** Returns an empty [QueryParams]. */
-        @JvmStatic
-        public fun empty(): QueryParams = Builder().build()
+        /** Empty [QueryParams] singleton. */
+        @JvmField
+        public val EMPTY: QueryParams = QueryParams(emptyMap())
 
         /**
          * Parses a raw query string (the part after `?`, without the leading `?`) into a
          * [QueryParams], decoding names and values with RFC 3986 semantics (space `%20`,
          * literal `+`) via [PercentEncoding].
          *
-         * - A `null` or blank input yields an empty [QueryParams].
+         * - A `null` or blank input yields [EMPTY].
          * - A leading `?` is tolerated and stripped.
          * - `a=1&a=2` becomes a multi-valued `a`; `flag` (no `=`) becomes `flag` → `""`;
          *   `flag=` becomes `flag` → `""`.
@@ -270,9 +270,9 @@ public class QueryParams private constructor(
          */
         @JvmStatic
         public fun parse(query: String?): QueryParams {
-            if (query.isNullOrEmpty()) return empty()
+            if (query.isNullOrEmpty()) return EMPTY
             val raw = query.removePrefix("?")
-            if (raw.isEmpty()) return empty()
+            if (raw.isEmpty()) return EMPTY
             val builder = Builder()
             for (segment in raw.split('&')) {
                 if (segment.isEmpty()) continue

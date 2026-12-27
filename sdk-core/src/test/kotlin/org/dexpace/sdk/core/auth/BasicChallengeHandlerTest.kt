@@ -20,9 +20,9 @@ import kotlin.test.assertTrue
 
 class BasicChallengeHandlerTest {
     private val uri = URI.create("https://api.example.com/resource")
-    private val basicChallenge = AuthenticateChallenge("Basic", mapOf("realm" to "api"))
+    private val basicChallenge = AuthChallenge("Basic", mapOf("realm" to "api"))
     private val digestChallenge =
-        AuthenticateChallenge(
+        AuthChallenge(
             "Digest",
             mapOf("realm" to "api", "nonce" to "x", "qop" to "auth"),
         )
@@ -53,9 +53,9 @@ class BasicChallengeHandlerTest {
     @Test
     fun `canHandle is case-insensitive on scheme name`() {
         val handler = BasicChallengeHandler("u", "p")
-        assertTrue(handler.canHandle(listOf(AuthenticateChallenge("basic", emptyMap()))))
-        assertTrue(handler.canHandle(listOf(AuthenticateChallenge("BASIC", emptyMap()))))
-        assertTrue(handler.canHandle(listOf(AuthenticateChallenge("Basic", emptyMap()))))
+        assertTrue(handler.canHandle(listOf(AuthChallenge("basic", emptyMap()))))
+        assertTrue(handler.canHandle(listOf(AuthChallenge("BASIC", emptyMap()))))
+        assertTrue(handler.canHandle(listOf(AuthChallenge("Basic", emptyMap()))))
     }
 
     @Test

@@ -11,10 +11,10 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.readNonZero
+import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
 
 /**
@@ -34,17 +34,17 @@ import java.io.IOException
  *
  * ## Retryability
  *
- * [HttpException] implements [Retryable]. [isRetryable] is a `val` derived at construction time
- * from [RetryUtils.isRetryable] applied to [status]'s code — it is *not* hardcoded per subclass.
+ * [HttpException] implements [RetryClassifiable]. [isRetryable] is a `val` derived at construction time
+ * from [RetryClassifier.isRetryable] applied to [status]'s code — it is *not* hardcoded per subclass.
  * This guarantees the baked flag can never disagree with the live retry policy: 408 / 429 and
  * the 5xx range (except 501 and 505) are retryable, every other status is not. A downstream
- * retry policy queries the [Retryable] interface rather than maintaining a parallel predicate
+ * retry policy queries the [RetryClassifiable] interface rather than maintaining a parallel predicate
  * map. Transport-level [NetworkException] is a sibling type and always retryable.
  *
  * ## Body access
  *
  * [body] is the response's lazy [ResponseBody] — **not** eagerly buffered. Callers may
- * stream it on demand (for typed error-body deserialization) or use [bodySnapshot] for a
+ * stream it on demand (for typed error-body deserialization) or use [peekBody] for a
  * non-consuming preview suitable for log lines. The snapshot uses
  * [org.dexpace.sdk.core.io.BufferedSource.peek] so the primary read path is undisturbed.
  *
@@ -65,7 +65,7 @@ import java.io.IOException
  * @property value Optional deserialized payload describing the error, or `null` when none was
  *   parsed. Reserved for the generated layer to stamp a typed error object.
  * @property isRetryable Whether the exception represents a retryable condition. Derived once at
- *   construction from [RetryUtils.isRetryable] over [status]'s code, so it always mirrors the
+ *   construction from [RetryClassifier.isRetryable] over [status]'s code, so it always mirrors the
  *   live retry policy rather than a per-subclass constant.
  */
 public abstract class HttpException
@@ -76,21 +76,21 @@ public abstract class HttpException
         public val body: ResponseBody?,
         message: String? = null,
         cause: Throwable? = null,
-        public val value: Any? = null,
-    ) : RuntimeException(message ?: defaultMessage(status), cause), Retryable {
+        public val payload: Any? = null,
+    ) : RuntimeException(message ?: defaultMessage(status), cause), RetryClassifiable {
         /**
          * Convenience constructor that unpacks [status], [headers], and [body] from a [response].
-         * The per-status subclasses expose a `(response, message?, cause?, value?)` surface and
+         * The per-status subclasses expose a `(response, message?, cause?, payload?)` surface and
          * delegate here. `protected` so it is reachable only from subclasses.
          */
         protected constructor(
             response: Response,
             message: String?,
             cause: Throwable?,
-            value: Any?,
-        ) : this(response.status, response.headers, response.body, message, cause, value)
+            payload: Any?,
+        ) : this(response.status, response.headers, response.body, message, cause, payload)
 
-        override val isRetryable: Boolean = RetryUtils.isRetryable(status.code)
+        override val isRetryable: Boolean = RetryClassifier.isRetryable(status.code)
 
         /**
          * Returns a non-consuming preview of the body bytes, capped at [maxBytes].
@@ -112,13 +112,13 @@ public abstract class HttpException
          */
         @JvmOverloads
         @Throws(IOException::class)
-        public fun bodySnapshot(maxBytes: Int = DEFAULT_SNAPSHOT_BYTES): ByteArray? {
+        public fun peekBody(maxBytes: Int = DEFAULT_SNAPSHOT_BYTES): ByteArray? {
             require(maxBytes >= 0) { "maxBytes must be non-negative" }
             val b = body ?: return null
             val cap = minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
             if (cap == 0) return ByteArray(0)
             // `peek()` returns a non-consuming view of the underlying source; reading from
-            // it does NOT advance the primary source's position. Reading via `readNonZero`
+            // it does NOT advance the primary source's position. Reading via `readStrict`
             // rejects a broken source returning `0` bytes for a positive request (IO-1)
             // instead of spinning, and growing a Buffer avoids pre-allocating `cap` bytes.
             val peek = b.source().peek()
@@ -126,7 +126,7 @@ public abstract class HttpException
                 Io.provider.buffer().use { buffer ->
                     var remaining = cap.toLong()
                     while (remaining > 0L) {
-                        val n = p.readNonZero(buffer, remaining)
+                        val n = p.readStrict(buffer, remaining)
                         if (n < 0L) {
                             break
                         }
@@ -139,13 +139,13 @@ public abstract class HttpException
 
         public companion object {
             /**
-             * Default cap for [bodySnapshot]. Sized to fit a typical JSON error body
+             * Default cap for [peekBody]. Sized to fit a typical JSON error body
              * (`{"code": "...", "message": "..."}`) plus headroom — large enough to be
              * useful in a log line, small enough to avoid OOM on rogue payloads.
              */
             public const val DEFAULT_SNAPSHOT_BYTES: Int = 4096
 
             private fun defaultMessage(status: Status): String =
-                status.statusName?.let { "HTTP ${status.code} $it" } ?: "HTTP ${status.code}"
+                status.name?.let { "HTTP ${status.code} $it" } ?: "HTTP ${status.code}"
         }
     }

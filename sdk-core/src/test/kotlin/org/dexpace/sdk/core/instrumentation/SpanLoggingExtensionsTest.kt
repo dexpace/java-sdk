@@ -29,9 +29,9 @@ class SpanLoggingExtensionsTest {
     }
 
     @Test
-    fun `makeCurrentWithLoggingContext pushes trace and span ids onto MDC`() {
+    fun `makeCurrentWithMdc pushes trace and span ids onto MDC`() {
         val span = recordingTestSpan(traceId = "abc", spanId = "xyz")
-        span.makeCurrentWithLoggingContext().use {
+        span.makeCurrentWithMdc().use {
             assertEquals("abc", MDC.get("trace.id"))
             assertEquals("xyz", MDC.get("span.id"))
         }
@@ -42,7 +42,7 @@ class SpanLoggingExtensionsTest {
     @Test
     fun `non-recording span with valid ids still pushes trace and span ids onto MDC`() {
         val span = recordingTestSpan(traceId = "abc", spanId = "xyz", recording = false)
-        span.makeCurrentWithLoggingContext().use {
+        span.makeCurrentWithMdc().use {
             assertEquals("abc", MDC.get("trace.id"))
             assertEquals("xyz", MDC.get("span.id"))
         }
@@ -75,7 +75,7 @@ class SpanLoggingExtensionsTest {
 
                 override fun end(throwable: Throwable) = Unit
             }
-        val returnedTrace = zeroTrace.makeCurrentWithLoggingContext()
+        val returnedTrace = zeroTrace.makeCurrentWithMdc()
         assertEquals(stubScope, returnedTrace, "expected the stub scope to be returned unwrapped")
         assertNull(MDC.get("trace.id"))
         assertNull(MDC.get("span.id"))
@@ -99,7 +99,7 @@ class SpanLoggingExtensionsTest {
 
                 override fun end(throwable: Throwable) = Unit
             }
-        val returnedSpan = zeroSpan.makeCurrentWithLoggingContext()
+        val returnedSpan = zeroSpan.makeCurrentWithMdc()
         assertEquals(stubScope, returnedSpan, "expected the stub scope to be returned unwrapped")
         assertNull(MDC.get("trace.id"))
         assertNull(MDC.get("span.id"))
@@ -108,16 +108,16 @@ class SpanLoggingExtensionsTest {
     @Test
     fun `empty trace or span id and Span_NOOP skip MDC push`() {
         val emptyTrace = recordingTestSpan(traceId = "", spanId = "00f067aa0ba902b7")
-        emptyTrace.makeCurrentWithLoggingContext().use {
+        emptyTrace.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
         val emptySpan = recordingTestSpan(traceId = "0af7651916cd43dd8448eb211c80319c", spanId = "")
-        emptySpan.makeCurrentWithLoggingContext().use {
+        emptySpan.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
-        val noopScope = Span.NOOP.makeCurrentWithLoggingContext()
+        val noopScope = Span.NOOP.makeCurrentWithMdc()
         assertEquals(Span.NOOP.makeCurrent(), noopScope)
         assertNull(MDC.get("trace.id"))
         assertNull(MDC.get("span.id"))
@@ -127,9 +127,9 @@ class SpanLoggingExtensionsTest {
     fun `nested scopes restore the outer MDC values on close`() {
         val outer = recordingTestSpan(traceId = "outer-trace", spanId = "outer-span")
         val inner = recordingTestSpan(traceId = "inner-trace", spanId = "inner-span")
-        outer.makeCurrentWithLoggingContext().use {
+        outer.makeCurrentWithMdc().use {
             assertEquals("outer-trace", MDC.get("trace.id"))
-            inner.makeCurrentWithLoggingContext().use {
+            inner.makeCurrentWithMdc().use {
                 assertEquals("inner-trace", MDC.get("trace.id"))
             }
             assertEquals("outer-trace", MDC.get("trace.id"))

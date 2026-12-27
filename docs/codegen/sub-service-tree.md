@@ -59,7 +59,7 @@ How the root client is configured and constructed (its builder, the pipeline it 
 base URL), and how it is closed (whether it owns and closes its transport), are outside this doc.
 Two constraints from the runtime carry over:
 
-- The assembled pipeline must not install `ThrowOnHttpError`, or the root must reject or strip it.
+- The assembled pipeline must not install `HttpErrorMapping`, or the root must reject or strip it.
   That plugin would make raw-tier errors eager (see
   [service-method-tiers.md](service-method-tiers.md)).
 - `HttpPipeline` is not `Closeable` and never closes the underlying transport. A root that creates
@@ -184,14 +184,14 @@ every raw method without another tree of interfaces and accessors.
   as `JacksonSerde` does. That is a requirement on the serde the client is configured with, not on
   the node types.
   The async tree mirrors this over the same `Sender` via `Sender.sendAsync`, with no separate
-  async pipeline or client SPI. That pipeline likewise excludes `ThrowOnHttpError`, or the root
+  async pipeline or client SPI. That pipeline likewise excludes `HttpErrorMapping`, or the root
   rejects or strips it.
 
 - **Nodes hold no per-call state.** Per-call `RequestOptions` (including `operationName`) arrive as
   a method argument (see [service-method-tiers.md](service-method-tiers.md)). The runtime creates a
   single per-call `Call` object for every `send` / `sendAsync` (`CALL-1`) and passes it to hooks,
   interceptors, authenticators, and transports; there is no context chain or process-wide call
-  store. Generated operations assemble requests with `OperationParams.toRequest(baseUrl)`.
+  store. Generated operations assemble requests with `OperationRequest.toRequest(baseUrl)`.
 
 ## Runtime references
 
@@ -201,7 +201,7 @@ every raw method without another tree of interfaces and accessors.
   (`PIPE-41`, `PIPE-50`).
 - `org.dexpace.sdk.core.serde.Serde`: the single shared serde, typed as the core interface at
   every node.
-- `org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError`: the plugin the root's pipeline
+- `org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping`: the plugin the root's pipeline
   must not install.
 - `org.dexpace.sdk.core.http.response.ParsedResponse`: what each node's raw tier returns.
 - `kotlin.LazyThreadSafetyMode.PUBLICATION`: the lock-free lazy mode the accessors use.

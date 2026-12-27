@@ -36,7 +36,7 @@ class InstallScopeTest {
         val p1 =
             object : HttpPlugin {
                 override val id: String = "acme.p1"
-                override val requires: Set<String> = setOf("acme.p2")
+                override val requiredPlugins: Set<String> = setOf("acme.p2")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     installed.add(id)
@@ -125,7 +125,7 @@ class InstallScopeTest {
         // so the blank name it rejects there fails the build when a plugin registers it.
         val appFailure =
             assertFailsWith<IllegalArgumentException> {
-                HttpPipeline.builder(FakeHttpTransport()).secretQueryParameter(" ")
+                HttpPipeline.builder(FakeHttpTransport()).addSecretQueryParameter(" ")
             }
         assertEquals("secretQueryParameter name must not be blank", appFailure.message)
 
@@ -134,7 +134,7 @@ class InstallScopeTest {
                 override val id: String = "acme.blank.secret"
 
                 override fun install(builder: HttpPipeline.Builder) {
-                    builder.secretQueryParameter(" ")
+                    builder.addSecretQueryParameter(" ")
                 }
             }
         val scopeFailure =

@@ -19,12 +19,12 @@ import java.nio.file.StandardOpenOption
 
 /**
  * A [RequestBody] backed by a file on disk. Inherently replayable — the file is the source
- * of truth — and supports byte-range slicing via [position] and [count].
+ * of truth — and supports byte-range slicing via [offset] and [length].
  *
  * ## Validation
  *
  * The constructor validates fail-fast: the file must exist, must be a regular file (not a
- * directory or special file), and `position + count` must not exceed the file size at
+ * directory or special file), and `offset + length` must not exceed the file size at
  * construction time. The file's size is captured once and used for the body's lifetime;
  * callers must not modify the file while it is being uploaded.
  *
@@ -35,7 +35,7 @@ import java.nio.file.StandardOpenOption
  * the JDK transport pipes a file over 64 KiB through a writer thread.
  *
  * [writeTo] copies the slice in chunks of at most 64 KiB, so a large file is never held in memory
- * whole, and throws an [IOException] when the file ends before [count] bytes.
+ * whole, and throws an [IOException] when the file ends before [length] bytes.
  *
  * ## Thread-safety
  *
@@ -44,25 +44,25 @@ import java.nio.file.StandardOpenOption
  *
  * @param file Path to the file. Must exist and be a regular file at construction time.
  * @param mediaType Optional Content-Type for the body.
- * @param position Starting byte offset within the file.
- * @param explicitCount Number of bytes to send starting at [position], or `-1` to send the
- *   rest of the file. Stored after resolution in [count].
+ * @param offset Starting byte offset within the file.
+ * @param length Number of bytes to send starting at [offset], or `-1` to send the
+ *   rest of the file. Stored after resolution in [length].
  */
 public class FileRequestBody
     @JvmOverloads
     constructor(
         public val file: Path,
         private val mediaType: MediaType? = null,
-        public val position: Long = 0,
-        explicitCount: Long = -1,
+        public val offset: Long = 0,
+        length: Long = -1,
     ) : RequestBody() {
         /** The exact number of bytes this body will upload, captured at construction time. */
-        public val count: Long
+        public val length: Long
 
         init {
-            require(position >= 0) { "position must be non-negative (got $position)" }
-            require(explicitCount == -1L || explicitCount >= 0) {
-                "count must be non-negative or -1 to mean 'rest of file' (got $explicitCount)"
+            require(offset >= 0) { "offset must be non-negative (got $offset)" }
+            require(length == -1L || length >= 0) {
+                "length must be non-negative or -1 to mean 'rest of file' (got $length)"
             }
             if (!Files.exists(file)) {
                 throw NoSuchFileException(file.toString()).apply {
@@ -73,18 +73,18 @@ public class FileRequestBody
                 "File must be a regular file (not a directory or special file): $file"
             }
             val fileSize = Files.size(file)
-            require(position <= fileSize) {
-                "position $position exceeds file size $fileSize for $file"
+            require(offset <= fileSize) {
+                "offset $offset exceeds file size $fileSize for $file"
             }
-            count = if (explicitCount >= 0) explicitCount else fileSize - position
-            require(position + count <= fileSize) {
-                "position + count (${position + count}) exceeds file size $fileSize for $file"
+            this.length = if (length >= 0) length else fileSize - offset
+            require(offset + this.length <= fileSize) {
+                "offset + length (${offset + this.length}) exceeds file size $fileSize for $file"
             }
         }
 
         override fun mediaType(): MediaType? = mediaType
 
-        override fun contentLength(): Long = count
+        override fun contentLength(): Long = length
 
         override fun isReplayable(): Boolean = true
 
@@ -93,7 +93,7 @@ public class FileRequestBody
             // Not `transferTo` into `Channels.newChannel(sink.outputStream())`: that channel is interruptible, so
             // interrupting this thread would close the transport's sink, still in use, from the interrupting thread.
             FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-                copyExactly(Channels.newInputStream(channel.position(position)), sink, count, FILE_CHUNK_BYTES)
+                copyExactly(Channels.newInputStream(channel.position(offset)), sink, length, FILE_CHUNK_BYTES)
             }
         }
     }

@@ -12,8 +12,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 
 /**
- * Assembles a [Request] from an [OperationParams] projection and a base URL. Internal — callers
- * go through [OperationParams.toRequest].
+ * Assembles a [Request] from an [OperationRequest] projection and a base URL. Internal — callers
+ * go through [OperationRequest.toRequest].
  *
  * The path template is resolved by substituting each `{name}` with its percent-encoded path
  * parameter; the query is rendered by [org.dexpace.sdk.core.http.common.QueryParams.encode]; and
@@ -31,7 +31,7 @@ internal object OperationRequestAssembler {
 
     internal fun assemble(
         baseUrl: String,
-        params: OperationParams,
+        params: OperationRequest,
     ): Request {
         val path = resolvePath(params.pathTemplate, params.pathParams())
         val query = params.queryParams().encode()
@@ -46,8 +46,8 @@ internal object OperationRequestAssembler {
             builder.url(url)
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException(
-                "Cannot assemble a request: base URL '${UrlRedactor.redactUrlValue(baseUrl)}' resolved to a " +
-                    "malformed URL '${UrlRedactor.redactUrlValue(url)}'",
+                "Cannot assemble a request: base URL '${UrlRedactor.redact(baseUrl)}' resolved to a " +
+                    "malformed URL '${UrlRedactor.redact(url)}'",
                 e,
             )
         }
@@ -73,7 +73,7 @@ internal object OperationRequestAssembler {
         query: String,
     ): String {
         require('#' !in baseUrl) {
-            "Base URL must not contain a fragment ('#'): '${UrlRedactor.redactUrlValue(baseUrl)}'"
+            "Base URL must not contain a fragment ('#'): '${UrlRedactor.redact(baseUrl)}'"
         }
         // Split off any query the base URL already carries so the resolved path is inserted
         // before it (`host/base?sig=…` + `/pets` → `host/base/pets?sig=…`), instead of being

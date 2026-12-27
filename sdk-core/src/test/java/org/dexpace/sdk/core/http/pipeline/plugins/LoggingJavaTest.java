@@ -37,14 +37,15 @@ class LoggingJavaTest {
                 Logging.builder()
                         .level(resolved)
                         .allowedHeaderNames(Collections.singleton(HttpHeaderName.CONTENT_TYPE))
-                        .allowedQueryParamNames(Collections.singleton("page"))
-                        .redactedHeaderNamesLogged(true)
-                        .tracer(NoopTracer.INSTANCE)
+                        .allowedQueryParameterNames(Collections.singleton("page"))
+                        .logRedactedHeaderNames(true)
                         .bodyPreviewMaxBytes(4096)
-                        .readAheadPreview(false)
+                        .enableReadAheadPreview(false)
                         .build();
+        Tracing tracing = Tracing.builder().tracer(NoopTracer.INSTANCE).build();
 
         assertEquals(Logging.ID, logging.getId());
+        assertEquals(Tracing.ID, tracing.getId());
         assertNotNull(Logging.LEVEL);
         Logging derived = logging.newBuilder().level(HttpLogLevel.NONE).build();
         assertEquals(Logging.ID, derived.getId());
@@ -58,7 +59,8 @@ class LoggingJavaTest {
                                                 .status(Status.OK)
                                                 .protocol(Protocol.HTTP_1_1)
                                                 .build());
-        HttpPipeline pipeline = HttpPipeline.builder(transport).install(derived).build();
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport).install(derived).install(tracing).build();
         Request request = Request.builder().get().url("https://api.example/v1/items").build();
         RequestOptions opts =
                 RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.HEADERS).build();

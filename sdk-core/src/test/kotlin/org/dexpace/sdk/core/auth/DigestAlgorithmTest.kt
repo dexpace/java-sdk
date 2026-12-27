@@ -44,52 +44,52 @@ class DigestAlgorithmTest {
 
     @Test
     fun `javaName matches the JCA algorithm name`() {
-        assertEquals("MD5", DigestAlgorithm.MD5.javaName)
-        assertEquals("MD5", DigestAlgorithm.MD5_SESS.javaName)
-        assertEquals("SHA-256", DigestAlgorithm.SHA_256.javaName)
-        assertEquals("SHA-256", DigestAlgorithm.SHA_256_SESS.javaName)
+        assertEquals("MD5", DigestAlgorithm.MD5.jcaAlgorithm)
+        assertEquals("MD5", DigestAlgorithm.MD5_SESS.jcaAlgorithm)
+        assertEquals("SHA-256", DigestAlgorithm.SHA_256.jcaAlgorithm)
+        assertEquals("SHA-256", DigestAlgorithm.SHA_256_SESS.jcaAlgorithm)
     }
 
     @Test
     fun `headerName matches the RFC 7616 spelling`() {
-        assertEquals("MD5", DigestAlgorithm.MD5.headerName)
-        assertEquals("MD5-sess", DigestAlgorithm.MD5_SESS.headerName)
-        assertEquals("SHA-256", DigestAlgorithm.SHA_256.headerName)
-        assertEquals("SHA-256-sess", DigestAlgorithm.SHA_256_SESS.headerName)
+        assertEquals("MD5", DigestAlgorithm.MD5.wireName)
+        assertEquals("MD5-sess", DigestAlgorithm.MD5_SESS.wireName)
+        assertEquals("SHA-256", DigestAlgorithm.SHA_256.wireName)
+        assertEquals("SHA-256-sess", DigestAlgorithm.SHA_256_SESS.wireName)
     }
 
     @Test
     fun `sessionVariant flag is set for sess variants only`() {
-        assertFalse(DigestAlgorithm.MD5.sessionVariant)
-        assertTrue(DigestAlgorithm.MD5_SESS.sessionVariant)
-        assertFalse(DigestAlgorithm.SHA_256.sessionVariant)
-        assertTrue(DigestAlgorithm.SHA_256_SESS.sessionVariant)
+        assertFalse(DigestAlgorithm.MD5.isSessionVariant)
+        assertTrue(DigestAlgorithm.MD5_SESS.isSessionVariant)
+        assertFalse(DigestAlgorithm.SHA_256.isSessionVariant)
+        assertTrue(DigestAlgorithm.SHA_256_SESS.isSessionVariant)
     }
 
     @Test
     fun `fromString accepts canonical spelling for each algorithm`() {
-        assertSame(DigestAlgorithm.MD5, DigestAlgorithm.fromString("MD5"))
-        assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.fromString("MD5-sess"))
-        assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.fromString("SHA-256"))
-        assertSame(DigestAlgorithm.SHA_256_SESS, DigestAlgorithm.fromString("SHA-256-sess"))
+        assertSame(DigestAlgorithm.MD5, DigestAlgorithm.parse("MD5"))
+        assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.parse("MD5-sess"))
+        assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.parse("SHA-256"))
+        assertSame(DigestAlgorithm.SHA_256_SESS, DigestAlgorithm.parse("SHA-256-sess"))
     }
 
     @Test
     fun `fromString is case-insensitive`() {
-        assertSame(DigestAlgorithm.MD5, DigestAlgorithm.fromString("md5"))
-        assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.fromString("md5-SESS"))
-        assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.fromString("sha-256"))
-        assertSame(DigestAlgorithm.SHA_256_SESS, DigestAlgorithm.fromString("sha-256-sess"))
+        assertSame(DigestAlgorithm.MD5, DigestAlgorithm.parse("md5"))
+        assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.parse("md5-SESS"))
+        assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.parse("sha-256"))
+        assertSame(DigestAlgorithm.SHA_256_SESS, DigestAlgorithm.parse("sha-256-sess"))
     }
 
     @Test
     fun `fromString returns null for unsupported algorithm SHA-512-256`() {
-        assertNull(DigestAlgorithm.fromString("SHA-512-256"))
+        assertNull(DigestAlgorithm.parse("SHA-512-256"))
     }
 
     @Test
     fun `fromString returns null for unknown garbage input`() {
-        assertNull(DigestAlgorithm.fromString("not-an-algorithm"))
-        assertNull(DigestAlgorithm.fromString(""))
+        assertNull(DigestAlgorithm.parse("not-an-algorithm"))
+        assertNull(DigestAlgorithm.parse(""))
     }
 }

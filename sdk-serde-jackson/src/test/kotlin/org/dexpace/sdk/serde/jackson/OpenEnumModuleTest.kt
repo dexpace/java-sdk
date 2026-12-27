@@ -414,7 +414,7 @@ class OpenEnumModuleTest {
         val unwrapping = JsonMapper.builder().disable(DeserializationFeature.WRAP_EXCEPTIONS).build()
         val failure =
             assertFailsWith<DeserializationException> {
-                JacksonSerde.from(unwrapping).deserializer.deserialize("\"forbidden\"", Strict::class.java)
+                JacksonSerde.create(unwrapping).deserializer.deserialize("\"forbidden\"", Strict::class.java)
             }
         assertTrue(causeMessages(failure).contains("forbidden is rejected"), causeMessages(failure))
     }
@@ -422,7 +422,7 @@ class OpenEnumModuleTest {
     @Test
     fun `serde built from a bare caller mapper registers the module on its copy only`() {
         val bare = ObjectMapper()
-        val fromBare = JacksonSerde.from(bare, registerTristate = false)
+        val fromBare = JacksonSerde.create(bare, registerTristateModule = false)
 
         assertFalse("OpenEnumModule" in bare.registeredModuleIds, "the caller's mapper must not be mutated")
         assertEquals("\"gold\"", fromBare.serializer.serialize(Tier.GOLD))
@@ -432,7 +432,7 @@ class OpenEnumModuleTest {
     @Test
     fun `serde built from a mapper subclass without copy() wires open enums on that mapper`() {
         val uncopyable = UncopyableMapper()
-        val fromUncopyable = JacksonSerde.from(uncopyable, registerTristate = false)
+        val fromUncopyable = JacksonSerde.create(uncopyable, registerTristateModule = false)
 
         assertSame(uncopyable, fromUncopyable.mapper, "the documented fallback uses the caller's mapper")
         assertTrue("OpenEnumModule" in uncopyable.registeredModuleIds, uncopyable.registeredModuleIds.toString())
@@ -444,7 +444,7 @@ class OpenEnumModuleTest {
     fun `the module registered by from takes precedence over a caller module, but not over a later one`() {
         fun prefixing(): SimpleModule = SimpleModule().addSerializer(Tier::class.java, PrefixedTierSerializer())
 
-        val shadowed = JacksonSerde.from(ObjectMapper().registerModule(prefixing()), registerTristate = false)
+        val shadowed = JacksonSerde.create(ObjectMapper().registerModule(prefixing()), registerTristateModule = false)
         assertEquals("\"gold\"", shadowed.serializer.serialize(Tier.GOLD))
 
         val customised = JacksonSerde.withDefaults()
@@ -469,7 +469,7 @@ class OpenEnumModuleTest {
 
     @Test
     fun `serde built from the default mapper keeps the open-enum wiring`() {
-        val engine = JacksonSerde.from(JacksonObjectMappers.defaultObjectMapper()).mapper
+        val engine = JacksonSerde.create(JacksonObjectMappers.createDefault()).mapper
 
         assertTrue("OpenEnumModule" in engine.registeredModuleIds, engine.registeredModuleIds.toString())
         assertEquals("\"gold\"", engine.writeValueAsString(Tier.GOLD))
@@ -477,7 +477,7 @@ class OpenEnumModuleTest {
 
     @Test
     fun `the deserializer resolved for a type is cached and reused`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         val context =
             (mapper.deserializationContext as DefaultDeserializationContext)
                 .createInstance(mapper.deserializationConfig, null, null)
@@ -520,7 +520,7 @@ class OpenEnumModuleTest {
     @Test
     fun `a registered problem handler can recover from a non-string token and a failing factory`() {
         val recovering =
-            JacksonSerde.from(JacksonObjectMappers.defaultObjectMapper().addHandler(FallbackHandler())).deserializer
+            JacksonSerde.create(JacksonObjectMappers.createDefault().addHandler(FallbackHandler())).deserializer
 
         assertEquals(Tier.of("fallback"), recovering.deserialize("1", Tier::class.java))
         assertEquals(
@@ -537,7 +537,7 @@ class OpenEnumModuleTest {
     @Test
     fun `serde built from a bare caller mapper still rejects non-string tokens`() {
         // A bare mapper leaves scalar coercion on; the open-enum deserializer checks the token itself.
-        val fromBare = JacksonSerde.from(ObjectMapper(), registerTristate = false).deserializer
+        val fromBare = JacksonSerde.create(ObjectMapper(), registerTristateModule = false).deserializer
 
         for (token in listOf("1", "true")) {
             assertFailsWith<DeserializationException>(token) { fromBare.deserialize(token, Tier::class.java) }

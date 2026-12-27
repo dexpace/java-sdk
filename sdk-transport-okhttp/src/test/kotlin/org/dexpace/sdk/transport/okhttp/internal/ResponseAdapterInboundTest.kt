@@ -14,7 +14,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -38,12 +38,12 @@ class ResponseAdapterInboundTest {
     @Test
     fun `adapt drops a malformed inbound response header instead of failing the response`() {
         // DEL (0x7F) is rejected by the model layer yet allowed past OkHttp's lenient
-        // addUnsafeNonAscii, standing in for a control byte a server delivers over the wire.
+        // addInbound, standing in for a control byte a server delivers over the wire.
         val del = 127.toChar()
         val headers =
             Headers.Builder()
                 .add("X-Good", "fine")
-                .addUnsafeNonAscii("X-Bad", "a" + del + "b")
+                .addInbound("X-Bad", "a" + del + "b")
                 .build()
         val okResponse =
             Response.Builder()

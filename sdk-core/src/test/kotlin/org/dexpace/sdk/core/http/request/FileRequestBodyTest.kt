@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
@@ -87,14 +87,14 @@ class FileRequestBodyTest {
         Files.write(file, ByteArray(123) { it.toByte() })
         val body = FileRequestBody(file)
         assertEquals(123L, body.contentLength())
-        assertEquals(123L, body.count)
+        assertEquals(123L, body.length)
     }
 
     @Test
     fun `contentLength equals explicit count when slice is specified`() {
         val file = tempFile()
         Files.write(file, ByteArray(100) { it.toByte() })
-        val body = FileRequestBody(file = file, position = 10, explicitCount = 50)
+        val body = FileRequestBody(file = file, offset = 10, length = 50)
         assertEquals(50L, body.contentLength())
     }
 
@@ -116,7 +116,7 @@ class FileRequestBodyTest {
         val payload = ByteArray(64) { it.toByte() }
         Files.write(file, payload)
 
-        val body = FileRequestBody(file = file, position = 8L, explicitCount = 16L)
+        val body = FileRequestBody(file = file, offset = 8L, length = 16L)
         val sink = Io.provider.buffer()
         body.writeTo(sink)
 
@@ -158,7 +158,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, position = -1L)
+            FileRequestBody(file = file, offset = -1L)
         }
     }
 
@@ -167,7 +167,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, explicitCount = -2L)
+            FileRequestBody(file = file, length = -2L)
         }
     }
 
@@ -176,7 +176,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
         assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, position = 99L)
+            FileRequestBody(file = file, offset = 99L)
         }
     }
 
@@ -185,7 +185,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
         assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, position = 2L, explicitCount = 10L)
+            FileRequestBody(file = file, offset = 2L, length = 10L)
         }
     }
 
@@ -250,7 +250,7 @@ class FileRequestBodyTest {
     fun `a file that ends early fails the write naming how much of it was sent`() {
         val file = tempFile()
         Files.write(file, ByteArray(100))
-        val body = FileRequestBody(file = file, position = 10L, explicitCount = 80L)
+        val body = FileRequestBody(file = file, offset = 10L, length = 80L)
         Files.write(file, ByteArray(40))
 
         val failure = assertFailsWith<IOException> { body.writeTo(Io.provider.buffer()) }

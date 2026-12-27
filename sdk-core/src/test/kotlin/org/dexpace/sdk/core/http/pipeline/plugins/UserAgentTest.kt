@@ -17,7 +17,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.SdkInfo
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,7 +48,7 @@ class UserAgentTest {
         req: Request,
         send: (HttpPipeline, Request) -> Response,
     ): Request {
-        val transport = FakeHttpTransport(asyncMode = true).enqueue { status(200) }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueue { status(200) }
         val pipeline = HttpPipeline.builder(transport).install(plugin).build()
         send(pipeline, req).close()
         return transport.requests.single()
@@ -80,7 +80,7 @@ class UserAgentTest {
 
     @Test
     fun `replace mode overwrites all existing header values with token line`() {
-        val customHeader = HttpHeaderName.fromString("X-Client")
+        val customHeader = HttpHeaderName.of("X-Client")
         val plugin =
             UserAgent.builder()
                 .headerName(customHeader)
@@ -100,7 +100,7 @@ class UserAgentTest {
 
     @Test
     fun `append mode preserves every pre-existing value of a multi-valued header`() {
-        val customHeader = HttpHeaderName.fromString("X-Client")
+        val customHeader = HttpHeaderName.of("X-Client")
         val plugin =
             UserAgent.builder()
                 .headerName(customHeader)
@@ -119,7 +119,7 @@ class UserAgentTest {
 
     @Test
     fun `append mode treats empty first existing value as absent with no leading space`() {
-        val customHeader = HttpHeaderName.fromString("X-Client")
+        val customHeader = HttpHeaderName.of("X-Client")
         val plugin =
             UserAgent.builder()
                 .headerName(customHeader)
@@ -151,7 +151,7 @@ class UserAgentTest {
 
     @Test
     fun `custom header name writes to that header instead of User-Agent`() {
-        val customHeader = HttpHeaderName.fromString("X-Dexpace-Client")
+        val customHeader = HttpHeaderName.of("X-Dexpace-Client")
         val plugin = UserAgent.builder().headerName(customHeader).build()
         val expected = "dexpace-sdk/${SdkInfo.sdkVersion} jvm/${SdkInfo.javaVersion}"
         forEachDriver { send, label ->
@@ -190,7 +190,7 @@ class UserAgentTest {
 
     @Test
     fun `newBuilder round-trips configuration without mutating original`() {
-        val customHeader = HttpHeaderName.fromString("X-Dexpace-Client")
+        val customHeader = HttpHeaderName.of("X-Dexpace-Client")
         val original =
             UserAgent.builder()
                 .addToken("foo/1")
@@ -213,7 +213,7 @@ class UserAgentTest {
         forEachDriver { send, label ->
             val seenBeforeProceed = mutableListOf<String?>()
             val transport =
-                FakeHttpTransport(asyncMode = true)
+                FakeHttpTransport(nonBlocking = true)
                     .enqueue { status(200) }
                     .enqueue { status(200) }
             val pipeline =

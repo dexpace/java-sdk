@@ -43,7 +43,7 @@ internal fun bridgeAsyncResponse(
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         when {
-            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(asIoFailure(error), call))
+            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(normalizeTransportFailure(error), call))
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             result.isDone -> closeQuietly(jdkResponse.body())
@@ -82,11 +82,11 @@ internal fun bridgeAsyncResponse(
  * awaited it. The JDK delivers it as it does to an async caller, but an interrupt of this thread is the
  * caller's own and ends the call whatever the failure's type (TRANSPORT-32).
  */
-internal fun classifyAwaited(
+internal fun classifyExecutionFailure(
     error: ExecutionException,
     call: Call,
 ): Throwable {
-    val cause = asIoFailure(error)
+    val cause = normalizeTransportFailure(error)
     val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
     return if (io != null && Thread.currentThread().isInterrupted) {
         TransportFailures.classify(io, call)
@@ -100,7 +100,7 @@ internal fun classifyAwaited(
  * itself when an HTTP/2 upload takes window for its next bytes just after the server's early answer closed its
  * stream. The answer is lost; a retry gets another.
  */
-private fun asIoFailure(error: Throwable): Throwable {
+private fun normalizeTransportFailure(error: Throwable): Throwable {
     val cause = Futures.unwrap(error)
     return if (cause is InternalError) IOException(cause.message, cause) else cause
 }

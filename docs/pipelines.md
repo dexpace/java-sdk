@@ -65,12 +65,12 @@ CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
 ```
 
 - `Position.CALL` runs once per call, outside Redirect and Retry loops. Plugins like
-  `Idempotency`, `UserAgent`, and `ThrowOnHttpError` attach here so an idempotency key is
+  `Idempotency`, `UserAgent`, and `HttpErrorMapping` attach here so an idempotency key is
   stamped once across retries and HTTP error mapping inspects only the final response.
 - The Redirect slot follows `3xx` responses across hops.
 - The Retry slot retries eligible failed attempts within the active redirect hop.
 - `Position.ATTEMPT` runs once per transport attempt, inside Redirect and Retry and outside Auth
-  and Logging. `SetDate` attaches here so every attempt gets a fresh RFC 1123 `Date` header.
+  and Logging. `DateHeader` attaches here so every attempt gets a fresh RFC 1123 `Date` header.
 - The Auth slot attaches credentials, handles `401` challenges, and replays the attempt
   when an authenticator's `onChallenge` produces credentials.
 - `SecretCheckStage` runs inline on every attempt (including auth challenge replays) after Auth
@@ -131,7 +131,7 @@ Application-level methods on `HttpPipeline.Builder`:
 | `executor(executor)` | Sets the default `Executor` used by `sendAsync` overloads that omit one. |
 | `scheduler(scheduler)` | Sets an optional `ScheduledExecutorService` for non-blocking async retries and deadline timers, including the `timeout` of a call still queued on its executor. A call that has suspended needs a free executor thread to deliver its outcome, a timeout included. A queued call that times out may complete its future on a scheduler thread, so chain blocking work to that future with the `*Async` methods and an executor. |
 | `clock(clock)` | Sets the `Clock` used for deadlines, sleeps, and timestamps (default `Clock.SYSTEM`). |
-| `trustOrigin(origin)` | Adds a normalized `(scheme, host, effectivePort)` origin to the trusted set (application-only). |
+| `addTrustedOrigin(origin)` | Adds a normalized `(scheme, host, effectivePort)` origin to the trusted set (application-only). |
 | `secretHeader(name)` | Registers a header name to strip on untrusted origins and redact in logs/events. |
 | `secretQueryParameter(name)` | Registers a query parameter name to strip on untrusted origins and redact in logs/events. |
 | `propagate(propagator)` | Registers a `ContextPropagator` captured once on `sendAsync` and restored around engine segments. |
@@ -216,7 +216,7 @@ public interface HttpPlugin {
   dedicated per-install scope `HttpPipeline.Builder` guarded by a `ReentrantLock`. Plugins may
   register hooks, interceptors, context propagators, event sinks, secret headers/query params, or
   (for built-in plugins) configure their internal slot. Application-only methods (`install`,
-  `remove`, `defaults`, `executor`, `scheduler`, `clock`, `trustOrigin`, `build`) throw
+  `remove`, `defaults`, `executor`, `scheduler`, `clock`, `addTrustedOrigin`, `build`) throw
   `IllegalStateException` on a plugin install scope. After `install()` returns, the scope is
   closed and every method on it throws `IllegalStateException`.
 
@@ -325,10 +325,10 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 | `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. A handler that must see or sign what `Auth` writes is an `Authenticator` registered last: hooks run before `Auth`, while the authenticators registered after the one that answers a `401` run again on its replay. |
 | `Logging` | `"dexpace.logging"` | No | Logging slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
 | `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
-| `ThrowOnHttpError` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
+| `HttpErrorMapping` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
 | `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (respecting existing headers by default). |
 | `UserAgent` | `"dexpace.user-agent"` | No | `Position.CALL` `onRequest`. Appends (or replaces) `User-Agent` tokens (default `dexpace-sdk/<sdkver> jvm/<javaver>`). |
-| `SetDate` | `"dexpace.set-date"` | No | `Position.ATTEMPT` `onRequest`. Stamps RFC 1123 `Date` from `call.clock.now()` on every attempt so retries stay fresh for signed requests. |
+| `DateHeader` | `"dexpace.set-date"` | No | `Position.ATTEMPT` `onRequest`. Stamps RFC 1123 `Date` from `call.clock.now()` on every attempt so retries stay fresh for signed requests. |
 
 ---
 
@@ -344,12 +344,12 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 | `maxWait` | `60 s` | Longest single wait including server pacing hints; longer waits give up. |
 | `fixedDelay` | `null` | Optional flat delay replacing exponential backoff when no override or pacing hint applies. |
 | `retryAfterHeaders` | `[Retry-After, Retry-After-Ms, x-ms-retry-after-ms]` | Consulted in order for server pacing hints. |
-| `shouldRetry` | `Retry.defaultShouldRetry()` | False if cancelled/deadline-exceeded/interrupted; responses `408`, `429`, `500..599` except `501` and `505`; errors checking first `Retryable`, else `IOException`/`TimeoutException` in cause chain. |
+| `shouldRetry` | `Retry.defaultShouldRetry()` | False if cancelled/deadline-exceeded/interrupted; responses `408`, `429`, `500..599` except `501` and `505`; errors checking first `RetryClassifiable`, else `IOException`/`TimeoutException` in cause chain. |
 | `delay` | `null` | Optional `RetryDelay` override consulted before pacing headers and backoff. |
 | `idempotencyHeader` | `Idempotency-Key` | Presence makes a body-less non-idempotent request eligible for retry. |
 | `attemptHeader` | `null` | Optional header stamped with the 1-based attempt number (`1`, `2`, ...). |
 
-`ServerOverrideRetryPredicate` is also provided for APIs that honour an explicit response header
+`ResponseHeaderRetryPredicate` is also provided for APIs that honour an explicit response header
 (`X-Should-Retry` by default).
 
 ### Eligibility rules (including idempotency header)
@@ -390,8 +390,8 @@ folding and default ports (`80` for `http`, `443` for `https`):
 
 - The call's **trust root** is the parent call's trust root (for nested/bound calls), else
   `RequestOptions.trustAnchor` (set internally by paginators), else the initial request URL.
-- Applications may widen the trusted set using `HttpPipeline.Builder.trustOrigin(origin)`.
-  Plugins **cannot** call `trustOrigin`. Only the normalized origin is kept; userinfo, path,
+- Applications may widen the trusted set using `HttpPipeline.Builder.addTrustedOrigin(origin)`.
+  Plugins **cannot** call `addTrustedOrigin`. Only the normalized origin is kept; userinfo, path,
   query, and fragment are discarded, and wildcards or non-`http(s)` schemes are rejected.
 - Built-in secret headers are always registered: `Authorization`, `Proxy-Authorization`, and
   `Cookie`. Applications and authenticators add more via `secretHeader(...)` and
@@ -426,7 +426,7 @@ folding and default ports (`80` for `http`, `443` for `https`):
 | `AUTH_CHALLENGED` | `dexpace.auth.challenged` | `AuthChallenged` | `Auth`, on handling an auth challenge |
 | `CREDENTIAL_REFRESHED` | `dexpace.credential.refreshed` | `CredentialRefreshed` | Bearer authenticator on token refresh |
 | `SECRET_STRIPPED` | `dexpace.secret.stripped` | `SecretStripped` | `SecretCheckStage`, on stripping secrets |
-| `DEADLINE_EXCEEDED` | `dexpace.deadline.exceeded` | `DeadlineExceeded` | Runtime, unwinding after call deadline expiry |
+| `DEADLINE_EXCEEDED` | `dexpace.deadline.exceeded` | `CallDeadlineExceeded` | Runtime, unwinding after call deadline expiry |
 | `CALL_CANCELLED` | `dexpace.call.cancelled` | `CallCancelled` | Runtime, unwinding after cancellation |
 
 - Guard custom emissions with `call.isObserved(event)` so unobserved events allocate no payload.
@@ -436,7 +436,7 @@ folding and default ports (`80` for `http`, `443` for `https`):
   allocation.
 - Metrics are built outside `sdk-core` as a `Monitor` subscriber (there is no core metrics SPI).
 - Tracing attaches via `Logging.builder().tracer(tracer)`. The `sdk-instrumentation-otel` module
-  bridges OpenTelemetry via `OpenTelemetryTracing.tracer(otelTracer)`.
+  bridges OpenTelemetry via `OpenTelemetryTracer.create(otelTracer)`.
 
 ---
 
@@ -528,10 +528,10 @@ val subscription = monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
 
 val pipeline = HttpPipeline.builder(transport)
     .executor(executor)
-    .trustOrigin("https://api.example.com")
+    .addTrustedOrigin("https://api.example.com")
     .install(Idempotency.builder().build())
     .install(UserAgent.builder().addToken("my-app/1.0").build())
-    .install(SetDate.create())
+    .install(DateHeader.INSTANCE)
     .install(
         Logging.builder()
             .level(HttpLogLevel.HEADERS)
@@ -539,7 +539,7 @@ val pipeline = HttpPipeline.builder(transport)
             .build(),
     )
     .install(monitor)
-    .install(ThrowOnHttpError.create())
+    .install(HttpErrorMapping.INSTANCE)
     .defaults(
         RequestOptions.builder()
             .timeout(Duration.ofSeconds(30))
@@ -637,7 +637,7 @@ Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
 | `plugins/Redirect.kt` / `RedirectStage.kt` | public / internal | Built-in `Redirect` plugin and slot stage |
 | `plugins/Retry.kt` / `RetryStage.kt` | public / internal | Built-in `Retry` plugin, eligibility rules, and slot stage |
 | `plugins/RetryBackoff.kt` / `RetryAfter.kt` | internal | Exponential backoff with jitter and server pacing header parser |
-| `plugins/ServerOverrideRetryPredicate.kt` | public | Retry predicate honoring `X-Should-Retry` |
+| `plugins/ResponseHeaderRetryPredicate.kt` | public | Retry predicate honoring `X-Should-Retry` |
 | `plugins/Auth.kt` | public | Built-in `Auth` plugin and Auth slot |
 | `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin, Logging slot, and call span lifecycle |
 | `plugins/ObservedResponseBody.kt` | internal | Records response body bytes as read without read-ahead |

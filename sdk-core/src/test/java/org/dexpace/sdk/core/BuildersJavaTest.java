@@ -55,10 +55,10 @@ final class BuildersJavaTest {
             .type(ProxyOptions.Type.HTTP)
             .address(InetSocketAddress.createUnresolved("proxy.example.com", 8080))
             .nonProxyHosts(Collections.singletonList("*.internal.example.com"))
-            .bypassAllHosts(false);
+            .isBypassAllHosts(false);
         ProxyOptions proxy = proxyBuilder.build();
         assertTrue(proxy.bypassesProxy("db.internal.example.com"));
-        ProxyOptions modifiedProxy = proxy.newBuilder().bypassAllHosts(true).build();
+        ProxyOptions modifiedProxy = proxy.newBuilder().isBypassAllHosts(true).build();
         assertTrue(modifiedProxy.getBypassAllHosts());
 
         ClientLogger logger = new ClientLogger(BuildersJavaTest.class);

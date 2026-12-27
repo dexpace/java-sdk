@@ -14,7 +14,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.event.Level
 import java.net.URL
 import kotlin.test.Test
@@ -28,13 +28,13 @@ import kotlin.test.assertTrue
  */
 class OutboundHeaderPolicyTest {
     private fun policy(
-        logging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+        logging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
         restricted: Set<String> = setOf("content-length", "host", "transfer-encoding"),
     ): OutboundHeaderPolicy = OutboundHeaderPolicy(restricted, logging)
 
     @Test
     fun `PER_OCCURRENCE warns on every drop`() {
-        val p = policy(DroppedHeaderLogging.PER_OCCURRENCE)
+        val p = policy(DroppedHeaderLogging.WARN_ALWAYS)
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"))
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"), "every drop of the same header still warns")
         assertTrue(p.shouldWarnForDroppedHeader("X-Bar"))
@@ -42,7 +42,7 @@ class OutboundHeaderPolicyTest {
 
     @Test
     fun `ONCE_PER_HEADER warns on the first drop per name then goes verbose, case-insensitively`() {
-        val p = policy(DroppedHeaderLogging.ONCE_PER_HEADER)
+        val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"), "first drop of a header warns")
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"), "repeat drop of the same header is verbose")
         assertFalse(p.shouldWarnForDroppedHeader("x-foo"), "dedup is case-insensitive")
@@ -52,7 +52,7 @@ class OutboundHeaderPolicyTest {
 
     @Test
     fun `VERBOSE_ONLY never warns`() {
-        val p = policy(DroppedHeaderLogging.VERBOSE_ONLY)
+        val p = policy(DroppedHeaderLogging.DEBUG_ONLY)
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"))
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"))
     }
@@ -66,7 +66,7 @@ class OutboundHeaderPolicyTest {
 
     @Test
     fun `ONCE_PER_HEADER dedup set is bounded at MAX_WARNED_DROPPED_HEADERS`() {
-        val p = policy(DroppedHeaderLogging.ONCE_PER_HEADER)
+        val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         for (i in 0 until OutboundHeaderPolicy.MAX_WARNED_DROPPED_HEADERS) {
             assertTrue(p.shouldWarnForDroppedHeader("X-Header-$i"))
         }
@@ -78,7 +78,7 @@ class OutboundHeaderPolicyTest {
 
     @Test
     fun `ONCE_PER_HEADER concurrent burst never overshoots MAX_WARNED_DROPPED_HEADERS`() {
-        val p = policy(DroppedHeaderLogging.ONCE_PER_HEADER)
+        val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         val threads = 16
         val perThread = 256
         val barrier = java.util.concurrent.CyclicBarrier(threads)
@@ -112,8 +112,8 @@ class OutboundHeaderPolicyTest {
     fun `a drop logged while WARN is off leaves the once-per-header warning unspent`() {
         // ONCE_PER_HEADER records a name when it warns: copyHeaders asks only when WARN can log, so
         // a drop while WARN is off does not consume the one warning that name gets.
-        val p = policy(logging = DroppedHeaderLogging.ONCE_PER_HEADER)
-        val warnOff = ClientLogger.forTesting(FakeSlf4jLogger(threshold = Level.ERROR))
+        val p = policy(logging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
+        val warnOff = ClientLogger.forTesting(RecordingSlf4jLogger(threshold = Level.ERROR))
         val headers = Headers.Builder().add("X-Bad", "reject-me").build()
 
         p.copyHeaders(headers, warnOff, "test.dropped", "test.rejected", "rejected") { _, _ ->
@@ -163,7 +163,7 @@ class OutboundHeaderPolicyTest {
     }
 
     @Test
-    fun `resolveContentType and derivedContentType let explicit Content-Type win over body media type`() {
+    fun `resolveContentType and fallbackBodyContentType let explicit Content-Type win over body media type`() {
         val json = MediaType.parse("application/json")
         assertEquals(
             "application/vnd.custom+json",
@@ -180,7 +180,7 @@ class OutboundHeaderPolicyTest {
                 .addHeader("content-type", "application/vnd.custom+json")
                 .body(body)
                 .build()
-        assertNull(OutboundHeaderPolicy.derivedContentType(explicitReq))
+        assertNull(OutboundHeaderPolicy.fallbackBodyContentType(explicitReq))
 
         val implicitReq =
             Request.builder()
@@ -188,7 +188,7 @@ class OutboundHeaderPolicyTest {
                 .url(URL("https://example.test/items"))
                 .body(body)
                 .build()
-        assertEquals("application/json", OutboundHeaderPolicy.derivedContentType(implicitReq))
+        assertEquals("application/json", OutboundHeaderPolicy.fallbackBodyContentType(implicitReq))
     }
 
     @Test

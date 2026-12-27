@@ -81,7 +81,7 @@ public class HttpBearerAuthenticator
          * - When a fresh token is cached (or a still-valid token is within [refreshAhead] and
          *   [call] has an executor), returns an already-completed stage.
          * - When a fetch or inline ahead-of-expiry refresh is needed and [call] has no executor
-         *   (including [Call.NONE]), returns a claimable pending stage (`SdkTask`) that runs the
+         *   (including [Call.NONE]), returns a claimable pending stage (`ClaimableFutureTask`) that runs the
          *   fetch inline only when a caller blocks on it (`toCompletableFuture().get()`, `join()`,
          *   [Call.await], or the synchronous pipeline driver); passive composition alone (such as
          *   `thenApply`) will not start a fetch without a configured executor.

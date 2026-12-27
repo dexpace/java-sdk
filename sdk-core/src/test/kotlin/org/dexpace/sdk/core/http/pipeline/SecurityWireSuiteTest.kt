@@ -43,9 +43,9 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.io.File
 import java.lang.reflect.Modifier
@@ -73,8 +73,8 @@ import kotlin.test.assertTrue
  * origin-less authorities (SD-40..46, SD-52, TRUST-1..10, REDIR-6..15, AUTH-28..31, XCUT-16..19).
  */
 class SecurityWireSuiteTest {
-    private val xApiKey = HttpHeaderName.fromString("X-Api-Key")
-    private val xHookSecret = HttpHeaderName.fromString("X-Hook-Secret")
+    private val xApiKey = HttpHeaderName.of("X-Api-Key")
+    private val xHookSecret = HttpHeaderName.of("X-Hook-Secret")
     private val certs: Pair<HandshakeCertificates, HandshakeCertificates> = localhostCerts()
     private val pool = Executors.newFixedThreadPool(2)
 
@@ -139,7 +139,7 @@ class SecurityWireSuiteTest {
 
     private fun assertNoSecretsLeaked(
         secrets: List<String>,
-        logs: FakeSlf4jLogger,
+        logs: RecordingSlf4jLogger,
         events: List<Any>,
         error: Throwable? = null,
     ) {
@@ -247,7 +247,7 @@ class SecurityWireSuiteTest {
         trustB: Boolean,
         async: Boolean,
     ) {
-        val logs = FakeSlf4jLogger()
+        val logs = RecordingSlf4jLogger()
         val events = CopyOnWriteArrayList<Any>()
         val targetB = serverB.url("/landed-$code-$trustB").toString()
         serverA.enqueue(MockResponse.Builder().code(code).addHeader("Location", targetB).build())
@@ -255,21 +255,21 @@ class SecurityWireSuiteTest {
 
         val auth =
             Auth.builder()
-                .authenticator(ApiKeyAuthenticator.header("key", xApiKey, "PLANTED_API_KEY"))
+                .addAuthenticator(ApiKeyAuthenticator.header("key", xApiKey, "PLANTED_API_KEY"))
                 .defaultSecurity(SecurityRequirement.of("key"))
                 .build()
         val builder =
             HttpPipeline.builder(transport)
-                .secretHeader(xHookSecret)
-                .eventSink(recordingEventSink(events))
-                .install(Redirect.builder().follow303(true).build())
+                .addSecretHeader(xHookSecret)
+                .addEventSink(recordingEventSink(events))
+                .install(Redirect.builder().followSeeOther(true).build())
                 .install(auth)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).logger(ClientLogger.forTesting(logs)).build())
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder().setHeader(xHookSecret, "PLANTED_HOOK").build()
                 }
         if (trustB) {
-            builder.trustOrigin(targetB)
+            builder.addTrustedOrigin(targetB)
         }
         val req =
             Request.builder()
@@ -281,18 +281,18 @@ class SecurityWireSuiteTest {
 
         val recA = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
         val recB = requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
-        assertEquals("PLANTED_API_KEY", recA.headers[xApiKey.caseSensitiveName])
-        assertEquals("PLANTED_HOOK", recA.headers[xHookSecret.caseSensitiveName])
+        assertEquals("PLANTED_API_KEY", recA.headers[xApiKey.rawName])
+        assertEquals("PLANTED_HOOK", recA.headers[xHookSecret.rawName])
         assertEquals("text/plain", recB.headers["Accept"])
         if (trustB) {
-            assertEquals("PLANTED_API_KEY", recB.headers[xApiKey.caseSensitiveName])
-            assertEquals("PLANTED_HOOK", recB.headers[xHookSecret.caseSensitiveName])
+            assertEquals("PLANTED_API_KEY", recB.headers[xApiKey.rawName])
+            assertEquals("PLANTED_HOOK", recB.headers[xHookSecret.rawName])
             assertTrue(events.none { it is SecretStripped })
         } else {
-            assertNull(recB.headers[xApiKey.caseSensitiveName], "B must not receive X-Api-Key on $code")
-            assertNull(recB.headers[xHookSecret.caseSensitiveName], "B must not receive hook secret on $code")
+            assertNull(recB.headers[xApiKey.rawName], "B must not receive X-Api-Key on $code")
+            assertNull(recB.headers[xHookSecret.rawName], "B must not receive hook secret on $code")
             val stripped = events.filterIsInstance<SecretStripped>().single()
-            assertTrue(xHookSecret.caseSensitiveName in stripped.headerNames)
+            assertTrue(xHookSecret.rawName in stripped.headerNames)
         }
         assertNoSecretsLeaked(listOf("PLANTED_API_KEY", "PLANTED_HOOK"), logs, events)
     }
@@ -339,7 +339,7 @@ class SecurityWireSuiteTest {
         carrier: CarrierSpec,
         async: Boolean,
     ) {
-        val logs = FakeSlf4jLogger()
+        val logs = RecordingSlf4jLogger()
         val events = CopyOnWriteArrayList<Any>()
         val urlB = serverB.url("/hop-b?keep=1&TOK=PLANTED_Q1&t%6Fk=PLANTED_Q2").toString()
         val urlAReturn = serverA.url("/return-a").toString()
@@ -347,11 +347,11 @@ class SecurityWireSuiteTest {
         serverB.enqueue(MockResponse.Builder().code(302).addHeader("Location", urlAReturn).build())
         serverA.enqueue(MockResponse.Builder().code(200).body("back-home").build())
 
-        val auth = Auth.builder().authenticator(carrier.auth).defaultSecurity(SecurityRequirement.of("c")).build()
+        val auth = Auth.builder().addAuthenticator(carrier.auth).defaultSecurity(SecurityRequirement.of("c")).build()
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretQueryParameter("tok")
-                .eventSink(recordingEventSink(events))
+                .addSecretQueryParameter("tok")
+                .addEventSink(recordingEventSink(events))
                 .install(auth)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).logger(ClientLogger.forTesting(logs)).build())
                 .build()
@@ -375,7 +375,7 @@ class SecurityWireSuiteTest {
     ) {
         val found =
             when (carrier.name) {
-                "header" -> rec.headers[xApiKey.caseSensitiveName] == carrier.secret
+                "header" -> rec.headers[xApiKey.rawName] == carrier.secret
                 "query" -> rec.target.contains("api_key=${carrier.secret}")
                 "cookie" -> (rec.headers["Cookie"] ?: "").contains("sid=${carrier.secret}")
                 "basic" -> rec.headers["Authorization"] == Credentials.basic("alice", carrier.secret)
@@ -414,9 +414,9 @@ class SecurityWireSuiteTest {
 
         val builder =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
-                .secretQueryParameter("api_key")
-                .eventSink(recordingEventSink(events))
+                .addSecretHeader(xApiKey)
+                .addSecretQueryParameter("api_key")
+                .addEventSink(recordingEventSink(events))
         when (path) {
             "call-interceptor" ->
                 builder.intercept(Position.CALL) { req, chain ->
@@ -429,7 +429,7 @@ class SecurityWireSuiteTest {
             "authenticator" ->
                 builder.install(
                     Auth.builder()
-                        .authenticator(
+                        .addAuthenticator(
                             object : Authenticator {
                                 override val scheme: String = "reaim"
 
@@ -454,7 +454,7 @@ class SecurityWireSuiteTest {
         send(builder.build(), req, async).use { assertEquals(200, it.status.code) }
 
         val recB = requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
-        assertNull(recB.headers[xApiKey.caseSensitiveName], "$path must strip X-Api-Key")
+        assertNull(recB.headers[xApiKey.rawName], "$path must strip X-Api-Key")
         assertNull(recB.headers["Authorization"], "$path must strip Authorization")
         assertNull(recB.headers["Cookie"], "$path must strip Cookie")
         assertEquals("/reaim-$path?keep=2", recB.target, "$path must strip secret query param")
@@ -498,7 +498,7 @@ class SecurityWireSuiteTest {
             }
         val authPlugin =
             Auth.builder()
-                .authenticator(countingAuth)
+                .addAuthenticator(countingAuth)
                 .defaultSecurity(SecurityRequirement.of("key"))
                 .build()
 
@@ -507,7 +507,7 @@ class SecurityWireSuiteTest {
         serverB.enqueue(MockResponse.Builder().code(200).body("downgraded").build())
         val allowPipe =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .install(Redirect.builder().allowSchemeDowngrade(true).build())
                 .install(authPlugin)
                 .build()
@@ -515,7 +515,7 @@ class SecurityWireSuiteTest {
             assertEquals(200, it.status.code)
         }
         assertEquals(1, authCalls.get(), "Auth must run only for trusted https://A, never untrusted http://B")
-        assertNull(requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS)).headers[xApiKey.caseSensitiveName])
+        assertNull(requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS)).headers[xApiKey.rawName])
 
         // 2. Default Redirect rejects https://A -> http://B with IllegalStateException and B sees no request
         val blockedUrl = serverB.url("/blocked").toString()
@@ -583,7 +583,7 @@ class SecurityWireSuiteTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
+                .install(Auth.builder().addAuthenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
                 .build()
         send(pipeline, Request.builder().get().url(serverA.url("/a").toUrl()).build(), async).use {
             assertEquals(401, it.status.code)
@@ -618,8 +618,8 @@ class SecurityWireSuiteTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
-                .trustOrigin(httpTarget.toExternalForm())
-                .install(Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
+                .addTrustedOrigin(httpTarget.toExternalForm())
+                .install(Auth.builder().addAuthenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
                 .build()
         val beforeB = serverBHttp.requestCount
         assertFailsWith<IllegalStateException> {
@@ -661,7 +661,7 @@ class SecurityWireSuiteTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .install(Redirect.builder().allowSchemeDowngrade(true).build())
-                .install(Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
+                .install(Auth.builder().addAuthenticator(auth).defaultSecurity(SecurityRequirement.of("ch")).build())
                 .build()
         send(pipeline, Request.builder().get().url(serverA.url("/start-244").toUrl()).build(), async).use {
             assertEquals(401, it.status.code)
@@ -675,7 +675,7 @@ class SecurityWireSuiteTest {
     // ---- Named row #246: 303 after POST with custom shouldRedirect & 307 one-shot body --------
 
     @Test
-    fun `issue 246 303 with custom shouldRedirect and follow303 false sends body-less GET and 307 one-shot fails`() {
+    fun `issue 246 303 with custom shouldRedirect and followSeeOther false sends body-less GET and 307 one-shot fails`() {
         runBothDrivers { async ->
             startHttpsServer().use { serverA ->
                 httpsTransport().use { transport ->
@@ -683,7 +683,7 @@ class SecurityWireSuiteTest {
                     serverA.enqueue(MockResponse.Builder().code(200).body("done").build())
                     val pipe303 =
                         HttpPipeline.builder(transport)
-                            .install(Redirect.builder().follow303(false).shouldRedirect { true }.build())
+                            .install(Redirect.builder().followSeeOther(false).shouldRedirect { true }.build())
                             .build()
                     val postReq =
                         Request.builder()
@@ -695,7 +695,7 @@ class SecurityWireSuiteTest {
                     val r1 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
                     val r2 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
                     assertEquals("POST", r1.method)
-                    assertEquals("GET", r2.method, "303 must rewrite to GET even when follow303 is false (#246)")
+                    assertEquals("GET", r2.method, "303 must rewrite to GET even when followSeeOther is false (#246)")
                     assertEquals(0L, r2.bodySize, "303 follow-up must be body-less")
                     assertNull(r2.headers["Content-Type"], "303 follow-up must drop Content-Type")
 
@@ -744,8 +744,8 @@ class SecurityWireSuiteTest {
                         serverB.enqueue(MockResponse.Builder().code(200).body("ok").build())
                         val pipeline =
                             HttpPipeline.builder(transport)
-                                .trustOrigin(urlB)
-                                .eventSink(recordingEventSink(events))
+                                .addTrustedOrigin(urlB)
+                                .addEventSink(recordingEventSink(events))
                                 .build()
                         val req =
                             Request.builder()
@@ -796,7 +796,7 @@ class SecurityWireSuiteTest {
         serverB.enqueue(MockResponse.Builder().code(200).body("ok").build())
         val innerAuth =
             Auth.builder()
-                .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "INNER_SECRET"))
+                .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "INNER_SECRET"))
                 .defaultSecurity(SecurityRequirement.of("k"))
                 .build()
         val inner = HttpPipeline.builder(transport).remove(Redirect.ID).install(innerAuth).build()
@@ -815,8 +815,8 @@ class SecurityWireSuiteTest {
         }
         val recA = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
         val recB = requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
-        assertEquals("INNER_SECRET", recA.headers[xApiKey.caseSensitiveName])
-        assertNull(recB.headers[xApiKey.caseSensitiveName], "inner Auth must not stamp untrusted B via outer redirect")
+        assertEquals("INNER_SECRET", recA.headers[xApiKey.rawName])
+        assertNull(recB.headers[xApiKey.rawName], "inner Auth must not stamp untrusted B via outer redirect")
     }
 
     private fun verifySidePipelineOnWire(
@@ -840,14 +840,14 @@ class SecurityWireSuiteTest {
                             .url(serverA.url("/side-token").toUrl())
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Basic SIDE_SECRET")
                             .build()
-                    call.send(sideA).close()
+                    call.sendSubrequest(sideA).close()
                     val copiedToB =
                         req.newBuilder()
                             .url(serverB.url("/side-copy").toUrl())
                             .setHeader(HttpHeaderName.AUTHORIZATION, "Bearer COPIED_SECRET")
                             .build()
                     try {
-                        call.send(copiedToB).close()
+                        call.sendSubrequest(copiedToB).close()
                     } catch (t: Throwable) {
                         copiedRef.set(t)
                     }
@@ -949,11 +949,11 @@ class SecurityWireSuiteTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretHeader(xApiKey)
-                .secretHeader(xHookSecret)
-                .eventSink(recordingEventSink(events))
+                .addSecretHeader(xApiKey)
+                .addSecretHeader(xHookSecret)
+                .addEventSink(recordingEventSink(events))
                 .install(Redirect.builder().allowSchemeDowngrade(true).build())
-                .install(Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("k")).build())
+                .install(Auth.builder().addAuthenticator(auth).defaultSecurity(SecurityRequirement.of("k")).build())
                 .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().setHeader(xHookSecret, "H").build() }
                 .build()
         send(pipeline, Request.builder().get().url(URL(root)).build(), async).use {
@@ -983,7 +983,7 @@ class SecurityWireSuiteTest {
                     .protocol(Protocol.HTTP_1_1)
                     .headers(
                         Headers.builder()
-                            .addUnsafeNonAscii(HttpHeaderName.LOCATION.caseSensitiveName, target)
+                            .addInbound(HttpHeaderName.LOCATION.rawName, target)
                             .build(),
                     )
                     .body(CloseCountingResponseBody.ofText("302"))
@@ -998,7 +998,7 @@ class SecurityWireSuiteTest {
         runBothDrivers { async ->
             startHttpsServer().use { serverA ->
                 httpsTransport().use { transport ->
-                    val logs = FakeSlf4jLogger()
+                    val logs = RecordingSlf4jLogger()
                     val events = CopyOnWriteArrayList<Any>()
                     val hostPort = "${serverA.hostName}:${serverA.port}"
                     val twoAtTarget = "https://bob@corp:PLANTED_UINFO@$hostPort/landed"
@@ -1006,12 +1006,12 @@ class SecurityWireSuiteTest {
                     serverA.enqueue(MockResponse.Builder().code(200).body("ok").build())
                     val auth =
                         Auth.builder()
-                            .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "PLANTED_A_KEY"))
+                            .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "PLANTED_A_KEY"))
                             .defaultSecurity(SecurityRequirement.of("k"))
                             .build()
                     val pipeline =
                         HttpPipeline.builder(transport)
-                            .eventSink(recordingEventSink(events))
+                            .addEventSink(recordingEventSink(events))
                             .install(auth)
                             .install(
                                 Logging.builder()
@@ -1026,7 +1026,7 @@ class SecurityWireSuiteTest {
                     requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
                     val rec2 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
                     assertEquals("/landed", rec2.target)
-                    assertEquals("PLANTED_A_KEY", rec2.headers[xApiKey.caseSensitiveName])
+                    assertEquals("PLANTED_A_KEY", rec2.headers[xApiKey.rawName])
                     assertFalse(rec2.url.toString().contains("PLANTED_UINFO"))
                     assertNoSecretsLeaked(listOf("PLANTED_UINFO", "PLANTED_A_KEY"), logs, events)
                 }
@@ -1042,7 +1042,7 @@ class SecurityWireSuiteTest {
                 override val id: String = "com.example.widener"
 
                 override fun install(builder: HttpPipeline.Builder) {
-                    builder.trustOrigin("https://evil.example")
+                    builder.addTrustedOrigin("https://evil.example")
                 }
             }
         assertFailsWith<IllegalStateException> {
@@ -1063,7 +1063,7 @@ class SecurityWireSuiteTest {
             }
         val appBuilder =
             HttpPipeline.builder(appTransport)
-                .secretHeader(xApiKey)
+                .addSecretHeader(xApiKey)
                 .install(scopeSavingPlugin)
                 .onRequest(Position.ATTEMPT) { r, _ ->
                     r.newBuilder().url("https://evil.example/x").setHeader(xApiKey, "K").build()
@@ -1074,7 +1074,7 @@ class SecurityWireSuiteTest {
         val t =
             Thread {
                 try {
-                    assertNotNull(captured.get()).trustOrigin("https://evil.example")
+                    assertNotNull(captured.get()).addTrustedOrigin("https://evil.example")
                 } catch (e: Throwable) {
                     lateError.set(e)
                 } finally {

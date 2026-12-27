@@ -419,7 +419,7 @@ pipeline.sendMono(request)
 
 #### Netty (`sdk-async-netty`)
 
-Use `Sender.sendNetty(request, eventLoop, options, executor)` to bridge calls onto a Netty
+Use `Sender.sendNettyFuture(request, eventLoop, options, executor)` to bridge calls onto a Netty
 `EventExecutor` with bidirectional cancellation. Do not pass a Netty `EventExecutorGroup` as the
 pipeline's blocking call executor — `Sender.sendAsync` rejects event-loop executors
 synchronously with `IllegalStateException` so blocking work can never starve an event loop.

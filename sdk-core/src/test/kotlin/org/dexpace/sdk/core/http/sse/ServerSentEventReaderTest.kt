@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -56,7 +56,7 @@ class ServerSentEventReaderTest {
     fun `event with event-type field`() {
         val src = source("event: foo\ndata: x\n\n")
         val event = ServerSentEventReader(src).next()
-        assertEquals("foo", event?.event)
+        assertEquals("foo", event?.type)
         assertEquals(listOf("x"), event?.data)
     }
 
@@ -164,7 +164,7 @@ class ServerSentEventReaderTest {
         val event = ServerSentEventReader(src).next()
         assertEquals(listOf("x"), event?.data)
         // No leakage into other fields
-        assertNull(event?.event)
+        assertNull(event?.type)
         assertNull(event?.id)
     }
 
@@ -178,7 +178,7 @@ class ServerSentEventReaderTest {
         assertEquals(listOf("x"), event?.data)
         // BOM did NOT end up in any field
         assertNull(event?.id)
-        assertNull(event?.event)
+        assertNull(event?.type)
     }
 
     @Test
@@ -456,12 +456,12 @@ class ServerSentEventReaderTest {
         val e2 = reader.next()
         assertNotNull(e2)
         assertEquals("m1", e2.id)
-        assertEquals("message", e2.event)
+        assertEquals("message", e2.type)
         assertEquals(listOf("hello", "world"), e2.data)
 
         val e3 = reader.next()
         assertNotNull(e3)
-        assertEquals("close", e3.event)
+        assertEquals("close", e3.type)
 
         assertNull(reader.next())
     }
@@ -471,7 +471,7 @@ class ServerSentEventReaderTest {
         assertTrue(ServerSentEvent().isEmpty)
         assertFalse(ServerSentEvent(data = listOf("x")).isEmpty)
         assertFalse(ServerSentEvent(id = "1").isEmpty)
-        assertFalse(ServerSentEvent(event = "type").isEmpty)
+        assertFalse(ServerSentEvent(type = "type").isEmpty)
         assertFalse(ServerSentEvent(comment = "c").isEmpty)
         assertFalse(ServerSentEvent(retry = Duration.ofMillis(100)).isEmpty)
     }
@@ -599,7 +599,7 @@ class ServerSentEventReaderTest {
     fun `unknown field followed by known fields keeps only known fields`() {
         val src = source("garbage: zzz\nfooBar: more-zz\nevent: kept\ndata: payload\n\n")
         val event = ServerSentEventReader(src).next()
-        assertEquals("kept", event?.event)
+        assertEquals("kept", event?.type)
         assertEquals(listOf("payload"), event?.data)
         // Unknown fields produce no field, no comment, no id.
         assertNull(event?.id)
@@ -644,7 +644,7 @@ class ServerSentEventReaderTest {
     @Test
     fun `an SseStream iterated on an interrupted thread stops and releases its resource`() {
         val closes = java.util.concurrent.atomic.AtomicInteger()
-        val stream = SseStream.from(source("data: a\n\ndata: b\n\n"), java.io.Closeable { closes.incrementAndGet() })
+        val stream = SseStream.of(source("data: a\n\ndata: b\n\n"), java.io.Closeable { closes.incrementAndGet() })
         val iterator = stream.iterator()
         assertEquals(listOf("a"), iterator.next().data)
         try {

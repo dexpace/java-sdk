@@ -32,14 +32,14 @@ class ChallengeHandlerTest {
         override fun handleChallenges(
             method: Method,
             uri: URI,
-            challenges: List<AuthenticateChallenge>,
+            challenges: List<AuthChallenge>,
             isProxy: Boolean,
         ): AuthorizationHeader? {
             lastIsProxy = isProxy
             return if (acceptable) AuthorizationHeader("X-Header", "v") else null
         }
 
-        override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean = acceptable
+        override fun canHandle(challenges: List<AuthChallenge>): Boolean = acceptable
     }
 
     @Test
@@ -82,11 +82,11 @@ class ChallengeHandlerTest {
     }
 
     @Test
-    fun `AuthenticateChallenge implements value equality, hashCode, and toString`() {
-        val a = AuthenticateChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
-        val b = AuthenticateChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
-        val diffScheme = AuthenticateChallenge("basic", mapOf("realm" to "api", "nonce" to "n1"))
-        val diffParams = AuthenticateChallenge("digest", mapOf("realm" to "other"))
+    fun `AuthChallenge implements value equality, hashCode, and toString`() {
+        val a = AuthChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
+        val b = AuthChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
+        val diffScheme = AuthChallenge("basic", mapOf("realm" to "api", "nonce" to "n1"))
+        val diffParams = AuthChallenge("digest", mapOf("realm" to "other"))
 
         assertEquals(a, a)
         assertEquals(a, b)
@@ -94,7 +94,7 @@ class ChallengeHandlerTest {
         assertFalse(a == diffScheme)
         assertFalse(a == diffParams)
         assertFalse(a.equals("not-a-challenge"))
-        assertEquals("AuthenticateChallenge(scheme=digest, parameters={realm=api, nonce=n1})", a.toString())
+        assertEquals("AuthChallenge(scheme=digest, parameters={realm=api, nonce=n1})", a.toString())
     }
 
     @Test

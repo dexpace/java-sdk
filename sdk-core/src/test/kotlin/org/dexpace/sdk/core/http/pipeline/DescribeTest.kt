@@ -90,7 +90,7 @@ class DescribeTest {
     fun `golden text 2 - default pipeline installs Redirect and Retry`() {
         val pipeline = HttpPipeline.builder(BlockingFakeTransport()).build()
         val expectedSlots =
-            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+            "Redirect: maxHops=3, followSeeOther=false, allowSchemeDowngrade=false, " +
                 "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
                 "idempotencyHeader=Idempotency-Key)"
         val expected =
@@ -117,7 +117,7 @@ class DescribeTest {
         val plantedKey = "PLANTED_DESCRIBE_SECRET_9918"
         val pipeline = buildConfiguredMismatchPipeline(plantedKey)
         val expectedSlots =
-            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+            "Redirect: maxHops=3, followSeeOther=false, allowSchemeDowngrade=false, " +
                 "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
                 "idempotencyHeader=Idempotency-Key), " +
                 "Auth: authenticators=[ApiKeyAuthenticator(scheme=apiKey, header=X-Api-Key)], defaultSecurity=none"
@@ -223,21 +223,21 @@ class DescribeTest {
     fun `idempotency header mismatch warning is absent when headers match case-insensitively or Retry is removed`() {
         val matchingCase =
             HttpPipeline.builder(BlockingFakeTransport())
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("idempotency-key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("idempotency-key")).build())
                 .build()
         assertFalse(matchingCase.describe().contains("warnings:"), "case-only difference must not warn")
 
         val matchingCustom =
             HttpPipeline.builder(BlockingFakeTransport())
-                .install(Retry.builder().idempotencyHeader(HttpHeaderName.fromString("X-Idem")).build())
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("x-idem")).build())
+                .install(Retry.builder().idempotencyHeader(HttpHeaderName.of("X-Idem")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("x-idem")).build())
                 .build()
         assertFalse(matchingCustom.describe().contains("warnings:"), "matching custom headers must not warn")
 
         val noRetry =
             HttpPipeline.builder(BlockingFakeTransport())
                 .remove(Retry.ID)
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("X-Custom-Key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("X-Custom-Key")).build())
                 .build()
         assertFalse(noRetry.describe().contains("warnings:"), "absent Retry must not emit mismatch warning")
     }
@@ -250,10 +250,10 @@ class DescribeTest {
             "Expected non-blocking transport line:\n${nonBlocking.describe()}",
         )
 
-        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build()
+        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(nonBlocking = true)).build()
         assertTrue(
             fakeNonBlocking.describe().contains("transport: FakeHttpTransport (non-blocking)"),
-            "Expected FakeHttpTransport(asyncMode = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
+            "Expected FakeHttpTransport(nonBlocking = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
         )
 
         val fakeBlocking = HttpPipeline.builder(FakeHttpTransport()).build()
@@ -284,7 +284,7 @@ class DescribeTest {
             object : HttpPlugin {
                 override val id: String = "acme.metrics"
                 override val version: String = "2.0.0"
-                override val requires: Set<String> = setOf("acme.trace")
+                override val requiredPlugins: Set<String> = setOf("acme.trace")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     builder.intercept(Position.CALL) { req, chain -> chain.proceed(req) }
@@ -294,8 +294,8 @@ class DescribeTest {
             }
         val apiKeyAuth =
             Auth.builder()
-                .authenticator(
-                    ApiKeyAuthenticator.header("apiKey", HttpHeaderName.fromString("X-Api-Key"), plantedKey),
+                .addAuthenticator(
+                    ApiKeyAuthenticator.header("apiKey", HttpHeaderName.of("X-Api-Key"), plantedKey),
                 )
                 .build()
         return HttpPipeline.builder(BlockingFakeTransport())

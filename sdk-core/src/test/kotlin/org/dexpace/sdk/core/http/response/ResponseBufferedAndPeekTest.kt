@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
@@ -54,7 +54,7 @@ class ResponseBufferedAndPeekTest {
             // maxBytes - 1
             val belowBytes = "abcd".toByteArray()
             val belowBody = CloseCountingResponseBody(belowBytes, MediaType.TEXT_PLAIN, declared(belowBytes))
-            val belowResp = responseWith(belowBody).buffered(cap)
+            val belowResp = responseWith(belowBody).buffer(cap)
             assertEquals(1, belowBody.closeCount, "original closed once for len=${belowBytes.size}")
             assertEquals(4L, belowResp.body?.contentLength())
             assertEquals("abcd", belowResp.body?.string())
@@ -63,7 +63,7 @@ class ResponseBufferedAndPeekTest {
             // maxBytes
             val atBytes = "abcde".toByteArray()
             val atBody = CloseCountingResponseBody(atBytes, MediaType.TEXT_PLAIN, declared(atBytes))
-            val atResp = responseWith(atBody).buffered(cap)
+            val atResp = responseWith(atBody).buffer(cap)
             assertEquals(1, atBody.closeCount, "original closed once for len=${atBytes.size}")
             assertEquals(5L, atResp.body?.contentLength())
             assertEquals("abcde", atResp.body?.string())
@@ -71,7 +71,7 @@ class ResponseBufferedAndPeekTest {
             // maxBytes + 1 -> IOException, original closed once
             val overBytes = "abcdef".toByteArray()
             val overBody = CloseCountingResponseBody(overBytes, MediaType.TEXT_PLAIN, declared(overBytes))
-            assertFailsWith<IOException> { responseWith(overBody).buffered(cap) }
+            assertFailsWith<IOException> { responseWith(overBody).buffer(cap) }
             assertEquals(1, overBody.closeCount, "original closed once on overflow")
         }
     }
@@ -95,15 +95,15 @@ class ResponseBufferedAndPeekTest {
         val resp = responseWith(countingBody)
         val overMax = (Int.MAX_VALUE - 7).toLong()
 
-        assertFailsWith<IllegalArgumentException> { resp.buffered(-1L) }
-        assertFailsWith<IllegalArgumentException> { resp.buffered(overMax) }
+        assertFailsWith<IllegalArgumentException> { resp.buffer(-1L) }
+        assertFailsWith<IllegalArgumentException> { resp.buffer(overMax) }
         assertFailsWith<IllegalArgumentException> { resp.peek(-1L) }
         assertFailsWith<IllegalArgumentException> { resp.peek(overMax) }
         assertEquals(0, reads.get(), "invalid maxBytes must fail before touching the body")
 
         // Null body
         val nullResp = responseWith(null)
-        assertSame(nullResp, nullResp.buffered(16L))
+        assertSame(nullResp, nullResp.buffer(16L))
         val nullPeek = nullResp.peek(16L)
         assertSame(nullResp, nullPeek.response)
         assertEquals(0, nullPeek.preview().size)
@@ -111,14 +111,14 @@ class ResponseBufferedAndPeekTest {
 
         // Empty body with maxBytes = 0
         val emptyBody = CloseCountingResponseBody(ByteArray(0))
-        val emptyBuffered = responseWith(emptyBody).buffered(0L)
+        val emptyBuffered = responseWith(emptyBody).buffer(0L)
         assertEquals(1, emptyBody.closeCount)
         assertEquals(0L, emptyBuffered.body?.contentLength())
         assertEquals("", emptyBuffered.body?.string())
 
         // Non-empty body with maxBytes = 0 -> buffered fails, peek returns empty preview + full tail
         val nonEmptyForBuf = CloseCountingResponseBody.ofText("x")
-        assertFailsWith<IOException> { responseWith(nonEmptyForBuf).buffered(0L) }
+        assertFailsWith<IOException> { responseWith(nonEmptyForBuf).buffer(0L) }
         assertEquals(1, nonEmptyForBuf.closeCount)
 
         val nonEmptyForPeek = CloseCountingResponseBody.ofText("hello")
@@ -154,7 +154,7 @@ class ResponseBufferedAndPeekTest {
             // Every source() call returns the same source, as on any body, so nothing is read twice (BODY-24).
             assertEquals(full.take(2), body.source().readUtf8(2))
             assertEquals(full.drop(2), body.source().readUtf8())
-            assertTrue(body.source().exhausted())
+            assertTrue(body.source().isExhausted())
         }
         assertEquals(1, orig.closeCount)
         // Idempotent close
@@ -183,7 +183,7 @@ class ResponseBufferedAndPeekTest {
 
         // Declared Content-Length far exceeding maxBytes must not pre-allocate or reject short stream
         val hugeDeclaredForBuf = CloseCountingResponseBody.ofText("abc", declaredLength = 1_000_000_000L)
-        val buffered = responseWith(hugeDeclaredForBuf).buffered(10L)
+        val buffered = responseWith(hugeDeclaredForBuf).buffer(10L)
         assertEquals(1, hugeDeclaredForBuf.closeCount)
         assertEquals(3L, buffered.body?.contentLength())
         assertEquals("abc", buffered.body?.string())
@@ -200,7 +200,7 @@ class ResponseBufferedAndPeekTest {
     fun `source error during buffered or peek closes the original body once and propagates`() {
         val closeCountBuf = AtomicInteger(0)
         val failingBufBody = failingBody(closeCountBuf)
-        val err1 = assertFailsWith<IOException> { responseWith(failingBufBody).buffered(16L) }
+        val err1 = assertFailsWith<IOException> { responseWith(failingBufBody).buffer(16L) }
         assertEquals("boom", err1.message)
         assertEquals(1, closeCountBuf.get())
 
@@ -263,7 +263,7 @@ class ResponseBufferedAndPeekTest {
         val orig2 = CloseCountingResponseBody.ofText("buffered-ok")
         val resp2 = responseWith(orig2)
         resp2.abortHandle = handle2
-        val buffered = resp2.buffered(32L)
+        val buffered = resp2.buffer(32L)
         assertEquals(null, resp2.abortHandle, "buffered() must close original response and clear abortHandle")
         assertEquals("buffered-ok", buffered.body?.string())
 

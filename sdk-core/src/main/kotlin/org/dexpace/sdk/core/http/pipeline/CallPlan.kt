@@ -41,11 +41,11 @@ internal class CallPlan(
     val snapshot: BuilderSnapshot,
     val eventSinks: Array<EventSink> = emptyEventSinks,
     val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
-    val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
+    val allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val secretHeaderNames: Set<String> = EventRedactor.defaultSecretHeaderNames,
     val secretQueryParamNames: Set<String> = emptySet(),
     val trustedOrigins: Array<Origin> = emptyOrigins,
-    val secretHeaders: Array<HttpHeaderName> = emptySecretHeaders,
+    val secretHeaders: Array<HttpHeaderName> = defaultSecretHeaders,
     val transportIsNonBlocking: Boolean = transport.isNonBlocking(),
 ) {
     private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
@@ -96,7 +96,7 @@ internal class CallPlan(
             snapshot = snapshot,
             eventSinks = eventSinks,
             allowedHeaderNames = allowedHeaderNames,
-            allowedQueryParamNames = allowedQueryParamNames,
+            allowedQueryParameterNames = allowedQueryParameterNames,
             secretHeaderNames = headerNames,
             secretQueryParamNames = queryParamNames,
             trustedOrigins = origins,
@@ -107,7 +107,7 @@ internal class CallPlan(
     companion object {
         val emptyEventSinks: Array<EventSink> = emptyArray()
         val emptyOrigins: Array<Origin> = emptyArray()
-        val emptySecretHeaders: Array<HttpHeaderName> = SecretCheck.builtInHeaders.toTypedArray()
+        val defaultSecretHeaders: Array<HttpHeaderName> = OutboundSecretFilter.builtInHeaders.toTypedArray()
     }
 }
 
@@ -127,12 +127,13 @@ internal class BuilderSnapshot(
     val redirectSlot: SlotStage?,
     val retrySlot: SlotStage?,
     val authSlot: SlotStage?,
+    val tracingSlot: SlotStage?,
     val loggingSlot: SlotStage?,
     val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: List<ContextPropagator>,
     val eventSinks: List<EventSink> = emptyList(),
     val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
-    val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
+    val allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val trustedOrigins: List<Origin> = emptyList(),
     val secretHeaders: List<HttpHeaderName> = emptyList(),
     val secretQueryParameters: List<String> = emptyList(),

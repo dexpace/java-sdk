@@ -36,12 +36,12 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
 import java.io.IOException
@@ -155,20 +155,20 @@ class LoggingTest {
             .headers(headers)
             .build()
 
-    private fun kvMap(record: FakeSlf4jLogger.Recorded): Map<String, Any?> =
+    private fun kvMap(record: RecordingSlf4jLogger.LogRecord): Map<String, Any?> =
         record.keyValues.associate { it.key to it.value }
 
     private fun eventsNamed(
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         name: String,
-    ): List<FakeSlf4jLogger.Recorded> = fake.records.filter { kvMap(it)["event"] == name }
+    ): List<RecordingSlf4jLogger.LogRecord> = fake.records.filter { kvMap(it)["event"] == name }
 
     // ---- SD-62 / OBS-45: NONE level & per-call override ----------------------------------------
 
     @Test
     fun `NONE level with no tracer emits no logs and reports stage inactive`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.NONE)
@@ -188,7 +188,7 @@ class LoggingTest {
     @Test
     fun `SD-62 deciding input - plugin at NONE still logs headers when per-call options set HEADERS`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.NONE)
@@ -228,7 +228,7 @@ class LoggingTest {
         val logging =
             Logging.builder()
                 .level(HttpLogLevel.NONE)
-                .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                 .build()
         val stage = LoggingStage(logging)
         val req = Request.builder().get().url("https://api.example/v1/items").build()
@@ -236,7 +236,7 @@ class LoggingTest {
             Call(
                 id = 1L,
                 options = RequestOptions.EMPTY,
-                clock = FixedClock(),
+                clock = ManualClock(),
                 initialRequest = req,
             )
         assertFalse(stage.isActiveFor(noneCall, null), "NONE without override or tracer must be inactive")
@@ -245,7 +245,7 @@ class LoggingTest {
             Call(
                 id = 2L,
                 options = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.HEADERS).build(),
-                clock = FixedClock(),
+                clock = ManualClock(),
                 initialRequest = req,
             )
         assertTrue(stage.isActiveFor(raisedCall, null), "per-call HEADERS override must activate stage")
@@ -254,7 +254,7 @@ class LoggingTest {
             LoggingStage(
                 Logging.builder()
                     .level(HttpLogLevel.HEADERS)
-                    .logger(ClientLogger.forTesting(FakeSlf4jLogger(threshold = Level.ERROR)))
+                    .logger(ClientLogger.forTesting(RecordingSlf4jLogger(threshold = Level.ERROR)))
                     .build(),
             )
         assertFalse(
@@ -262,8 +262,8 @@ class LoggingTest {
             "backend with INFO and WARNING off and no tracer must leave stage inactive",
         )
 
-        val tracedStage = LoggingStage(Logging.builder().level(HttpLogLevel.NONE).tracer(RecordingTracer()).build())
-        assertTrue(tracedStage.isActiveFor(noneCall, null), "configured tracer must activate stage at NONE")
+        val tracedStage = TracingStage(RecordingTracer())
+        assertTrue(tracedStage.isActiveFor(noneCall, null), "TracingStage must always be active")
     }
 
     // ---- SD-64 / OBS-46: Level precedence & narrowing ------------------------------------------
@@ -281,7 +281,7 @@ class LoggingTest {
 
     private fun testLogging(
         level: HttpLogLevel,
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
     ): Logging = Logging.builder().level(level).logger(ClientLogger.forTesting(fake)).build()
 
     @Test
@@ -302,7 +302,7 @@ class LoggingTest {
         driver: Driver,
         postReq: Request,
     ) {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val pipeline =
             HttpPipeline.builder(makeTransport(driver) { r, _ -> textResponse(r, "resp-body") })
                 .install(testLogging(HttpLogLevel.HEADERS, fake))
@@ -322,7 +322,7 @@ class LoggingTest {
         driver: Driver,
         getReq: Request,
     ) {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val pipeline =
             HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
                 .install(testLogging(HttpLogLevel.NONE, fake))
@@ -340,7 +340,7 @@ class LoggingTest {
         getReq: Request,
     ) {
         val opts = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build()
-        val fakeBody = FakeSlf4jLogger()
+        val fakeBody = RecordingSlf4jLogger()
         val bodyPipeline =
             HttpPipeline.builder(makeTransport(driver) { r, _ -> textResponse(r, "resp-body") })
                 .install(testLogging(HttpLogLevel.HEADERS, fakeBody))
@@ -352,7 +352,7 @@ class LoggingTest {
         val bodyKv = kvMap(eventsNamed(fakeBody, "http.response.body").single())
         assertEquals("resp-body", bodyKv["response.body.preview"], "options must log response body on $driver")
 
-        val fakeNone = FakeSlf4jLogger()
+        val fakeNone = RecordingSlf4jLogger()
         val nonePipeline =
             HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
                 .install(testLogging(HttpLogLevel.HEADERS, fakeNone))
@@ -371,7 +371,7 @@ class LoggingTest {
             Call(
                 id = 10L,
                 options = RequestOptions.EMPTY,
-                clock = FixedClock(),
+                clock = ManualClock(),
                 isSideCall = true,
                 initialRequest = req,
             )
@@ -384,7 +384,7 @@ class LoggingTest {
             Call(
                 id = 11L,
                 options = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build(),
-                clock = FixedClock(),
+                clock = ManualClock(),
                 isSideCall = true,
                 initialRequest = req,
             )
@@ -399,8 +399,8 @@ class LoggingTest {
     @Test
     fun `allow-listed secret header is still redacted and never logged verbatim`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
-            val apiKeyHeader = HttpHeaderName.fromString("X-Api-Key")
+            val fake = RecordingSlf4jLogger()
+            val apiKeyHeader = HttpHeaderName.of("X-Api-Key")
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.HEADERS)
@@ -428,7 +428,7 @@ class LoggingTest {
                         )
                     },
                 )
-                    .secretHeader(apiKeyHeader)
+                    .addSecretHeader(apiKeyHeader)
                     .install(logging)
                     .build()
             val req =
@@ -445,7 +445,7 @@ class LoggingTest {
         }
 
     private fun assertSecretHeadersRedacted(
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         driver: Driver,
     ) {
         val reqKv = kvMap(eventsNamed(fake, "http.request").single())
@@ -466,13 +466,13 @@ class LoggingTest {
     }
 
     @Test
-    fun `redactedHeaderNamesLogged false omits non-allowed and secret headers`() =
+    fun `logRedactedHeaderNames false omits non-allowed and secret headers`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.HEADERS)
-                    .redactedHeaderNamesLogged(false)
+                    .logRedactedHeaderNames(false)
                     .logger(ClientLogger.forTesting(fake))
                     .build()
             val pipeline =
@@ -511,11 +511,11 @@ class LoggingTest {
     @Test
     fun `allow-listed secret query parameter is redacted across case and percent-encoded variants`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.HEADERS)
-                    .allowedQueryParamNames(setOf("api_key", "safe"))
+                    .allowedQueryParameterNames(setOf("api_key", "safe"))
                     .logger(ClientLogger.forTesting(fake))
                     .build()
             val capturedEvents = CopyOnWriteArrayList<AttemptFinished>()
@@ -526,9 +526,9 @@ class LoggingTest {
                         simpleResponse(req, headers = Headers.builder().add(HttpHeaderName.LOCATION, locUrl).build())
                     },
                 )
-                    .secretQueryParameter("api_key")
+                    .addSecretQueryParameter("api_key")
                     .install(logging)
-                    .eventSink(recordingEventSink(CoreEvents.ATTEMPT_FINISHED, capturedEvents))
+                    .addEventSink(recordingEventSink(CoreEvents.ATTEMPT_FINISHED, capturedEvents))
                     .build()
             val req =
                 Request.builder()
@@ -550,12 +550,12 @@ class LoggingTest {
     @Test
     fun `URL userinfo with one and two at-signs and Location header are redacted on both events`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.HEADERS)
                     .allowedHeaderNames(setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION))
-                    .allowedQueryParamNames(setOf("page"))
+                    .allowedQueryParameterNames(setOf("page"))
                     .logger(ClientLogger.forTesting(fake))
                     .build()
             val pipeline =
@@ -595,7 +595,7 @@ class LoggingTest {
     private fun assertRedactedUserinfoEvents(
         driver: Driver,
         pipeline: HttpPipeline,
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         rawUrl: String,
         expectedUrl: String,
     ) {
@@ -609,8 +609,8 @@ class LoggingTest {
     @Test
     fun `each record's message names the method, redacted URL, status and duration and nothing else`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
-            val clock = FixedClock()
+            val fake = RecordingSlf4jLogger()
+            val clock = ManualClock()
             val pipeline =
                 HttpPipeline.builder(
                     makeTransport(driver) { req, _ ->
@@ -647,16 +647,16 @@ class LoggingTest {
     @Test
     fun `NONE level with tracer emits no log events while starting and ending call and attempt spans`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val tracer = RecordingTracer()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.NONE)
-                    .tracer(tracer)
                     .logger(ClientLogger.forTesting(fake))
                     .build()
             val pipeline =
                 HttpPipeline.builder(makeTransport(driver) { req, _ -> simpleResponse(req, Status.OK) })
+                    .install(Tracing.create(tracer))
                     .install(logging)
                     .build()
 
@@ -679,9 +679,9 @@ class LoggingTest {
                 callSpan.initialAttributes.isEmpty(),
                 "call span must omit http.request.method for INTERNAL kind",
             )
-            assertTrue(callSpan.ended)
+            assertTrue(callSpan.isEnded)
             assertNull(callSpan.errorType)
-            assertNull(callSpan.endedThrowable)
+            assertNull(callSpan.endError)
 
             assertSame(callSpan, attemptSpan.parentAtStart, "attempt span must be child of call span on $driver")
             assertEquals("GET", attemptSpan.name)
@@ -695,9 +695,9 @@ class LoggingTest {
             assertEquals(1, attemptSpan.initialAttributes["attempt"])
             assertEquals(0, attemptSpan.initialAttributes["hop"])
             assertEquals(200, attemptSpan.attributes["http.response.status_code"])
-            assertTrue(attemptSpan.ended)
+            assertTrue(attemptSpan.isEnded)
             assertNull(attemptSpan.errorType)
-            assertNull(attemptSpan.endedThrowable)
+            assertNull(attemptSpan.endError)
         }
 
     @Test
@@ -707,7 +707,7 @@ class LoggingTest {
                 val tracer = RecordingTracer()
                 val pipeline =
                     HttpPipeline.builder(makeTransport(driver) { req, _ -> simpleResponse(req, errorStatus) })
-                        .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                        .install(Tracing.create(tracer))
                         .build()
 
                 val req =
@@ -721,21 +721,21 @@ class LoggingTest {
                 val attemptSpan = tracer.spans[1]
                 assertEquals("HTTP POST", callSpan.name)
                 assertEquals(errorStatus.code.toString(), callSpan.errorType)
-                assertTrue(callSpan.ended)
+                assertTrue(callSpan.isEnded)
 
                 assertEquals("POST", attemptSpan.name)
                 assertEquals(443, attemptSpan.initialAttributes["server.port"])
                 assertEquals(errorStatus.code, attemptSpan.attributes["http.response.status_code"])
                 assertEquals(errorStatus.code.toString(), attemptSpan.errorType)
-                assertTrue(attemptSpan.ended)
+                assertTrue(attemptSpan.isEnded)
             }
         }
 
     @Test
     fun `downstream IOException logs WARN http_response and ends both spans with error`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
-            val clock = FixedClock()
+            val fake = RecordingSlf4jLogger()
+            val clock = ManualClock()
             val tracer = RecordingTracer()
             val boom = IOException("connection reset")
             val pipeline =
@@ -747,10 +747,10 @@ class LoggingTest {
                 )
                     .remove(Retry.ID)
                     .clock(clock)
+                    .install(Tracing.create(tracer))
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.HEADERS)
-                            .tracer(tracer)
                             .logger(ClientLogger.forTesting(fake))
                             .build(),
                     )
@@ -772,12 +772,12 @@ class LoggingTest {
 
             val callSpan = tracer.spans[0]
             val attemptSpan = tracer.spans[1]
-            assertTrue(callSpan.ended)
+            assertTrue(callSpan.isEnded)
             assertEquals(expectedType, callSpan.errorType)
-            assertSame(thrown, callSpan.endedThrowable)
-            assertTrue(attemptSpan.ended)
+            assertSame(thrown, callSpan.endError)
+            assertTrue(attemptSpan.isEnded)
             assertEquals(expectedType, attemptSpan.errorType)
-            assertSame(thrown, attemptSpan.endedThrowable)
+            assertSame(thrown, attemptSpan.endError)
         }
 
     @Test
@@ -787,7 +787,7 @@ class LoggingTest {
             val boom = IllegalStateException("unexpected bug")
             val pipeline =
                 HttpPipeline.builder(makeTransport(driver) { _, _ -> throw boom })
-                    .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                    .install(Tracing.create(tracer))
                     .build()
 
             val req = Request.builder().get().url("https://api.example/v1/items").build()
@@ -795,10 +795,10 @@ class LoggingTest {
             assertSame(boom, thrown)
 
             assertEquals(2, tracer.spans.size)
-            assertTrue(tracer.spans[0].ended)
-            assertTrue(tracer.spans[1].ended)
+            assertTrue(tracer.spans[0].isEnded)
+            assertTrue(tracer.spans[1].isEnded)
             assertEquals(IllegalStateException::class.java.name, tracer.spans[1].errorType)
-            assertSame(boom, tracer.spans[1].endedThrowable)
+            assertSame(boom, tracer.spans[1].endError)
         }
 
     // ---- OBS-20 / OBS-30: Failure containment & throwing tracer --------------------------------
@@ -816,7 +816,8 @@ class LoggingTest {
                 }
             val pipeline =
                 HttpPipeline.builder(makeTransport(driver) { req, _ -> simpleResponse(req) })
-                    .install(Logging.builder().level(HttpLogLevel.HEADERS).tracer(throwingTracer).build())
+                    .install(Tracing.create(throwingTracer))
+                    .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                     .build()
 
             val req = Request.builder().get().url("https://api.example/v1/items").build()
@@ -836,9 +837,8 @@ class LoggingTest {
                     makeTransport(driver) { req, _ ->
                         Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
                     }
-                val logging =
-                    Logging.builder().level(HttpLogLevel.NONE).tracer(throwingSpanTracer(failingCallback, boom)).build()
-                val pipeline = HttpPipeline.builder(transport).install(logging).build()
+                val tracing = Tracing.create(throwingSpanTracer(failingCallback, boom))
+                val pipeline = HttpPipeline.builder(transport).install(tracing).build()
 
                 val req = Request.builder().get().url("https://api.example/v1/items").build()
                 val thrown = assertFailsWith<IllegalStateException> { execute(driver, pipeline, req) }
@@ -889,7 +889,7 @@ class LoggingTest {
     @Test
     fun `failing logger does not break the request and emits best-effort diagnostic`() =
         runBothDrivers { driver ->
-            val inner = FakeSlf4jLogger()
+            val inner = RecordingSlf4jLogger()
             val throwingOnInfo =
                 object : org.slf4j.Logger by inner {
                     override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
@@ -924,7 +924,7 @@ class LoggingTest {
 
     @Test
     fun `DEFAULT_ALLOWED_HEADERS is the unmodifiable default a caller can add a name to`() {
-        val requestId = HttpHeaderName.fromString("X-Vendor-Request-Id")
+        val requestId = HttpHeaderName.of("X-Vendor-Request-Id")
 
         assertEquals(Logging.DEFAULT_ALLOWED_HEADERS, Logging.builder().build().allowedHeaderNames)
         assertFailsWith<UnsupportedOperationException> {
@@ -942,30 +942,30 @@ class LoggingTest {
             Logging.builder()
                 .level(HttpLogLevel.HEADERS)
                 .allowedHeaderNames(headers)
-                .allowedQueryParamNames(queryParams)
-                .redactedHeaderNamesLogged(false)
+                .allowedQueryParameterNames(queryParams)
+                .logRedactedHeaderNames(false)
                 .bodyPreviewMaxBytes(1024)
-                .readAheadPreview(true)
+                .enableReadAheadPreview(true)
                 .build()
 
         headers.add(HttpHeaderName.ACCEPT)
         queryParams.add("extra")
 
         assertEquals(setOf(HttpHeaderName.CONTENT_TYPE), original.allowedHeaderNames)
-        assertEquals(setOf("page"), original.allowedQueryParamNames)
+        assertEquals(setOf("page"), original.allowedQueryParameterNames)
         assertFailsWith<UnsupportedOperationException> {
             (original.allowedHeaderNames as MutableSet<HttpHeaderName>).add(HttpHeaderName.HOST)
         }
         assertFailsWith<UnsupportedOperationException> {
-            (original.allowedQueryParamNames as MutableSet<String>).add("mutated")
+            (original.allowedQueryParameterNames as MutableSet<String>).add("mutated")
         }
 
         val derived = original.newBuilder().level(HttpLogLevel.BODY_AND_HEADERS).build()
         assertEquals(HttpLogLevel.HEADERS, original.level)
         assertEquals(HttpLogLevel.BODY_AND_HEADERS, derived.level)
         assertEquals(1024, derived.bodyPreviewMaxBytes)
-        assertTrue(derived.readAheadPreview)
-        assertFalse(derived.redactedHeaderNamesLogged)
+        assertTrue(derived.enableReadAheadPreview)
+        assertFalse(derived.logRedactedHeaderNames)
 
         val negativePreview = Logging.builder().bodyPreviewMaxBytes(-1)
         assertFailsWith<IllegalArgumentException> { negativePreview.build() }
@@ -983,28 +983,28 @@ class LoggingTest {
         // default and differs (PIPE-49): a dropped tracer silently ends call spans, and a dropped
         // logger silently moves the logs to the default backend.
         val tracer = RecordingTracer()
-        val logger = ClientLogger.forTesting(FakeSlf4jLogger())
+        val logger = ClientLogger.forTesting(RecordingSlf4jLogger())
         val original =
             Logging.builder()
                 .level(HttpLogLevel.HEADERS)
                 .allowedHeaderNames(setOf(HttpHeaderName.CONTENT_TYPE))
-                .allowedQueryParamNames(setOf("page"))
-                .redactedHeaderNamesLogged(false)
-                .tracer(tracer)
+                .allowedQueryParameterNames(setOf("page"))
+                .logRedactedHeaderNames(false)
                 .bodyPreviewMaxBytes(1024)
-                .readAheadPreview(true)
+                .enableReadAheadPreview(true)
                 .logger(logger)
                 .build()
 
         val derived = original.newBuilder().build()
+        val derivedTracing = Tracing.create(tracer).newBuilder().build()
 
         assertEquals(HttpLogLevel.HEADERS, derived.level)
         assertEquals(setOf(HttpHeaderName.CONTENT_TYPE), derived.allowedHeaderNames)
-        assertEquals(setOf("page"), derived.allowedQueryParamNames)
-        assertFalse(derived.redactedHeaderNamesLogged)
-        assertSame(tracer, derived.tracer)
+        assertEquals(setOf("page"), derived.allowedQueryParameterNames)
+        assertFalse(derived.logRedactedHeaderNames)
+        assertSame(tracer, derivedTracing.tracer)
         assertEquals(1024, derived.bodyPreviewMaxBytes)
-        assertTrue(derived.readAheadPreview)
+        assertTrue(derived.enableReadAheadPreview)
         assertSame(logger, derived.effectiveLogger())
     }
 
@@ -1017,8 +1017,8 @@ class LoggingTest {
         ): Configuration {
             val builder =
                 Configuration.builder()
-                    .envSource(Function { env[it] })
-                    .propsSource(Function { props[it] })
+                    .environmentSource(Function { env[it] })
+                    .propertySource(Function { props[it] })
             for ((k, v) in overrides) {
                 builder.put(k, v)
             }
@@ -1078,7 +1078,7 @@ class LoggingTest {
         driver: Driver,
         readAhead: Boolean,
     ) {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val releaseEvent2 = CountDownLatch(1)
         val sseSource = withheldEventTwoSource(releaseEvent2)
         val sseMedia = MediaType.parse("text/event-stream; charset=utf-8")
@@ -1097,7 +1097,7 @@ class LoggingTest {
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.BODY_AND_HEADERS)
-                        .readAheadPreview(readAhead)
+                        .enableReadAheadPreview(readAhead)
                         .logger(ClientLogger.forTesting(fake))
                         .build(),
                 )
@@ -1153,9 +1153,9 @@ class LoggingTest {
         }
 
     @Test
-    fun `readAheadPreview on previews short known-length body via peek before returning`() =
+    fun `enableReadAheadPreview on previews short known-length body via peek before returning`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val pipeline =
                 HttpPipeline.builder(
                     makeTransport(driver) { req, _ ->
@@ -1171,7 +1171,7 @@ class LoggingTest {
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)
                             .bodyPreviewMaxBytes(8)
-                            .readAheadPreview(true)
+                            .enableReadAheadPreview(true)
                             .logger(ClientLogger.forTesting(fake))
                             .build(),
                     )
@@ -1187,9 +1187,9 @@ class LoggingTest {
         }
 
     @Test
-    fun `failing readAheadPreview peek closes original response body exactly once and logs failure`() =
+    fun `failing enableReadAheadPreview peek closes original response body exactly once and logs failure`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val tracer = RecordingTracer()
             val closeCalls = AtomicInteger(0)
             val boom = IOException("peek read failed")
@@ -1220,12 +1220,12 @@ class LoggingTest {
                     },
                 )
                     .remove(Retry.ID)
+                    .install(Tracing.create(tracer))
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)
                             .bodyPreviewMaxBytes(8)
-                            .readAheadPreview(true)
-                            .tracer(tracer)
+                            .enableReadAheadPreview(true)
                             .logger(ClientLogger.forTesting(fake))
                             .build(),
                     )
@@ -1240,15 +1240,15 @@ class LoggingTest {
             val failureRecord = eventsNamed(fake, "http.response").single()
             assertEquals(Level.WARN, failureRecord.level)
             assertEquals(IOException::class.java.name, kvMap(failureRecord)["error.type"])
-            assertTrue(tracer.spans[1].ended, "attempt span must end on peek failure")
+            assertTrue(tracer.spans[1].isEnded, "attempt span must end on peek failure")
         }
 
     @Test
-    fun `readAheadPreview on skips unknown-length and over-cap bodies before returning`() =
+    fun `enableReadAheadPreview on skips unknown-length and over-cap bodies before returning`() =
         runBothDrivers { driver ->
             val cap = 8
             for (declaredLength in listOf(-1L, (cap + 1).toLong())) {
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 val readsBeforeReturn = AtomicInteger(0)
                 val payload = "0123456789".toByteArray()
                 val countingSource = countingByteSource(payload, readsBeforeReturn)
@@ -1273,7 +1273,7 @@ class LoggingTest {
                             Logging.builder()
                                 .level(HttpLogLevel.BODY_AND_HEADERS)
                                 .bodyPreviewMaxBytes(cap)
-                                .readAheadPreview(true)
+                                .enableReadAheadPreview(true)
                                 .logger(ClientLogger.forTesting(fake))
                                 .build(),
                         )
@@ -1302,7 +1302,7 @@ class LoggingTest {
             try {
                 Files.write(tmp, "file-payload-exceeds-cap".toByteArray())
                 val fileBody = FileRequestBody(tmp, MediaType.parse("text/plain"))
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 var seenBody: RequestBody? = null
                 val pipeline =
                     HttpPipeline.builder(
@@ -1340,7 +1340,7 @@ class LoggingTest {
             for (len in listOf(cap - 1, cap, cap + 1)) {
                 val payload = "r".repeat(len)
                 val body = RequestBody.create(payload, MediaType.parse("text/plain"))
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 var seenBody: RequestBody? = null
                 val pipeline =
                     HttpPipeline.builder(
@@ -1404,7 +1404,7 @@ class LoggingTest {
 
     private fun bodyLoggingPipeline(
         transport: HttpTransport,
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         cap: Int,
     ): HttpPipeline =
         HttpPipeline.builder(transport)
@@ -1424,7 +1424,7 @@ class LoggingTest {
             for (declaredLength in listOf(8_000L, -1L)) {
                 for (wrap in wraps) {
                     val body = ChunkedBody(chunks = 1_000, declaredLength = declaredLength, wrap = wrap)
-                    val fake = FakeSlf4jLogger()
+                    val fake = RecordingSlf4jLogger()
                     val producedBeforeSend = AtomicInteger(-1)
                     val transport =
                         makeTransport(driver) { req, _ ->
@@ -1454,7 +1454,7 @@ class LoggingTest {
                     declaredLength = 8L,
                     beforeChunk = { if (failing.getAndSet(false)) throw IOException("body") },
                 )
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val sent = AtomicInteger()
             val transport =
                 makeTransport(driver) { req, _ ->
@@ -1485,7 +1485,7 @@ class LoggingTest {
                     }
                 },
             )
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val transport = FakeHttpTransport().respond { req, _ -> simpleResponse(req) }
         val pool = Executors.newSingleThreadExecutor()
         try {
@@ -1495,7 +1495,7 @@ class LoggingTest {
             future.cancel(true)
             assertTrue(interrupted.await(FAILSAFE_SECONDS / 2, TimeUnit.SECONDS), "the cancel must reach the body")
             assertFalse(pool.submit<Boolean> { Thread.currentThread().isInterrupted }.get())
-            assertEquals(0, transport.callCount)
+            assertEquals(0, transport.requestCount)
             assertTrue(fake.records.isEmpty(), "a cancelled preview is no instrumentation failure: ${fake.records}")
         } finally {
             pool.shutdownNow()
@@ -1506,7 +1506,7 @@ class LoggingTest {
     fun `one-shot request body is written once and still logged if transport calls toReplayable`() =
         runBothDrivers { driver ->
             for (callToReplayable in listOf(false, true)) {
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 val writeCalls = AtomicInteger(0)
                 val payload = "one-shot-body-data".toByteArray()
                 val oneShot =
@@ -1556,7 +1556,7 @@ class LoggingTest {
     @Test
     fun `superseded response logs http_response_body before original body is closed`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val timeline = CopyOnWriteArrayList<String>()
             val bodyWithHook =
                 object : ResponseBody() {
@@ -1627,7 +1627,7 @@ class LoggingTest {
                     ),
                 )
             for ((bytes, mediaType, expectedPreview) in cases) {
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 val pipeline =
                     HttpPipeline.builder(
                         makeTransport(driver) { req, _ ->
@@ -1663,7 +1663,7 @@ class LoggingTest {
     @Test
     fun `a body without a final newline is read by lines to its end under body logging`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val source = chunkedSource("{\"n\":1}\n", "{\"n\":2}")
             val pipeline = bodyLoggingPipeline(driver, fake, source, -1L)
 
@@ -1678,7 +1678,7 @@ class LoggingTest {
         }
 
     private fun assertPartialReadLogsObservedBytes(driver: Driver) {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val chunked = chunkedSource("abcd", "efghij")
         val pipeline = bodyLoggingPipeline(driver, fake, chunked, 10L)
         val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/part").build())
@@ -1690,7 +1690,7 @@ class LoggingTest {
     }
 
     private fun assertMidReadErrorLogsObservedBytes(driver: Driver) {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val boom = IOException("mid-read-err")
         val errSource = failingAfterChunkSource("ok-", boom)
         val pipeline = bodyLoggingPipeline(driver, fake, errSource, -1L)
@@ -1708,7 +1708,7 @@ class LoggingTest {
 
     private fun bodyLoggingPipeline(
         driver: Driver,
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         source: Source,
         contentLength: Long,
     ): HttpPipeline =
@@ -1801,7 +1801,7 @@ class LoggingTest {
     @Test
     fun `Logging over retried 503 then 200 opens one call span and two attempt spans and leaks no secrets`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val tracer = RecordingTracer()
             val step = AtomicInteger(0)
             val transport =
@@ -1820,22 +1820,22 @@ class LoggingTest {
                         )
                         .build()
                 }
-            val xKey = HttpHeaderName.fromString("X-Api-Key")
+            val xKey = HttpHeaderName.of("X-Api-Key")
             val auth =
                 Auth.builder()
-                    .authenticator(org.dexpace.sdk.core.auth.ApiKeyAuthenticator.header("k", xKey, "SECRET_LOG_KEY"))
+                    .addAuthenticator(org.dexpace.sdk.core.auth.ApiKeyAuthenticator.header("k", xKey, "SECRET_LOG_KEY"))
                     .defaultSecurity(org.dexpace.sdk.core.auth.SecurityRequirement.of("k"))
                     .build()
             val logging =
                 Logging.builder()
                     .level(HttpLogLevel.BODY_AND_HEADERS)
                     .logger(ClientLogger.forTesting(fake))
-                    .tracer(tracer)
                     .build()
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build())
                     .install(auth)
+                    .install(Tracing.create(tracer))
                     .install(logging)
                     .build()
             val req = Request.builder().get().url("https://api.example/orders?token=SECRET_LOG_Q").build()
@@ -1849,7 +1849,7 @@ class LoggingTest {
 
     private fun assertRetriedLoggingAndSpans(
         driver: Driver,
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         tracer: RecordingTracer,
     ) {
         assertEquals(3, tracer.spans.size, "expected 1 call span + 2 attempt spans (OBS-44) on $driver")
@@ -1881,7 +1881,7 @@ class LoggingTest {
             val tracer = RecordingTracer()
             val pipeline =
                 HttpPipeline.builder(makeTransport(driver) { req, _ -> simpleResponse(req) })
-                    .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                    .install(Tracing.create(tracer))
                     .build()
 
             val req = Request.builder().get().url("https://[::1]:8443/v1/items").build()
@@ -1894,34 +1894,33 @@ class LoggingTest {
         }
 
     @Test
-    fun `Logging Builder tracer accepts null to disable tracing when deriving via newBuilder`() {
+    fun `removing Tracing plugin on derived pipeline disables call and attempt spans`() {
         val tracer = RecordingTracer()
-        val withTracer = Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build()
-        val withoutTracer = withTracer.newBuilder().tracer(null).build()
-        val pipeline =
+        val base =
             HttpPipeline.builder(makeTransport(Driver.SYNC) { req, _ -> simpleResponse(req) })
-                .install(withoutTracer)
+                .install(Tracing.create(tracer))
                 .build()
+        val pipeline = base.newBuilder().remove(Tracing.ID).build()
 
         pipeline.send(Request.builder().get().url("https://api.example/items").build()).close()
 
-        assertTrue(tracer.spans.isEmpty(), "clearing tracer with null must disable call and attempt spans")
+        assertTrue(tracer.spans.isEmpty(), "removing Tracing must disable call and attempt spans")
     }
 
     @Test
     fun `nested asTransport pipeline redacts outer custom secret headers and query params in inner logs and spans`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val tracer = RecordingTracer()
-        val outerSecretHeader = HttpHeaderName.fromString("X-Outer-Secret")
+        val outerSecretHeader = HttpHeaderName.of("X-Outer-Secret")
         val innerTransport =
             makeTransport(Driver.SYNC) { req, _ ->
                 Response.builder()
                     .request(req)
                     .status(Status.OK)
                     .protocol(Protocol.HTTP_1_1)
-                    .addHeader(outerSecretHeader.caseSensitiveName, "OUTER_RESP_HDR_SECRET")
+                    .addHeader(outerSecretHeader.rawName, "OUTER_RESP_HDR_SECRET")
                     .addHeader(
-                        HttpHeaderName.LOCATION.caseSensitiveName,
+                        HttpHeaderName.LOCATION.rawName,
                         "https://api.example/next?outer_tok=OUTER_LOC_SECRET&ok=1",
                     )
                     .build()
@@ -1930,20 +1929,20 @@ class LoggingTest {
             HttpPipeline.builder(innerTransport)
                 .remove(Retry.ID)
                 .remove(Redirect.ID)
+                .install(Tracing.create(tracer))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
                         .allowedHeaderNames(setOf(outerSecretHeader, HttpHeaderName.LOCATION))
-                        .allowedQueryParamNames(setOf("outer_tok", "ok"))
-                        .tracer(tracer)
+                        .allowedQueryParameterNames(setOf("outer_tok", "ok"))
                         .logger(ClientLogger.forTesting(fake))
                         .build(),
                 )
                 .build()
         val outerPipeline =
             HttpPipeline.builder(innerPipeline.asTransport())
-                .secretHeader(outerSecretHeader)
-                .secretQueryParameter("outer_tok")
+                .addSecretHeader(outerSecretHeader)
+                .addSecretQueryParameter("outer_tok")
                 .build()
 
         val req =
@@ -1971,7 +1970,7 @@ class LoggingTest {
     @Test
     fun `VirtualMachineError thrown by logger propagates out of request and diagnostic emission`() {
         val oom = OutOfMemoryError("simulated logger OOM")
-        val delegate = FakeSlf4jLogger()
+        val delegate = RecordingSlf4jLogger()
         val throwingSlf4j =
             object : org.slf4j.Logger by delegate {
                 override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder = throw oom
@@ -2009,7 +2008,7 @@ class LoggingTest {
     @Test
     fun `OBS-44 records http response status code on attempt span before preview capture can fail`() =
         runBothDrivers { driver ->
-            val fake = FakeSlf4jLogger()
+            val fake = RecordingSlf4jLogger()
             val tracer = RecordingTracer()
             val boom = IOException("peek stream failure")
             val failingBody =
@@ -2038,12 +2037,12 @@ class LoggingTest {
                     },
                 )
                     .remove(Retry.ID)
+                    .install(Tracing.create(tracer))
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)
                             .bodyPreviewMaxBytes(8)
-                            .readAheadPreview(true)
-                            .tracer(tracer)
+                            .enableReadAheadPreview(true)
                             .logger(ClientLogger.forTesting(fake))
                             .build(),
                     )
@@ -2057,14 +2056,14 @@ class LoggingTest {
             val attemptSpan = tracer.spans[1]
             assertEquals(503, attemptSpan.attributes["http.response.status_code"])
             assertEquals(IOException::class.java.name, attemptSpan.errorType)
-            assertTrue(attemptSpan.ended, "attempt span must end when preview capture throws")
+            assertTrue(attemptSpan.isEnded, "attempt span must end when preview capture throws")
         }
 
     @Test
-    fun `OBS-36 readAheadPreview marks truncated when stream exceeds under-reported contentLength`() =
+    fun `OBS-36 enableReadAheadPreview marks truncated when stream exceeds under-reported contentLength`() =
         runBothDrivers { driver ->
             for ((cap, declared, payload) in listOf(Triple(8, 4L, "0123456789ab"), Triple(0, 0L, "hello"))) {
-                val fake = FakeSlf4jLogger()
+                val fake = RecordingSlf4jLogger()
                 val pipeline =
                     HttpPipeline.builder(
                         makeTransport(driver) { req, _ ->
@@ -2086,7 +2085,7 @@ class LoggingTest {
                             Logging.builder()
                                 .level(HttpLogLevel.BODY_AND_HEADERS)
                                 .bodyPreviewMaxBytes(cap)
-                                .readAheadPreview(true)
+                                .enableReadAheadPreview(true)
                                 .logger(ClientLogger.forTesting(fake))
                                 .build(),
                         )
@@ -2103,14 +2102,14 @@ class LoggingTest {
 
     @Test
     fun `OBS-20 throwing Clock monotonic during success and failure logging never fails call or leaks span`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val tracer = RecordingTracer()
         val failMonotonic = AtomicBoolean(false)
         val flakyClock =
             object : org.dexpace.sdk.core.config.Clock {
                 override fun now(): java.time.Instant = java.time.Instant.EPOCH
 
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     if (failMonotonic.get()) {
                         error("clock boom")
                     }
@@ -2133,10 +2132,10 @@ class LoggingTest {
             )
                 .remove(Retry.ID)
                 .clock(flakyClock)
+                .install(Tracing.create(tracer))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
-                        .tracer(tracer)
                         .logger(ClientLogger.forTesting(fake))
                         .build(),
                 )
@@ -2146,7 +2145,7 @@ class LoggingTest {
         pipeline.send(Request.builder().get().url("https://api.example/ok").build()).use {
             assertEquals(Status.OK, it.status)
         }
-        assertTrue(tracer.spans[1].ended, "attempt span must end cleanly when response clock throws")
+        assertTrue(tracer.spans[1].isEnded, "attempt span must end cleanly when response clock throws")
         val diagnostic = eventsNamed(fake, "http.instrumentation.emit_response_failed").single()
         assertEquals("HTTP logging failed (response_event)", diagnostic.message)
 
@@ -2157,14 +2156,14 @@ class LoggingTest {
                 pipeline.send(Request.builder().get().url("https://api.example/fail").build())
             }
         assertSame(transportBoom, thrown.cause)
-        assertTrue(tracer.spans[3].ended, "attempt span must end cleanly when failure clock throws")
+        assertTrue(tracer.spans[3].isEnded, "attempt span must end cleanly when failure clock throws")
         assertTrue(eventsNamed(fake, "http.instrumentation.emit_failure_failed").isNotEmpty())
     }
 
     @Test
     fun `OBS-20 throwing logger VME during failure logging still ends attempt span`() {
         val oom = OutOfMemoryError("logger failure OOM")
-        val delegate = FakeSlf4jLogger()
+        val delegate = RecordingSlf4jLogger()
         val throwingOnWarn =
             object : org.slf4j.Logger by delegate {
                 override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
@@ -2178,10 +2177,10 @@ class LoggingTest {
         val pipeline =
             HttpPipeline.builder(FakeHttpTransport().respond { _, _ -> throw IOException("net down") })
                 .remove(Retry.ID)
+                .install(Tracing.create(tracer))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
-                        .tracer(tracer)
                         .logger(ClientLogger.forTesting(throwingOnWarn))
                         .build(),
                 )
@@ -2192,7 +2191,7 @@ class LoggingTest {
                 pipeline.send(Request.builder().get().url("https://api.example/vme-fail").build())
             }
         assertSame(oom, thrown)
-        assertTrue(tracer.spans[1].ended, "attempt span must still end in finally when failure logger throws VME")
+        assertTrue(tracer.spans[1].isEnded, "attempt span must still end in finally when failure logger throws VME")
     }
 
     @Test
@@ -2234,8 +2233,8 @@ class LoggingTest {
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.BODY_AND_HEADERS)
-                        .readAheadPreview(true)
-                        .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                        .enableReadAheadPreview(true)
+                        .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                         .build(),
                 )
                 .build()
@@ -2272,7 +2271,7 @@ class LoggingTest {
                     },
                 )
                     .executor(exec)
-                    .propagate(propagator)
+                    .addContextPropagator(propagator)
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)
@@ -2321,7 +2320,7 @@ class LoggingTest {
         observedCustom: MutableList<String?>,
         observedMdc: MutableList<String?>,
     ): org.slf4j.Logger {
-        val base = FakeSlf4jLogger()
+        val base = RecordingSlf4jLogger()
         return object : org.slf4j.Logger by base {
             override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
                 observedCustom.add(customCtx.get())
@@ -2409,11 +2408,11 @@ class LoggingTest {
                 },
             )
                 .remove(Retry.ID)
+                .install(Tracing.create(failingTracer))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
-                        .tracer(failingTracer)
-                        .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                        .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
                         .build(),
                 )
                 .build()
@@ -2424,7 +2423,7 @@ class LoggingTest {
 
     @Test
     fun `RequestBodyPreview under async ambient thread interrupt logs diagnostic instead of failing call`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val failFirstWrite = AtomicBoolean(true)
         val body =
             object : RequestBody() {
@@ -2487,11 +2486,11 @@ class LoggingTest {
         assertSame(defaultAllowed, Logging.builder().level(HttpLogLevel.HEADERS).build().allowedQueryParamLowerNames)
         assertSame(
             defaultAllowed,
-            Logging.builder().level(HttpLogLevel.HEADERS).allowedQueryParamNames(setOf("API-VERSION")).build()
+            Logging.builder().level(HttpLogLevel.HEADERS).allowedQueryParameterNames(setOf("API-VERSION")).build()
                 .allowedQueryParamLowerNames,
         )
 
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val pipeline =
             HttpPipeline.builder(
                 FakeHttpTransport().respond { req, _ ->
@@ -2505,12 +2504,12 @@ class LoggingTest {
                         .build()
                 },
             )
-                .secretQueryParameter("secret_key")
+                .addSecretQueryParameter("secret_key")
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
                         .allowedHeaderNames(setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION))
-                        .allowedQueryParamNames(setOf("Page", "Secret_Key"))
+                        .allowedQueryParameterNames(setOf("Page", "Secret_Key"))
                         .logger(ClientLogger.forTesting(fake))
                         .build(),
                 )

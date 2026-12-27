@@ -312,14 +312,14 @@ public class AttemptFinished private constructor(
  * @property callId Unique identifier of the call.
  * @property reason Machine-readable reason the previous attempt is being retried.
  * @property delay Delay scheduled before the next attempt begins.
- * @property isRetryAfterUsed `true` when the delay came from a `Retry-After` response header.
+ * @property isServerDirected `true` when the delay came from a `Retry-After` response header.
  * @property nextAttempt One-based index of the upcoming attempt.
  */
 public class RetryScheduled private constructor(
     public val callId: Long,
     public val reason: String,
     public val delay: Duration,
-    public val isRetryAfterUsed: Boolean,
+    public val isServerDirected: Boolean,
     public val nextAttempt: Int,
 ) {
     override fun equals(other: Any?): Boolean =
@@ -329,15 +329,15 @@ public class RetryScheduled private constructor(
                     callId == other.callId &&
                     reason == other.reason &&
                     delay == other.delay &&
-                    isRetryAfterUsed == other.isRetryAfterUsed &&
+                    isServerDirected == other.isServerDirected &&
                     nextAttempt == other.nextAttempt
             )
 
-    override fun hashCode(): Int = Objects.hash(callId, reason, delay, isRetryAfterUsed, nextAttempt)
+    override fun hashCode(): Int = Objects.hash(callId, reason, delay, isServerDirected, nextAttempt)
 
     override fun toString(): String =
         "RetryScheduled(callId=$callId, reason=$reason, delay=$delay, " +
-            "isRetryAfterUsed=$isRetryAfterUsed, nextAttempt=$nextAttempt)"
+            "isServerDirected=$isServerDirected, nextAttempt=$nextAttempt)"
 
     internal companion object {
         @JvmSynthetic
@@ -345,16 +345,16 @@ public class RetryScheduled private constructor(
             callId: Long,
             reason: String,
             delay: Duration,
-            isRetryAfterUsed: Boolean,
+            isServerDirected: Boolean,
             nextAttempt: Int,
-        ): RetryScheduled = RetryScheduled(callId, reason, delay, isRetryAfterUsed, nextAttempt)
+        ): RetryScheduled = RetryScheduled(callId, reason, delay, isServerDirected, nextAttempt)
     }
 }
 
 /**
  * Payload for [CoreEvents.REDIRECT_FOLLOWED] (SD-70, EVT-4, REDIR-30).
  *
- * [from] and [to] are redacted URLs; [removedHeaders] is an unmodifiable copy (EVT-6).
+ * [from] and [to] are redacted URLs; [removedHeaderNames] is an unmodifiable copy (EVT-6).
  *
  * @property callId Unique identifier of the call.
  * @property from Redacted source URL that returned the redirect response.
@@ -364,43 +364,43 @@ public class RetryScheduled private constructor(
  */
 public class RedirectFollowed private constructor(
     public val callId: Long,
-    public val from: String,
-    public val to: String,
+    public val fromUrl: String,
+    public val toUrl: String,
     public val status: Int,
     public val isCrossOrigin: Boolean,
-    removedHeaders: Set<String>,
+    removedHeaderNames: Set<String>,
 ) {
     /** Unmodifiable set of header names removed before following the redirect. */
-    public val removedHeaders: Set<String> = unmodifiableCopy(removedHeaders)
+    public val removedHeaderNames: Set<String> = unmodifiableCopy(removedHeaderNames)
 
     override fun equals(other: Any?): Boolean =
         this === other ||
             (
                 other is RedirectFollowed &&
                     callId == other.callId &&
-                    from == other.from &&
-                    to == other.to &&
+                    fromUrl == other.fromUrl &&
+                    toUrl == other.toUrl &&
                     status == other.status &&
                     isCrossOrigin == other.isCrossOrigin &&
-                    removedHeaders == other.removedHeaders
+                    removedHeaderNames == other.removedHeaderNames
             )
 
-    override fun hashCode(): Int = Objects.hash(callId, from, to, status, isCrossOrigin, removedHeaders)
+    override fun hashCode(): Int = Objects.hash(callId, fromUrl, toUrl, status, isCrossOrigin, removedHeaderNames)
 
     override fun toString(): String =
-        "RedirectFollowed(callId=$callId, from=$from, to=$to, status=$status, " +
-            "isCrossOrigin=$isCrossOrigin, removedHeaders=$removedHeaders)"
+        "RedirectFollowed(callId=$callId, fromUrl=$fromUrl, toUrl=$toUrl, status=$status, " +
+            "isCrossOrigin=$isCrossOrigin, removedHeaderNames=$removedHeaderNames)"
 
     internal companion object {
         @JvmSynthetic
         internal operator fun invoke(
             callId: Long,
-            from: String,
-            to: String,
+            fromUrl: String,
+            toUrl: String,
             status: Int,
             isCrossOrigin: Boolean,
-            removedHeaders: Set<String>,
-        ): RedirectFollowed = RedirectFollowed(callId, from, to, status, isCrossOrigin, removedHeaders)
+            removedHeaderNames: Set<String>,
+        ): RedirectFollowed = RedirectFollowed(callId, fromUrl, toUrl, status, isCrossOrigin, removedHeaderNames)
     }
 }
 
@@ -449,12 +449,12 @@ public class AuthChallenged private constructor(
  *
  * @property callId Unique identifier of the call.
  * @property scheme Authentication scheme whose credential was refreshed.
- * @property isAheadOfExpiry `true` for a proactive pre-expiry refresh, `false` for reactive.
+ * @property isProactive `true` for a proactive pre-expiry refresh, `false` for reactive.
  */
 public class CredentialRefreshed private constructor(
     public val callId: Long,
     public val scheme: String,
-    public val isAheadOfExpiry: Boolean,
+    public val isProactive: Boolean,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -462,21 +462,21 @@ public class CredentialRefreshed private constructor(
                 other is CredentialRefreshed &&
                     callId == other.callId &&
                     scheme == other.scheme &&
-                    isAheadOfExpiry == other.isAheadOfExpiry
+                    isProactive == other.isProactive
             )
 
-    override fun hashCode(): Int = Objects.hash(callId, scheme, isAheadOfExpiry)
+    override fun hashCode(): Int = Objects.hash(callId, scheme, isProactive)
 
     override fun toString(): String =
-        "CredentialRefreshed(callId=$callId, scheme=$scheme, isAheadOfExpiry=$isAheadOfExpiry)"
+        "CredentialRefreshed(callId=$callId, scheme=$scheme, isProactive=$isProactive)"
 
     internal companion object {
         @JvmSynthetic
         internal operator fun invoke(
             callId: Long,
             scheme: String,
-            isAheadOfExpiry: Boolean,
-        ): CredentialRefreshed = CredentialRefreshed(callId, scheme, isAheadOfExpiry)
+            isProactive: Boolean,
+        ): CredentialRefreshed = CredentialRefreshed(callId, scheme, isProactive)
     }
 }
 
@@ -529,37 +529,37 @@ public class SecretStripped private constructor(
 }
 
 /**
- * Payload for [CoreEvents.DEADLINE_EXCEEDED] (SD-70, EVT-4, EVT-5).
+ * Payload for [CoreEvents.CALL_DEADLINE_EXCEEDED] (SD-70, EVT-4, EVT-5).
  *
  * @property callId Unique identifier of the call.
  * @property phase Lifecycle phase the call was in when its deadline expired.
- * @property elapsedNanos Elapsed call duration in nanoseconds at deadline expiry.
+ * @property durationNanos Elapsed call duration in nanoseconds at deadline expiry.
  */
-public class DeadlineExceeded private constructor(
+public class CallDeadlineExceeded private constructor(
     public val callId: Long,
     public val phase: CallPhase,
-    public val elapsedNanos: Long,
+    public val durationNanos: Long,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
             (
-                other is DeadlineExceeded &&
+                other is CallDeadlineExceeded &&
                     callId == other.callId &&
                     phase == other.phase &&
-                    elapsedNanos == other.elapsedNanos
+                    durationNanos == other.durationNanos
             )
 
-    override fun hashCode(): Int = Objects.hash(callId, phase, elapsedNanos)
+    override fun hashCode(): Int = Objects.hash(callId, phase, durationNanos)
 
-    override fun toString(): String = "DeadlineExceeded(callId=$callId, phase=$phase, elapsedNanos=$elapsedNanos)"
+    override fun toString(): String = "CallDeadlineExceeded(callId=$callId, phase=$phase, durationNanos=$durationNanos)"
 
     internal companion object {
         @JvmSynthetic
         internal operator fun invoke(
             callId: Long,
             phase: CallPhase,
-            elapsedNanos: Long,
-        ): DeadlineExceeded = DeadlineExceeded(callId, phase, elapsedNanos)
+            durationNanos: Long,
+        ): CallDeadlineExceeded = CallDeadlineExceeded(callId, phase, durationNanos)
     }
 }
 
@@ -568,12 +568,12 @@ public class DeadlineExceeded private constructor(
  *
  * @property callId Unique identifier of the call.
  * @property phase Lifecycle phase the call was in when cancellation was observed.
- * @property elapsedNanos Elapsed call duration in nanoseconds at cancellation.
+ * @property durationNanos Elapsed call duration in nanoseconds at cancellation.
  */
 public class CallCancelled private constructor(
     public val callId: Long,
     public val phase: CallPhase,
-    public val elapsedNanos: Long,
+    public val durationNanos: Long,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -581,20 +581,20 @@ public class CallCancelled private constructor(
                 other is CallCancelled &&
                     callId == other.callId &&
                     phase == other.phase &&
-                    elapsedNanos == other.elapsedNanos
+                    durationNanos == other.durationNanos
             )
 
-    override fun hashCode(): Int = Objects.hash(callId, phase, elapsedNanos)
+    override fun hashCode(): Int = Objects.hash(callId, phase, durationNanos)
 
-    override fun toString(): String = "CallCancelled(callId=$callId, phase=$phase, elapsedNanos=$elapsedNanos)"
+    override fun toString(): String = "CallCancelled(callId=$callId, phase=$phase, durationNanos=$durationNanos)"
 
     internal companion object {
         @JvmSynthetic
         internal operator fun invoke(
             callId: Long,
             phase: CallPhase,
-            elapsedNanos: Long,
-        ): CallCancelled = CallCancelled(callId, phase, elapsedNanos)
+            durationNanos: Long,
+        ): CallCancelled = CallCancelled(callId, phase, durationNanos)
     }
 }
 

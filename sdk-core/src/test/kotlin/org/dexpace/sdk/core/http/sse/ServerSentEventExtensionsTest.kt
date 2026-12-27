@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test

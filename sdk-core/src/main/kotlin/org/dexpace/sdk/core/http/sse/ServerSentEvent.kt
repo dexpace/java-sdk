@@ -44,7 +44,7 @@ public class ServerSentEvent
     @JvmOverloads
     constructor(
         public val id: String? = null,
-        public val event: String? = null,
+        public val type: String? = null,
         data: List<String> = emptyList(),
         public val comment: String? = null,
         public val retry: Duration? = null,
@@ -61,11 +61,11 @@ public class ServerSentEvent
          * reflects that choice so RFC keep-alives appear non-empty to filtering code.
          */
         public val isEmpty: Boolean
-            get() = id == null && event == null && data.isEmpty() && comment == null && retry == null
+            get() = id == null && type == null && data.isEmpty() && comment == null && retry == null
 
         public operator fun component1(): String? = id
 
-        public operator fun component2(): String? = event
+        public operator fun component2(): String? = type
 
         public operator fun component3(): List<String> = data
 
@@ -80,24 +80,24 @@ public class ServerSentEvent
         @JvmOverloads
         public fun copy(
             id: String? = this.id,
-            event: String? = this.event,
+            type: String? = this.type,
             data: List<String> = this.data,
             comment: String? = this.comment,
             retry: Duration? = this.retry,
-        ): ServerSentEvent = ServerSentEvent(id, event, data, comment, retry)
+        ): ServerSentEvent = ServerSentEvent(id, type, data, comment, retry)
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is ServerSentEvent) return false
             return id == other.id &&
-                event == other.event &&
+                type == other.type &&
                 data == other.data &&
                 comment == other.comment &&
                 retry == other.retry
         }
 
-        override fun hashCode(): Int = Objects.hash(id, event, data, comment, retry)
+        override fun hashCode(): Int = Objects.hash(id, type, data, comment, retry)
 
         override fun toString(): String =
-            "ServerSentEvent(id=$id, event=$event, data=$data, comment=$comment, retry=$retry)"
+            "ServerSentEvent(id=$id, type=$type, data=$data, comment=$comment, retry=$retry)"
     }

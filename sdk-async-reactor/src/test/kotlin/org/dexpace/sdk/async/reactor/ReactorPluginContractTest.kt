@@ -11,9 +11,9 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.CallDriver
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
-import org.dexpace.sdk.plugin.testing.Route
 import org.junit.jupiter.api.BeforeEach
 import java.util.concurrent.CompletableFuture
 
@@ -30,10 +30,10 @@ class ReactorPluginContractTest : HttpPluginContract() {
 
     override fun plugin(): HttpPlugin = subject
 
-    override fun routes(): Map<String, Route> =
+    override fun callDrivers(): Map<String, CallDriver> =
         mapOf(
             "reactor" to
-                Route { pipeline, request, options ->
+                CallDriver { pipeline, request, options ->
                     @Suppress("UNCHECKED_CAST")
                     pipeline.sendMono(request, options).toFuture() as CompletableFuture<Response>
                 },

@@ -20,79 +20,79 @@ class RetryUtilsTest {
 
     @Test
     fun `408 Request Timeout is retryable`() {
-        assertTrue(RetryUtils.isRetryable(408))
+        assertTrue(RetryClassifier.isRetryable(408))
     }
 
     @Test
     fun `429 Too Many Requests is retryable`() {
-        assertTrue(RetryUtils.isRetryable(429))
+        assertTrue(RetryClassifier.isRetryable(429))
     }
 
     @Test
     fun `5xx range is retryable except 501 and 505`() {
         // Spot-check boundaries and a handful in between.
-        assertTrue(RetryUtils.isRetryable(500))
-        assertTrue(RetryUtils.isRetryable(502))
-        assertTrue(RetryUtils.isRetryable(503))
-        assertTrue(RetryUtils.isRetryable(504))
-        assertTrue(RetryUtils.isRetryable(599))
+        assertTrue(RetryClassifier.isRetryable(500))
+        assertTrue(RetryClassifier.isRetryable(502))
+        assertTrue(RetryClassifier.isRetryable(503))
+        assertTrue(RetryClassifier.isRetryable(504))
+        assertTrue(RetryClassifier.isRetryable(599))
     }
 
     @Test
     fun `501 Not Implemented is NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(501))
+        assertFalse(RetryClassifier.isRetryable(501))
     }
 
     @Test
     fun `505 HTTP Version Not Supported is NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(505))
+        assertFalse(RetryClassifier.isRetryable(505))
     }
 
     @Test
     fun `2xx and 3xx and most 4xx are NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(200))
-        assertFalse(RetryUtils.isRetryable(301))
-        assertFalse(RetryUtils.isRetryable(400))
-        assertFalse(RetryUtils.isRetryable(401))
-        assertFalse(RetryUtils.isRetryable(403))
-        assertFalse(RetryUtils.isRetryable(404))
+        assertFalse(RetryClassifier.isRetryable(200))
+        assertFalse(RetryClassifier.isRetryable(301))
+        assertFalse(RetryClassifier.isRetryable(400))
+        assertFalse(RetryClassifier.isRetryable(401))
+        assertFalse(RetryClassifier.isRetryable(403))
+        assertFalse(RetryClassifier.isRetryable(404))
     }
 
     @Test
     fun `out-of-range codes are NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(0))
-        assertFalse(RetryUtils.isRetryable(-1))
-        assertFalse(RetryUtils.isRetryable(99))
-        assertFalse(RetryUtils.isRetryable(600))
-        assertFalse(RetryUtils.isRetryable(999))
+        assertFalse(RetryClassifier.isRetryable(0))
+        assertFalse(RetryClassifier.isRetryable(-1))
+        assertFalse(RetryClassifier.isRetryable(99))
+        assertFalse(RetryClassifier.isRetryable(600))
+        assertFalse(RetryClassifier.isRetryable(999))
     }
 
     // ---- Throwable classification ------------------------------------------------------
 
     @Test
     fun `direct IOException is retryable`() {
-        assertTrue(RetryUtils.isRetryable(IOException("network")))
+        assertTrue(RetryClassifier.isRetryable(IOException("network")))
     }
 
     @Test
     fun `direct TimeoutException is retryable`() {
-        assertTrue(RetryUtils.isRetryable(TimeoutException("timed out")))
+        assertTrue(RetryClassifier.isRetryable(TimeoutException("timed out")))
     }
 
     @Test
     fun `IOException subclasses are retryable`() {
-        assertTrue(RetryUtils.isRetryable(SocketTimeoutException("read timed out")))
-        assertTrue(RetryUtils.isRetryable(EOFException("eof")))
+        assertTrue(RetryClassifier.isRetryable(SocketTimeoutException("read timed out")))
+        assertTrue(RetryClassifier.isRetryable(EOFException("eof")))
     }
 
     @Test
     fun `RuntimeException with no relevant cause is NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(RuntimeException("oops")))
+        assertFalse(RetryClassifier.isRetryable(RuntimeException("oops")))
     }
 
     @Test
     fun `IllegalStateException with no cause is NOT retryable`() {
-        assertFalse(RetryUtils.isRetryable(IllegalStateException("bad state")))
+        assertFalse(RetryClassifier.isRetryable(IllegalStateException("bad state")))
     }
 
     @Test
@@ -100,7 +100,7 @@ class RetryUtilsTest {
         val cause = IOException("network")
         val mid = RuntimeException("wrap", cause)
         val outer = IllegalStateException("outer", mid)
-        assertTrue(RetryUtils.isRetryable(outer))
+        assertTrue(RetryClassifier.isRetryable(outer))
     }
 
     @Test
@@ -109,7 +109,7 @@ class RetryUtilsTest {
         // Depth of 15 fits inside MAX_DEPTH (16) so we should walk the whole chain.
         var current: Throwable = IOException("bottom")
         repeat(14) { i -> current = RuntimeException("level-$i", current) }
-        assertTrue(RetryUtils.isRetryable(current))
+        assertTrue(RetryClassifier.isRetryable(current))
     }
 
     @Test
@@ -118,14 +118,14 @@ class RetryUtilsTest {
         // bottom must be found regardless of depth.
         var current: Throwable = IOException("bottom")
         repeat(19) { i -> current = RuntimeException("level-$i", current) }
-        assertTrue(RetryUtils.isRetryable(current))
+        assertTrue(RetryClassifier.isRetryable(current))
     }
 
     @Test
     fun `self-referential cycle terminates and returns false`() {
         val a = SelfReferential("a")
         a.setSelfCause()
-        assertFalse(RetryUtils.isRetryable(a))
+        assertFalse(RetryClassifier.isRetryable(a))
     }
 
     @Test
@@ -134,7 +134,7 @@ class RetryUtilsTest {
         val b = LinkableThrowable("b")
         a.linkCause(b)
         b.linkCause(a)
-        assertFalse(RetryUtils.isRetryable(a))
+        assertFalse(RetryClassifier.isRetryable(a))
     }
 
     /**

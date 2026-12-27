@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
@@ -16,7 +17,6 @@ import java.net.MalformedURLException
 import java.net.URI
 import java.net.URL
 import java.util.Objects
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Immutable HTTP request the SDK hands to a transport.
@@ -137,7 +137,7 @@ public data class Request private constructor(
                     this.url = URL(url)
                 } catch (_: MalformedURLException) {
                     // No cause: its message quotes the URL unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(url)}")
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(url)}")
                 }
             }
 
@@ -153,12 +153,12 @@ public data class Request private constructor(
                     this.url = uri.toURL()
                 } catch (_: MalformedURLException) {
                     // A missing protocol handler surfaces as MalformedURLException...
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}")
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
                 } catch (_: IllegalArgumentException) {
                     // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
                     // are re-thrown with the same message and no cause, whose message may quote the
                     // URI unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}")
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
                 }
             }
 

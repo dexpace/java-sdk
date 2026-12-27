@@ -149,7 +149,7 @@ public open class PipelineAllocationBenchmark {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(
+                        .addAuthenticator(
                             ApiKeyAuthenticator.header(API_KEY_SCHEME, HttpHeaderName.AUTHORIZATION, "bench-secret"),
                         )
                         .defaultSecurity(SecurityRequirement.of(API_KEY_SCHEME))
@@ -265,7 +265,7 @@ public open class PipelineAllocationBenchmark {
                 .status(status)
                 .body(ZeroAllocResponseBody)
         if (headerName != null && headerValue != null) {
-            builder.addHeader(headerName.caseSensitiveName, headerValue)
+            builder.addHeader(headerName.rawName, headerValue)
         }
         return builder.build()
     }

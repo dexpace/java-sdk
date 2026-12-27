@@ -72,7 +72,7 @@ public class HttpRange private constructor(private val raw: String) {
          * @throws IllegalArgumentException if [offset] < 0.
          */
         @JvmStatic
-        public fun from(offset: Long): HttpRange {
+        public fun bytesFrom(offset: Long): HttpRange {
             require(offset >= 0) { "offset must be non-negative (got $offset)" }
             return HttpRange("bytes=$offset-")
         }

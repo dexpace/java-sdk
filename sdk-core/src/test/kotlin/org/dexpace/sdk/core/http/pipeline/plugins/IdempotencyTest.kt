@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 /**
  * Tests for the [Idempotency] built-in CALL plugin (SD-65, RECOV-32, SD-75).
  *
- * Covers default UUID key generation, method filtering, `respectExisting` handling, custom header
+ * Covers default UUID key generation, method filtering, `preserveExisting` handling, custom header
  * names and generators, defensive copying, `newBuilder()` round-tripping, and single-key reuse
  * across retries. Every behavioural assertion runs through both the blocking (`send`) and
  * asynchronous (`sendAsync`) drivers.
@@ -75,7 +75,7 @@ class IdempotencyTest {
         req: Request,
         send: (HttpPipeline, Request) -> Response,
     ): Request {
-        val transport = FakeHttpTransport(asyncMode = true).enqueue { status(200) }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueue { status(200) }
         val pipeline = HttpPipeline.builder(transport).install(plugin).build()
         send(pipeline, req).close()
         return transport.requests.single()
@@ -112,7 +112,7 @@ class IdempotencyTest {
     }
 
     @Test
-    fun `respectExisting true preserves caller header and does not invoke keyGenerator`() {
+    fun `preserveExisting true preserves caller header and does not invoke keyGenerator`() {
         val callerKey = "caller-supplied-key-xyz"
         val calls = AtomicInteger(0)
         val plugin =
@@ -130,9 +130,9 @@ class IdempotencyTest {
     }
 
     @Test
-    fun `respectExisting false replaces caller header with a single generated value`() {
+    fun `preserveExisting false replaces caller header with a single generated value`() {
         val callerKey = "caller-supplied-key-xyz"
-        val plugin = Idempotency.builder().respectExisting(false).build()
+        val plugin = Idempotency.builder().preserveExisting(false).build()
         forEachDriver { send, label ->
             val sent = sendWith(plugin, request(Method.POST, "Idempotency-Key", callerKey), send)
             val outKey = sent.headers.get(HttpHeaderName.IDEMPOTENCY_KEY)
@@ -159,7 +159,7 @@ class IdempotencyTest {
 
     @Test
     fun `custom header name is written instead of the default`() {
-        val customHeader = HttpHeaderName.fromString("X-Request-Id")
+        val customHeader = HttpHeaderName.of("X-Request-Id")
         val plugin =
             Idempotency.builder()
                 .headerName(customHeader)
@@ -241,17 +241,17 @@ class IdempotencyTest {
 
     @Test
     fun `newBuilder round-trips configuration without mutating original`() {
-        val customHeader = HttpHeaderName.fromString("X-Idempotency-Token")
+        val customHeader = HttpHeaderName.of("X-Idempotency-Token")
         val original =
             Idempotency.builder()
                 .headerName(customHeader)
                 .methods(setOf(Method.POST, Method.DELETE))
                 .keyGenerator { "orig-key" }
-                .respectExisting(false)
+                .preserveExisting(false)
                 .build()
         val copy = original.newBuilder().build()
-        val derived = original.newBuilder().respectExisting(true).build()
-        val existing = request(Method.DELETE, customHeader.caseSensitiveName, "existing-key")
+        val derived = original.newBuilder().preserveExisting(true).build()
+        val existing = request(Method.DELETE, customHeader.rawName, "existing-key")
 
         assertEquals(customHeader, copy.headerName)
         forEachDriver { send, label ->
@@ -271,7 +271,7 @@ class IdempotencyTest {
             val seenBeforeProceed = mutableListOf<String?>()
             val plugin = Idempotency.builder().keyGenerator { "k-${calls.incrementAndGet()}" }.build()
             val transport =
-                FakeHttpTransport(asyncMode = true)
+                FakeHttpTransport(nonBlocking = true)
                     .enqueue { status(200) }
                     .enqueue { status(200) }
             val pipeline =
@@ -303,7 +303,7 @@ class IdempotencyTest {
                     .keyGenerator { "idem-key-${generated.incrementAndGet()}" }
                     .build()
             val transport =
-                FakeHttpTransport(asyncMode = true)
+                FakeHttpTransport(nonBlocking = true)
                     .enqueue { status(503).body("retry-1") }
                     .enqueue { status(503).body("retry-2") }
                     .enqueue { status(200).body("done") }

@@ -130,7 +130,7 @@ class OrderResolverTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
-                .onRequest(Position.CALL, Order.after("acme.missing").andBefore("acme.alsoMissing")) { req, _ -> req }
+                .onRequest(Position.CALL, Order.after("acme.missing").before("acme.alsoMissing")) { req, _ -> req }
                 .build()
 
         val desc = pipeline.describe()
@@ -146,14 +146,14 @@ class OrderResolverTest {
     fun `Order rejects blank plugin ids and preserves value equality`() {
         assertFailsWith<IllegalArgumentException> { Order.before(" ") }
         assertFailsWith<IllegalArgumentException> { Order.after("") }
-        assertEquals(Order.before("a").andAfter("b"), Order.after("b").andBefore("a"))
+        assertEquals(Order.before("a").after("b"), Order.after("b").before("a"))
         assertEquals(Order.NONE, Order.before())
     }
 
     @Test
     fun `Order equality tells apart orders that differ only in their after ids`() {
         assertNotEquals(Order.after("a"), Order.after("b"))
-        assertNotEquals(Order.before("x").andAfter("a"), Order.before("x"))
+        assertNotEquals(Order.before("x").after("a"), Order.before("x"))
     }
 
     @Test
@@ -163,7 +163,7 @@ class OrderResolverTest {
         val p1 =
             object : HttpPlugin {
                 override val id: String = "acme.p1"
-                override val requires: Set<String> = setOf("acme.p2")
+                override val requiredPlugins: Set<String> = setOf("acme.p2")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     installLog.add("P1")

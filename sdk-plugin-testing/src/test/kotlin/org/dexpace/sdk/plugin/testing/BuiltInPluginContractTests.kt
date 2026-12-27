@@ -18,14 +18,15 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
-import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
-import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -33,7 +34,8 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingTracer
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.BeforeEach
 import java.net.URL
 import java.util.Base64
@@ -59,7 +61,7 @@ class RedirectPluginContractTest : BuiltInPluginContractBase() {
             .url(URL("https://trusted.example/redirect-start"))
             .build()
 
-    override fun script(harness: PluginHarness) {
+    override fun configureHarness(harness: PluginHarness) {
         harness.transport.respond { req, _ ->
             if (req.url.path == "/redirect-start") {
                 ContractDefaults.redirectResponse(req, "https://trusted.example/redirect-final")
@@ -76,7 +78,7 @@ class RetryPluginContractTest : BuiltInPluginContractBase() {
 
     override fun plugin(): HttpPlugin = instance
 
-    override fun script(harness: PluginHarness) {
+    override fun configureHarness(harness: PluginHarness) {
         harness.transport.respond { req, call ->
             if (call.attempt == 1) {
                 Response.builder()
@@ -94,11 +96,11 @@ class RetryPluginContractTest : BuiltInPluginContractBase() {
 
 /** Contract suite for built-in [Auth] with [ApiKeyAuthenticator.header] (§10.2). */
 class AuthApiKeyHeaderPluginContractTest : BuiltInPluginContractBase() {
-    private val headerName = HttpHeaderName.fromString("X-Contract-Api-Key")
+    private val headerName = HttpHeaderName.of("X-Contract-Api-Key")
     private val secretKey = "api-key-header-secret-value"
     private val instance =
         Auth.builder()
-            .authenticator(ApiKeyAuthenticator.header("apiKeyHeader", headerName, secretKey))
+            .addAuthenticator(ApiKeyAuthenticator.header("apiKeyHeader", headerName, secretKey))
             .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
             .build()
 
@@ -106,7 +108,7 @@ class AuthApiKeyHeaderPluginContractTest : BuiltInPluginContractBase() {
 
     override fun secretHeaders(): Set<HttpHeaderName> = setOf(headerName)
 
-    override fun plantedSecretValues(): Set<String> = setOf(secretKey)
+    override fun secretValues(): Set<String> = setOf(secretKey)
 }
 
 /** Contract suite for built-in [Auth] with [ApiKeyAuthenticator.query] (§10.2). */
@@ -115,7 +117,7 @@ class AuthApiKeyQueryPluginContractTest : BuiltInPluginContractBase() {
     private val secretKey = "api-key-query-secret-value"
     private val instance =
         Auth.builder()
-            .authenticator(ApiKeyAuthenticator.query("apiKeyQuery", paramName, secretKey))
+            .addAuthenticator(ApiKeyAuthenticator.query("apiKeyQuery", paramName, secretKey))
             .defaultSecurity(SecurityRequirement.of("apiKeyQuery"))
             .build()
 
@@ -123,7 +125,7 @@ class AuthApiKeyQueryPluginContractTest : BuiltInPluginContractBase() {
 
     override fun secretQueryParameters(): Set<String> = setOf(paramName)
 
-    override fun plantedSecretValues(): Set<String> = setOf(secretKey)
+    override fun secretValues(): Set<String> = setOf(secretKey)
 }
 
 /** Contract suite for built-in [Auth] with [ApiKeyAuthenticator.cookie] (§10.2). */
@@ -131,13 +133,13 @@ class AuthApiKeyCookiePluginContractTest : BuiltInPluginContractBase() {
     private val secretKey = "api-key-cookie-secret-value"
     private val instance =
         Auth.builder()
-            .authenticator(ApiKeyAuthenticator.cookie("apiKeyCookie", "session_key", secretKey))
+            .addAuthenticator(ApiKeyAuthenticator.cookie("apiKeyCookie", "session_key", secretKey))
             .defaultSecurity(SecurityRequirement.of("apiKeyCookie"))
             .build()
 
     override fun plugin(): HttpPlugin = instance
 
-    override fun plantedSecretValues(): Set<String> = setOf(secretKey)
+    override fun secretValues(): Set<String> = setOf(secretKey)
 }
 
 /** Contract suite for built-in [Auth] with [HttpBasicAuthenticator] (§10.2). */
@@ -147,13 +149,13 @@ class AuthBasicPluginContractTest : BuiltInPluginContractBase() {
     private val encoded = Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
     private val instance =
         Auth.builder()
-            .authenticator(HttpBasicAuthenticator("basicAuth", user, password))
+            .addAuthenticator(HttpBasicAuthenticator("basicAuth", user, password))
             .defaultSecurity(SecurityRequirement.of("basicAuth"))
             .build()
 
     override fun plugin(): HttpPlugin = instance
 
-    override fun plantedSecretValues(): Set<String> = setOf(password, encoded)
+    override fun secretValues(): Set<String> = setOf(password, encoded)
 }
 
 /** Contract suite for built-in [Auth] with [HttpBearerAuthenticator] (§10.2). */
@@ -162,13 +164,13 @@ class AuthBearerPluginContractTest : BuiltInPluginContractBase() {
     private val credential = TokenCredential { _, _ -> BearerToken(bearerSecret, expiresAt = null) }
     private val instance =
         Auth.builder()
-            .authenticator(HttpBearerAuthenticator("bearerAuth", credential))
+            .addAuthenticator(HttpBearerAuthenticator("bearerAuth", credential))
             .defaultSecurity(SecurityRequirement.of("bearerAuth"))
             .build()
 
     override fun plugin(): HttpPlugin = instance
 
-    override fun plantedSecretValues(): Set<String> = setOf(bearerSecret)
+    override fun secretValues(): Set<String> = setOf(bearerSecret)
 }
 
 /** Contract suite for built-in [Logging] at [HttpLogLevel.NONE] (§10.2). */
@@ -188,6 +190,13 @@ class LoggingHeadersPluginContractTest : BuiltInPluginContractBase() {
 /** Contract suite for built-in [Logging] at [HttpLogLevel.BODY_AND_HEADERS] (§10.2). */
 class LoggingBodyAndHeadersPluginContractTest : BuiltInPluginContractBase() {
     private val instance = Logging.builder().level(HttpLogLevel.BODY_AND_HEADERS).build()
+
+    override fun plugin(): HttpPlugin = instance
+}
+
+/** Contract suite for the built-in [Tracing] plugin (§10.2). */
+class TracingPluginContractTest : BuiltInPluginContractBase() {
+    private val instance = Tracing.create(RecordingTracer())
 
     override fun plugin(): HttpPlugin = instance
 }
@@ -212,16 +221,16 @@ class UserAgentPluginContractTest : BuiltInPluginContractBase() {
     override fun plugin(): HttpPlugin = instance
 }
 
-/** Contract suite for the built-in [SetDate] plugin (§10.2). */
-class SetDatePluginContractTest : BuiltInPluginContractBase() {
-    private val instance = SetDate.create()
+/** Contract suite for the built-in [DateHeader] plugin (§10.2). */
+class DateHeaderPluginContractTest : BuiltInPluginContractBase() {
+    private val instance = DateHeader.INSTANCE
 
     override fun plugin(): HttpPlugin = instance
 }
 
-/** Contract suite for the built-in [ThrowOnHttpError] plugin (§10.2). */
-class ThrowOnHttpErrorPluginContractTest : BuiltInPluginContractBase() {
-    private val instance = ThrowOnHttpError.create()
+/** Contract suite for the built-in [HttpErrorMapping] plugin (§10.2). */
+class HttpErrorMappingPluginContractTest : BuiltInPluginContractBase() {
+    private val instance = HttpErrorMapping.INSTANCE
 
     override fun plugin(): HttpPlugin = instance
 }

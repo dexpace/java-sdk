@@ -20,8 +20,8 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
-import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.withIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -58,7 +58,7 @@ class ResponseAdapterReadTimeoutTest {
                 }
             }
         val adapted =
-            withProvider(capturing) {
+            withIoProvider(capturing) {
                 ResponseAdapter(ClientLogger("test.ResponseAdapterReadTimeoutTest")).adapt(request(), okResponse())
             }
 

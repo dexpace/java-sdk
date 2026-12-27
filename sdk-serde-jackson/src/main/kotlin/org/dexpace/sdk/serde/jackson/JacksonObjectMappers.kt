@@ -28,7 +28,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  * The default mapper is configured with **SDK-correct** flags as established by reference SDKs
  * (Square in particular — see `ObjectMappers.java:21-22` in their codebase) and supplemented by
  * the Tristate module (`PATCH` semantics), the open-enum module (forward-compatible enums), and the
- * JsonField/RawJson module (forward-compatible reads with exact-number pass-through):
+ * JsonField/JsonValue module (forward-compatible reads with exact-number pass-through):
  *
  *  - [DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES] **disabled** — server payloads commonly
  *    add new fields ahead of client model bumps; treating that as an error would force
@@ -40,7 +40,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  *    numeric field, a number becomes a string, and so on), which masks malformed payloads. The SDK
  *    rejects those cross-shape coercions so a contract violation surfaces as a failure rather than a
  *    quietly wrong value. Numeric widening (an integer into a floating-point field) and genuinely
- *    typed values are unaffected. See [lockDownScalarCoercion]. Auto-detection features
+ *    typed values are unaffected. See [applyStrictScalarCoercion]. Auto-detection features
  *    (`AUTO_DETECT_*`) are deliberately left at their defaults: Kotlin data-class binding relies on
  *    them, and any further tightening belongs to codegen, which owns its own mapper.
  *
@@ -50,9 +50,9 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  *  - [Jdk8Module]      — `Optional<T>`, `OptionalInt/Long/Double`, parameter-name introspection.
  *  - [TristateModule]  — `Tristate<T>` (Absent / Null / Present) ser/de.
  *  - [OpenEnumModule]  — `OpenEnum` subtypes as JSON strings, unknown values included.
- *  - [JsonFieldModule] — `JsonField<T>` (Missing / Null / Known / Raw) + `RawJson` ser/de.
+ *  - [JsonFieldModule] — `JsonField<T>` (Absent / Null / Known / Raw) + `JsonValue` ser/de.
  *
- * Each call to [defaultObjectMapper] returns a **fresh** mapper instance; sharing or mutating a
+ * Each call to [createDefault] returns a **fresh** mapper instance; sharing or mutating a
  * cached singleton would be a foot-gun (mappers carry mutable caches that interact poorly with
  * post-construction reconfiguration). Callers that want a single mapper across their app should
  * cache the return value at their own boundary.
@@ -63,7 +63,8 @@ public object JacksonObjectMappers {
      * configured and ready to use — callers may further chain mapper-mutating calls (`registerModule`,
      * `enable`/`disable` features) but should treat the result as their own instance to mutate.
      */
-    public fun defaultObjectMapper(): ObjectMapper =
+    @JvmStatic
+    public fun createDefault(): ObjectMapper =
         // Built via JsonMapper.builder() so the MapperFeature toggle and coercion config are set
         // at build time — the runtime ObjectMapper.configure(MapperFeature, ...) setter is
         // deprecated in 2.18, and withCoercionConfig is the supported coercion entry point.

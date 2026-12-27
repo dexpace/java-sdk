@@ -8,7 +8,7 @@
 package org.dexpace.sdk.transport.jdkhttp
 
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.http.HttpClient
 import kotlin.test.BeforeTest
 import kotlin.test.Test

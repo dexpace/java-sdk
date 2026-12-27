@@ -31,11 +31,11 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.core.testing.withIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
-import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
+import org.dexpace.sdk.transport.jdkhttp.internal.JdkRequestBodyAdapter
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -87,10 +87,10 @@ import kotlin.test.assertTrue
  * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
  * idempotent for the same provider so repeated invocations across tests are a no-op.
  *
- * Streaming body coverage exercises both branches of the `BodyPublishers` threshold:
- *  - 1 KB / 32 KB → eager (`BodyPublishers.ofByteArray`)
- *  - 100 KB / 5 MB → piped (`BodyPublishers.ofInputStream`, re-declared through
- *    `BodyPublishers.fromPublisher` when the length is known)
+ * Streaming body coverage exercises both branches of the `JdkRequestBodyAdapter` threshold:
+ *  - 1 KB / 32 KB → eager (`JdkRequestBodyAdapter.ofByteArray`)
+ *  - 100 KB / 5 MB → piped (`JdkRequestBodyAdapter.ofInputStream`, re-declared through
+ *    `JdkRequestBodyAdapter.fromPublisher` when the length is known)
  *
  * The 5 MB streaming case uses pre-allocated byte arrays; the assertion is MD5 round-trip
  * to keep test memory bounded.
@@ -167,7 +167,7 @@ class JdkHttpTransportTest {
     @Test
     fun `bodyOnForbiddenMethodIsRejectedBeforeDispatch`() {
         // The JDK builder ignores a body on GET/HEAD/TRACE, silently dropping it — and the eager
-        // BodyPublishers path would already have drained a small consume-once body into a byte
+        // JdkRequestBodyAdapter path would already have drained a small consume-once body into a byte
         // array that is then discarded. The SDK rejects the body at request construction
         // (Request.Builder.build), so such a request is never built and never reaches the
         // transport, and no body is consumed for nothing.
@@ -590,7 +590,7 @@ class JdkHttpTransportTest {
     @Test
     fun `requestBodyStreamingEager`() {
         // Eager path: bodies ≤ 64 KiB are copied into memory through an Io.provider sink and
-        // shipped as BodyPublishers.ofByteArray. The 1 KB / 32 KB choices straddle the threshold
+        // shipped as JdkRequestBodyAdapter.ofByteArray. The 1 KB / 32 KB choices straddle the threshold
         // from below.
         val sizes = listOf(1024, 32 * 1024)
         for (size in sizes) {
@@ -629,7 +629,7 @@ class JdkHttpTransportTest {
 
     @Test
     fun `requestBodyStreamingPiped`() {
-        // Streaming path: bodies > 64 KiB use BodyPublishers.ofInputStream with a piped pair
+        // Streaming path: bodies > 64 KiB use JdkRequestBodyAdapter.ofInputStream with a piped pair
         // and a daemon writer thread. The 100 KB / 5 MB choices straddle the threshold from
         // above; 5 MB is large enough that the producer/consumer ordering matters (single
         // chunk would not exercise the pipe buffer cycle).
@@ -663,7 +663,7 @@ class JdkHttpTransportTest {
         // proxyAuthResendReplaysOrRefusesTheBody.
         val bytes = randomBytes(128 * 1024, seed = 4242L)
         val body = RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM)
-        val publisher = BodyPublishers.adaptBody(body)
+        val publisher = JdkRequestBodyAdapter.adaptBody(body)
 
         val first = drainPublisher(publisher)
         assertContentEquals(bytes, first, "first subscription must yield the full streaming body")
@@ -705,7 +705,7 @@ class JdkHttpTransportTest {
             val body =
                 CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength)
 
-            val publisher = BodyPublishers.adaptBody(body)
+            val publisher = JdkRequestBodyAdapter.adaptBody(body)
             assertEquals(
                 0L,
                 body.bytesWritten(),
@@ -1103,7 +1103,7 @@ class JdkHttpTransportTest {
         for (declaredLength in listOf(total, -1L)) {
             val label = "declaredLength=$declaredLength"
             val body = CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength)
-            val publisher = BodyPublishers.adaptBody(body)
+            val publisher = JdkRequestBodyAdapter.adaptBody(body)
 
             val first = drainPublisher(publisher)
             assertEquals(total, first.size.toLong(), "$label: first subscription must stream the full one-shot body")
@@ -1218,7 +1218,7 @@ class JdkHttpTransportTest {
         // EOF by the JDK 11 ofInputStream reader) carrying the writer's failure, and so must every
         // later read.
         val stream =
-            BodyPublishers.openSubscriptionStreamForTest(
+            JdkRequestBodyAdapter.openSubscriptionStreamForTest(
                 PartialThenFailingBody(CommonMediaTypes.APPLICATION_OCTET_STREAM, 128L * 1024L),
             )
         stream.use {
@@ -1246,7 +1246,7 @@ class JdkHttpTransportTest {
         // failure rather than a clean end-of-stream.
         val proceed = CountDownLatch(1)
         val stream =
-            BodyPublishers.openSubscriptionStreamForTest(CloseThenFailBody(ByteArray(128 * 1024), proceed))
+            JdkRequestBodyAdapter.openSubscriptionStreamForTest(CloseThenFailBody(ByteArray(128 * 1024), proceed))
         val read = CompletableFuture<ByteArray>()
         val reader =
             Thread {
@@ -1296,7 +1296,7 @@ class JdkHttpTransportTest {
         val helperJoined = CountDownLatch(1)
         val bytes = ByteArray(16) { it.toByte() }
         val stream =
-            BodyPublishers.openSubscriptionStreamForTest(ExitedHelperThreadBody(bytes, proceed, helperJoined))
+            JdkRequestBodyAdapter.openSubscriptionStreamForTest(ExitedHelperThreadBody(bytes, proceed, helperJoined))
         try {
             assertContentEquals(bytes, stream.readNBytes(bytes.size), "the helper thread's bytes are delivered")
             assertTrue(helperJoined.await(5, TimeUnit.SECONDS), "the body's helper thread must have exited")
@@ -1323,7 +1323,7 @@ class JdkHttpTransportTest {
         val bytes = randomBytes(128 * 1024, seed = 1100L)
 
         fun open() =
-            BodyPublishers.openSubscriptionStreamForTest(
+            JdkRequestBodyAdapter.openSubscriptionStreamForTest(
                 RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
             )
 
@@ -1357,7 +1357,7 @@ class JdkHttpTransportTest {
             val entered = CountDownLatch(1)
             val proceed = CountDownLatch(1)
             val exited = CountDownLatch(1)
-            val stream = BodyPublishers.openSubscriptionStreamForTest(SilentWaitingBody(entered, proceed, exited))
+            val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(SilentWaitingBody(entered, proceed, exited))
             val failure = AtomicReference<Throwable?>()
             val interruptedAfter = AtomicBoolean(false)
             try {
@@ -1415,9 +1415,9 @@ class JdkHttpTransportTest {
         val first = ByteArray(16) { it.toByte() }
         val firstReaderGone = CountDownLatch(1)
         val bodyReturned = CountDownLatch(1)
-        withProvider(provider) {
+        withIoProvider(provider) {
             val stream =
-                BodyPublishers.openSubscriptionStreamForTest(
+                JdkRequestBodyAdapter.openSubscriptionStreamForTest(
                     TwoChunkBody(first, ByteArray(1024), firstReaderGone, bodyReturned),
                 )
             try {
@@ -1488,7 +1488,7 @@ class JdkHttpTransportTest {
         for (fails in listOf(true, false)) {
             val proceed = CountDownLatch(1)
             val failure = if (fails) IOException("failed after writing every declared byte") else null
-            val stream = BodyPublishers.openSubscriptionStreamForTest(WriteAllThenWaitBody(bytes, proceed, failure))
+            val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(WriteAllThenWaitBody(bytes, proceed, failure))
             val lastRead = CompletableFuture<Int>()
             try {
                 assertContentEquals(
@@ -1610,7 +1610,7 @@ class JdkHttpTransportTest {
                     return MockResponse.Builder().code(200).build()
                 }
             }
-        withProvider(provider) {
+        withIoProvider(provider) {
             val whole =
                 Request.builder()
                     .method(Method.PUT)
@@ -1671,7 +1671,7 @@ class JdkHttpTransportTest {
                     .url(server.url("/no-sink").toUrl())
                     .body(body)
                     .build()
-            withProvider(provider) {
+            withIoProvider(provider) {
                 assertSendFailsPromptlyWith("no sink for the body writer", "async=$async") {
                     executeAndClose(request, async)
                 }
@@ -1768,7 +1768,7 @@ class JdkHttpTransportTest {
         val body =
             LatchedReplayableBody(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM, writerEntered, writerExited)
 
-        val stream = BodyPublishers.openSubscriptionStreamForTest(body)
+        val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(body)
         assertTrue(writerEntered.await(5, TimeUnit.SECONDS), "the writer must be running before the stream is closed")
         // Give the writer time to fill the 8 KiB pipe and park in PipedOutputStream.write.
         Thread.sleep(200)
@@ -1790,11 +1790,11 @@ class JdkHttpTransportTest {
         for (hasResponse in listOf(false, true)) {
             val entered = CountDownLatch(1)
             val exited = CountDownLatch(1)
-            val publisher = BodyPublishers.adaptBody(SilentWaitingBody(entered, CountDownLatch(1), exited))
+            val publisher = JdkRequestBodyAdapter.adaptBody(SilentWaitingBody(entered, CountDownLatch(1), exited))
             val drained = CompletableFuture.supplyAsync({ drainPublisher(publisher) }) { Thread(it).start() }
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the writer must be running before the release")
 
-            BodyPublishers.release(uploadOf(publisher), hasResponse)
+            JdkRequestBodyAdapter.release(uploadOf(publisher), hasResponse)
 
             assertTrue(exited.await(5, TimeUnit.SECONDS), "hasResponse=$hasResponse: the writer must be released")
             if (hasResponse) {
@@ -1809,8 +1809,8 @@ class JdkHttpTransportTest {
     fun `subscriptionOpenedAfterTheReleaseIsAbandonedAtOnce`() {
         // A client still connecting when its exchange is cancelled may subscribe to the body afterwards.
         val body = RequestBody.create(randomBytes(512 * 1024, seed = 98L), CommonMediaTypes.APPLICATION_OCTET_STREAM)
-        val publisher = BodyPublishers.adaptBody(body)
-        BodyPublishers.release(uploadOf(publisher), hasResponse = false)
+        val publisher = JdkRequestBodyAdapter.adaptBody(body)
+        JdkRequestBodyAdapter.release(uploadOf(publisher), hasResponse = false)
 
         assertReadFailed(assertFails("a subscription left open would strand its writer") { drainPublisher(publisher) })
     }
@@ -1841,14 +1841,14 @@ class JdkHttpTransportTest {
                 .username("u")
                 .password("p")
                 .challengeHandler(NoopChallengeHandler)
-                .bypassAllHosts(true)
+                .isBypassAllHosts(true)
                 .build()
         val proxiedTransport =
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
                 .proxy(options)
                 .build()
-        // bypassAllHosts routes every host directly, so the request reaches MockWebServer
+        // isBypassAllHosts routes every host directly, so the request reaches MockWebServer
         // without touching the (dead) proxy — proving the builder accepted the
         // challengeHandler-bearing ProxyOptions and produced a working transport.
         proxiedTransport.execute(simpleGet("/proxy-challenge")).use { response ->
@@ -2206,8 +2206,8 @@ class JdkHttpTransportTest {
                     .followRedirects(HttpClient.Redirect.NEVER)
                     .executor(customExecutor)
                     .build()
-            val byoTransport = JdkHttpTransport.create(customClient)
-            val future = byoTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
+            val unmanagedClientTransport = JdkHttpTransport.create(customClient)
+            val future = unmanagedClientTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
             // Chain via thenApplyAsync with the SAME executor to confirm the BYO executor is
             // hot-driving completion stages (rather than the JDK's default common pool).
             val response =
@@ -2357,7 +2357,7 @@ class JdkHttpTransportTest {
         }
 
         override fun onNext(item: ByteBuffer) {
-            received.addAndGet(item.remaining().toLong())
+            received.addAndGet(item.remainingTime().toLong())
             item.position(item.limit())
         }
 
@@ -2398,7 +2398,7 @@ class JdkHttpTransportTest {
                 }
 
                 override fun onNext(item: ByteBuffer) {
-                    val chunk = ByteArray(item.remaining())
+                    val chunk = ByteArray(item.remainingTime())
                     item.get(chunk)
                     out.write(chunk)
                 }
@@ -2814,11 +2814,11 @@ class JdkHttpTransportTest {
         override fun handleChallenges(
             method: Method,
             uri: java.net.URI,
-            challenges: List<org.dexpace.sdk.core.auth.AuthenticateChallenge>,
+            challenges: List<org.dexpace.sdk.core.auth.AuthChallenge>,
             isProxy: Boolean,
         ): org.dexpace.sdk.core.auth.AuthorizationHeader? = null
 
-        override fun canHandle(challenges: List<org.dexpace.sdk.core.auth.AuthenticateChallenge>): Boolean = false
+        override fun canHandle(challenges: List<org.dexpace.sdk.core.auth.AuthChallenge>): Boolean = false
     }
 
     /**
@@ -2875,7 +2875,7 @@ class JdkHttpTransportTest {
         // a passed deadline gets also fails before the request reaches it.
         val counting = SendCountingClient(HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build())
         JdkHttpTransport.create(counting).use { transport ->
-            val clock = FixedClock()
+            val clock = ManualClock()
             val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
             val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
 
@@ -2901,7 +2901,7 @@ class JdkHttpTransportTest {
     /** Moves [clock] past the call's one-second deadline once the engine's own check has run. */
     private class DeadlinePassingView(
         private val delegate: HttpTransport,
-        private val clock: FixedClock,
+        private val clock: ManualClock,
         private val async: Boolean,
     ) : HttpTransport {
         override fun execute(

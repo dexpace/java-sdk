@@ -23,9 +23,9 @@ import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.testing.FutureSender
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.StubAsyncSender
 import org.jetbrains.lincheck.Lincheck
 import org.junit.jupiter.api.BeforeEach
 import java.io.IOException
@@ -81,7 +81,7 @@ class CallStateInterleavingTest {
     fun `lincheck 1 - stage that never completes against cancel always ends and resumes at most once`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
             val stage = CompletableFuture<Response>()
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             val resumes = AtomicInteger(0)
             val driver =
                 object : EngineDriver {
@@ -170,7 +170,7 @@ class CallStateInterleavingTest {
     fun `lincheck 3 - leaf arming deadline timer against cancel leaves no timer holding its leaf`() {
         var stage = CompletableFuture<Response>()
         var scheduler = MinimalRecordingScheduler()
-        val clock = FixedClock()
+        val clock = ManualClock()
         val delegatingScheduler =
             object : MinimalRecordingScheduler() {
                 override fun schedule(
@@ -249,7 +249,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 5 - onAbort registration against cancel runs hook exactly once`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             val ran = AtomicInteger(0)
 
             val t1 = Thread { call.onAbort { ran.incrementAndGet() } }
@@ -300,7 +300,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 7 - thread entering and leaving region against cancel leaves flag clear`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             BlockingRegions.ensureTable(call)
             val entered = AtomicBoolean(false)
             val cancelDone = AtomicBoolean(false)
@@ -343,7 +343,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 8 - thread with prior interrupt flag entering and leaving region against cancel keeps flag`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             BlockingRegions.ensureTable(call)
             val entered = AtomicBoolean(false)
             val cancelDone = AtomicBoolean(false)
@@ -385,7 +385,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 9 - fork registering against cancel is either refused or cancelled`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             val cancelled = AtomicBoolean(false)
             val refused = AtomicBoolean(false)
             val fork =
@@ -418,7 +418,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 10 - fork registering against owner return is either refused or cancelled`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             val ownerToken = Any()
             val cancelled = AtomicBoolean(false)
             val refused = AtomicBoolean(false)
@@ -452,8 +452,8 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 11 - prior interrupt survives entering second call region against first cancel`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
-            val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call1 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+            val call2 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             BlockingRegions.ensureTable(call2)
             val flagAfterExit = AtomicBoolean(false)
             val fork =
@@ -512,7 +512,7 @@ class CallStateInterleavingTest {
                 .build()
         Lincheck.runConcurrentTest(TWO_LEVEL_INVOCATIONS) {
             stage = CompletableFuture()
-            val clock = FixedClock()
+            val clock = ManualClock()
             val outer = Call(Call.nextId(), RequestOptions.EMPTY, clock)
             val middle = Call(Call.nextId(), RequestOptions.EMPTY, clock, parent = outer)
             val inner =
@@ -652,7 +652,7 @@ class CallStateInterleavingTest {
             val body = CloseCountingResponseBody.ofText("lc14")
             val kept = AtomicReference<Runnable?>()
             val handled = AtomicInteger(0)
-            val sender = FutureSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleReq, body)) }
+            val sender = StubAsyncSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleReq, body)) }
             val future = AtomicReference<CompletableFuture<Int>>()
 
             val t1 =
@@ -739,7 +739,7 @@ class CallStateInterleavingTest {
 
     @Test
     fun `ordered - attempt deadline fires attempt 1 hook before attempt 2 starts and call deadline ends call`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val attempt1Abort = AtomicInteger(0)
         val attempt2Abort = AtomicInteger(0)
@@ -873,7 +873,7 @@ class CallStateInterleavingTest {
 
     @Test
     fun `ordered - onAbort hook never runs while holding the region table lock`() {
-        val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val table = BlockingRegions.ensureTable(call)
         val heldLockDuringHook = AtomicBoolean(true)
         call.onAbort {
@@ -888,8 +888,8 @@ class CallStateInterleavingTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             repeat(20) { run ->
-                val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
-                val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+                val call1 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+                val call2 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
                 val table2 = BlockingRegions.ensureTable(call2)
                 val lockHeld = CountDownLatch(1)
                 val releaseLock = CountDownLatch(1)

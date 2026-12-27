@@ -11,7 +11,7 @@ import java.util.Objects
 
 /**
  * Strict Semantic Versioning 2.0.0 parser and precedence comparator used to evaluate
- * [HttpPlugin.requiresSdk] (SD-39, PLUG-8).
+ * [HttpPlugin.minSdkVersion] (SD-39, PLUG-8).
  *
  * Implements SemVer 2.0.0 grammar and §11 precedence rules:
  * - Core `<major>.<minor>.<patch>` are non-negative integers without leading zeros.

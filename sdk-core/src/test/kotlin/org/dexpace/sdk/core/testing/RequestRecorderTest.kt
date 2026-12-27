@@ -31,7 +31,7 @@ class RequestRecorderTest {
         recorder.record(c)
 
         assertEquals(listOf(a, b, c), recorder.snapshot())
-        assertEquals(3, recorder.callCount)
+        assertEquals(3, recorder.requestCount)
     }
 
     @Test
@@ -49,7 +49,7 @@ class RequestRecorderTest {
         } catch (_: UnsupportedOperationException) {
             // Either outcome is acceptable; what matters is the recorder's state.
         }
-        assertEquals(1, recorder.callCount)
+        assertEquals(1, recorder.requestCount)
         assertEquals(1, recorder.snapshot().size)
     }
 
@@ -61,7 +61,7 @@ class RequestRecorderTest {
         recorder.record(req("b"))
 
         assertEquals(1, snapshot.size, "Earlier snapshot must not see later records")
-        assertEquals(2, recorder.callCount)
+        assertEquals(2, recorder.requestCount)
     }
 
     @Test
@@ -88,7 +88,7 @@ class RequestRecorderTest {
             executor.shutdownNow()
         }
 
-        assertEquals(threadCount * perThread, recorder.callCount)
+        assertEquals(threadCount * perThread, recorder.requestCount)
         assertEquals(threadCount * perThread, recorder.snapshot().size)
     }
 }

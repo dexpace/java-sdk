@@ -1,5 +1,5 @@
-public final class org/dexpace/sdk/io/OkioIoProvider : org/dexpace/sdk/core/io/IoProvider {
-	public static final field INSTANCE Lorg/dexpace/sdk/io/OkioIoProvider;
+public final class org/dexpace/sdk/io/okio/OkioIoProvider : org/dexpace/sdk/core/io/IoProvider {
+	public static final field INSTANCE Lorg/dexpace/sdk/io/okio/OkioIoProvider;
 	public fun buffer ()Lorg/dexpace/sdk/core/io/Buffer;
 	public fun bufferedSink (Lorg/dexpace/sdk/core/io/Sink;)Lorg/dexpace/sdk/core/io/BufferedSink;
 	public fun bufferedSource (Lorg/dexpace/sdk/core/io/Source;)Lorg/dexpace/sdk/core/io/BufferedSource;

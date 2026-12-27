@@ -37,7 +37,7 @@ class StatusTest {
         // 999 is not in the canonical set: fromCode no longer throws, it surfaces the code.
         val unknown = Status.fromCode(999)
         assertEquals(999, unknown.code)
-        assertNull(unknown.statusName)
+        assertNull(unknown.name)
     }
 
     @Test
@@ -46,8 +46,8 @@ class StatusTest {
         for (vendorCode in intArrayOf(499, 520, 521, 522, 523, 524, 525, 526, 530)) {
             val status = Status.fromCode(vendorCode)
             assertEquals(vendorCode, status.code)
-            assertNull(status.statusName, "vendor code $vendorCode must not be treated as canonical")
-            assertFalse(status.isSuccess)
+            assertNull(status.name, "vendor code $vendorCode must not be treated as canonical")
+            assertFalse(status.isSuccessful)
         }
     }
 
@@ -66,41 +66,41 @@ class StatusTest {
 
     @Test
     fun `isSuccess is true for every 2xx status`() {
-        for (s in Status.canonicalStatuses) {
+        for (s in Status.CANONICAL) {
             if (s.code in 200..299) {
-                assertTrue(s.isSuccess, "$s should be considered successful")
+                assertTrue(s.isSuccessful, "$s should be considered successful")
             }
         }
         // Spot-checks
-        assertTrue(Status.OK.isSuccess)
-        assertTrue(Status.CREATED.isSuccess)
-        assertTrue(Status.NO_CONTENT.isSuccess)
-        assertTrue(Status.PARTIAL_CONTENT.isSuccess)
+        assertTrue(Status.OK.isSuccessful)
+        assertTrue(Status.CREATED.isSuccessful)
+        assertTrue(Status.NO_CONTENT.isSuccessful)
+        assertTrue(Status.PARTIAL_CONTENT.isSuccessful)
     }
 
     @Test
     fun `isSuccess is false for non-2xx statuses`() {
-        assertFalse(Status.CONTINUE.isSuccess)
-        assertFalse(Status.SWITCHING_PROTOCOLS.isSuccess)
-        assertFalse(Status.MOVED_PERMANENTLY.isSuccess)
-        assertFalse(Status.BAD_REQUEST.isSuccess)
-        assertFalse(Status.NOT_FOUND.isSuccess)
-        assertFalse(Status.INTERNAL_SERVER_ERROR.isSuccess)
+        assertFalse(Status.CONTINUE.isSuccessful)
+        assertFalse(Status.SWITCHING_PROTOCOLS.isSuccessful)
+        assertFalse(Status.MOVED_PERMANENTLY.isSuccessful)
+        assertFalse(Status.BAD_REQUEST.isSuccessful)
+        assertFalse(Status.NOT_FOUND.isSuccessful)
+        assertFalse(Status.INTERNAL_SERVER_ERROR.isSuccessful)
         // Non-standard 218 is in the 2xx range and IS reported as success — guard rail
         // for that boundary.
-        assertTrue(Status.THIS_IS_FINE.isSuccess)
+        assertTrue(Status.THIS_IS_FINE.isSuccessful)
     }
 
     @Test
     fun `isSuccess honours the 2xx range for unknown codes too`() {
-        assertTrue(Status.fromCode(299).isSuccess)
-        assertFalse(Status.fromCode(300).isSuccess)
-        assertFalse(Status.fromCode(199).isSuccess)
+        assertTrue(Status.fromCode(299).isSuccessful)
+        assertFalse(Status.fromCode(300).isSuccessful)
+        assertFalse(Status.fromCode(199).isSuccessful)
     }
 
     @Test
     fun `every canonical Status code is uniquely recoverable via fromCode`() {
-        for (s in Status.canonicalStatuses) {
+        for (s in Status.CANONICAL) {
             assertEquals(s, Status.fromCode(s.code), "round trip failed for $s")
         }
     }
@@ -131,8 +131,8 @@ class StatusTest {
 
     @Test
     fun `canonical constants expose a statusName`() {
-        assertEquals("OK", Status.OK.statusName)
-        assertEquals("INTERNAL_SERVER_ERROR", Status.INTERNAL_SERVER_ERROR.statusName)
+        assertEquals("OK", Status.OK.name)
+        assertEquals("INTERNAL_SERVER_ERROR", Status.INTERNAL_SERVER_ERROR.name)
     }
 
     // ---- LOOKUP map coverage ---------------------------------------------------
@@ -165,15 +165,15 @@ class StatusTest {
     fun `fromCode is total for non-existent codes`() {
         val s1 = Status.fromCode(1)
         assertEquals(1, s1.code)
-        assertNull(s1.statusName)
+        assertNull(s1.name)
 
         val s2 = Status.fromCode(600)
         assertEquals(600, s2.code)
-        assertNull(s2.statusName)
+        assertNull(s2.name)
 
         val sMax = Status.fromCode(Integer.MAX_VALUE)
         assertEquals(Integer.MAX_VALUE, sMax.code)
-        assertNull(sMax.statusName)
+        assertNull(sMax.name)
     }
 
     // ---- range predicates (T1) --------------------------------------------------------
@@ -190,7 +190,7 @@ class StatusTest {
     @Test
     fun `200 isSuccess and not isError`() {
         val s = Status.fromCode(200)
-        assertTrue(s.isSuccess)
+        assertTrue(s.isSuccessful)
         assertFalse(s.isError)
     }
 

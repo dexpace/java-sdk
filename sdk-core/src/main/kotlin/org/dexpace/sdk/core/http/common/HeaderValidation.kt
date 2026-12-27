@@ -81,7 +81,7 @@ internal fun requireValidHeaderName(rawName: String): String {
  * shipped transport, and a value only some can encode is refused at construction rather than
  * silently dropped by the stricter one mid-dispatch. This governs **outbound, caller-set** values;
  * a header parsed from an already-received response takes the lenient
- * [requireValidInboundHeaderValue] path (via `Headers.Builder.addUnsafeNonAscii`), which preserves
+ * [requireValidInboundHeaderValue] path (via `Headers.Builder.addInbound`), which preserves
  * the obs-text a server may legitimately send. [name] only labels the error message; the value
  * itself is never echoed, so a secret or oversized value is not leaked into a log line.
  *
@@ -107,7 +107,7 @@ internal fun requireValidHeaderValues(
 
 /**
  * Validates the [value] of an *inbound* (response) header [name] leniently. Like OkHttp's
- * `addUnsafeNonAscii`/`addLenient` read path, the ASCII restriction is dropped so **non-ASCII bytes
+ * `addInbound`/`addLenient` read path, the ASCII restriction is dropped so **non-ASCII bytes
  * are permitted**; unlike that path — which does no value validation at all — control characters are
  * still rejected here as defence-in-depth against a misbehaving transport (a stray CR/LF/NUL has no
  * place in a parsed field-value). RFC 7230 explicitly allows obs-text (`0x80`+) in field-content,
