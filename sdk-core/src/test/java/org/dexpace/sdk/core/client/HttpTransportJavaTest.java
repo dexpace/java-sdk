@@ -49,6 +49,28 @@ final class HttpTransportJavaTest {
         }
     }
 
+    /** Its executeAsync erases to other parameter types than HttpTransport declares. */
+    public static class GenericAsyncSupport<Q, C> {
+        public CompletionStage<Response> executeAsync(Q request, C call) {
+            return new CompletableFuture<>();
+        }
+    }
+
+    /** Static, so no transport's executeAsync. */
+    public static class StaticExecuteAsync {
+        public static CompletionStage<Response> executeAsync(Request request, Call call) {
+            return new CompletableFuture<>();
+        }
+    }
+
+    public static final class AsyncFromGenericSupport extends GenericAsyncSupport<Request, Call>
+            implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
     public static final class AsyncFromHiddenSupport extends HiddenAsyncSupport
             implements HttpTransport {
         @Override
@@ -83,12 +105,13 @@ final class HttpTransportJavaTest {
     }
 
     /**
-     * The superclass that declares executeAsync need not be a transport. javac also adds a bridge where it
-     * declares a narrower return type than HttpTransport does.
+     * The superclass that declares executeAsync need not be a transport. javac also adds a bridge where that
+     * superclass declares it with a narrower return type or with type parameters.
      */
     @Test
     void overrideFromASuperclassThatIsNoTransportIsNonBlocking() {
         assertTrue(new AsyncFromHiddenSupport().isNonBlocking());
         assertTrue(new AsyncFromNarrowSupport().isNonBlocking());
+        assertTrue(new AsyncFromGenericSupport().isNonBlocking());
     }
 }

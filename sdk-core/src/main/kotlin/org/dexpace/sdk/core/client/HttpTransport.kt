@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.UrlParts
 import java.io.IOException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.net.URL
 import java.util.concurrent.CompletionStage
 
@@ -81,7 +83,12 @@ public fun interface HttpTransport : AutoCloseable {
      * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
      * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
      */
-    public fun isNonBlocking(): Boolean = overridesExecuteAsync(javaClass)
+    public fun isNonBlocking(): Boolean =
+        try {
+            isExecuteAsyncOverride(javaClass.getMethod(EXECUTE_ASYNC, Request::class.java, Call::class.java))
+        } catch (_: NoSuchMethodException) {
+            false
+        }
 
     /**
      * Returns `true` when this transport would attempt to send a request to [url] rather than
@@ -100,25 +107,31 @@ public fun interface HttpTransport : AutoCloseable {
     }
 }
 
+private const val EXECUTE_ASYNC = "executeAsync"
+
 /**
- * Whether [type] has an `executeAsync` other than [HttpTransport]'s default.
+ * Whether [method], an `executeAsync`, is or calls one other than [HttpTransport]'s default.
  *
- * A bridge a compiler added is no override: it only calls the method [type] would otherwise inherit, so
+ * A bridge a compiler added is no override: it only calls the method its class would otherwise inherit, so
  * that method decides. Kotlin adds one, in every `-jvm-default` mode but `no-compatibility`, to each class
- * that implements an interface with default methods, [HttpTransport]'s own included. javac adds one to a
- * public class that inherits the method from a package-private class, and to a class whose superclass, a
- * transport or not, declares it with a narrower return type.
+ * that implements an interface with default methods, [HttpTransport]'s own included. javac adds one to a class
+ * that inherits the method from a package-private superclass, or from a superclass that is no transport and
+ * declares it with a narrower return type or with type parameters.
  */
-private fun overridesExecuteAsync(type: Class<*>): Boolean {
-    val method =
-        try {
-            type.getMethod("executeAsync", Request::class.java, Call::class.java)
-        } catch (_: NoSuchMethodException) {
-            return false
-        }
+private fun isExecuteAsyncOverride(method: Method): Boolean {
     val owner = method.declaringClass
     if (!method.isBridge) {
         return owner != HttpTransport::class.java
     }
-    return (listOfNotNull(owner.superclass) + owner.interfaces).any(::overridesExecuteAsync)
+    return (listOfNotNull(owner.superclass) + owner.interfaces)
+        .flatMap { it.methods.asList() }
+        .any { it.canBackExecuteAsync() && isExecuteAsyncOverride(it) }
 }
+
+/** Whether an `executeAsync` bridge may call this method, whose parameters a type parameter can widen. */
+private fun Method.canBackExecuteAsync(): Boolean =
+    name == EXECUTE_ASYNC &&
+        !Modifier.isStatic(modifiers) &&
+        parameterCount == 2 &&
+        parameterTypes[0].isAssignableFrom(Request::class.java) &&
+        parameterTypes[1].isAssignableFrom(Call::class.java)

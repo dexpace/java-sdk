@@ -102,6 +102,7 @@ class HttpTransportSpiTest {
         assertFalse(ExecuteOnly().isNonBlocking())
         assertFalse(ExecuteOnlySubclass().isNonBlocking())
         assertFalse(ExecuteOnlyThroughInterface().isNonBlocking())
+        assertFalse(ExecuteOnlyBesideOtherMethods().isNonBlocking())
         assertFalse(HttpTransport { _, _ -> error("not sent") }.isNonBlocking())
 
         val pipeline = HttpPipeline.builder(ExecuteOnly()).build()
@@ -135,6 +136,20 @@ class HttpTransportSpiTest {
     private interface TransportWithoutOverride : HttpTransport
 
     private class ExecuteOnlyThroughInterface : ExecuteOnly(), TransportWithoutOverride
+
+    /** Has a static and an overloaded `executeAsync`, neither of which a pipeline calls. */
+    private class ExecuteOnlyBesideOtherMethods : HttpTransportJavaTest.StaticExecuteAsync(), HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
+
+        @Suppress("unused")
+        fun executeAsync(
+            request: Any,
+            call: Call,
+        ): String = "$request $call"
+    }
 
     private open class Async : ExecuteOnly() {
         override fun executeAsync(
