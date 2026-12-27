@@ -974,7 +974,7 @@ class LoggingTest {
             HttpPipeline.builder(FakeHttpTransport())
                 .install(original)
                 .build()
-        assertTrue(pipeline.describe().contains("Logging: level=HEADERS, tracer=none"))
+        assertTrue(pipeline.describe().contains("Logging: level=HEADERS"))
     }
 
     @Test

@@ -123,6 +123,8 @@ internal class LoggingStage(
                     throw t
                 }
             received = raw
+            // Record response status on any active attempt span before preview capture can fail (OBS-44).
+            call.activeAttemptSpan?.setAttribute("http.response.status_code", raw.status.code)
             val responseState =
                 try {
                     prepareResponseForLogging(raw, ctx)

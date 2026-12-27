@@ -393,7 +393,7 @@ class SecurityNonPluginTest {
                 duringInstallError.get()?.let { throw it }
             }
         assertTrue(duringInstall.message!!.contains("com.example.rogue"))
-        assertTrue(duringInstall.message!!.contains("trustOrigin"))
+        assertTrue(duringInstall.message!!.contains("addTrustedOrigin"))
 
         val scope = assertNotNull(capturedScope.get())
         // After install() returns: keeping the scope and calling it from another thread MUST throw.
