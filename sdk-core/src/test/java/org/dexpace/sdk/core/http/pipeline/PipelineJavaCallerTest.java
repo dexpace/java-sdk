@@ -151,7 +151,7 @@ final class PipelineJavaCallerTest {
                                     String forked = chain.getCall().await(chain.getCall().fork(() -> "ok"));
                                     assertEquals("ok", forked);
                                     assertEquals("joined", chain.getCall().fork(() -> "joined").join());
-                                    try (Response side = chain.getCall().send(sideReq)) {
+                                    try (Response side = chain.getCall().sendSubrequest(sideReq)) {
                                         assertEquals(Status.OK, side.getStatus());
                                     }
                                     Sender detachedSideSender = chain.getCall().getDetachedSideSender();

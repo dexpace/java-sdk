@@ -90,6 +90,6 @@ class RedirectJavaTest {
             assertEquals(200, response.getStatus().getCode());
         }
         assertTrue(sawContext.get());
-        assertEquals(2, transport.getCallCount());
+        assertEquals(2, transport.getRequestCount());
     }
 }

@@ -83,7 +83,7 @@ class RetryJavaTest {
         try (Response res = pipeline.send(req)) {
             assertEquals(200, res.getStatus().getCode());
         }
-        assertEquals(2, transport.getCallCount());
+        assertEquals(2, transport.getRequestCount());
         assertTrue(pipeline.describe().contains(Retry.ID));
     }
 }
