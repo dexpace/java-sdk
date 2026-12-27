@@ -27,7 +27,7 @@ class MethodTest {
     @Test
     fun `toString returns the wire token for every method`() {
         for (m in Method.entries) {
-            assertEquals(m.method, m.toString(), "toString mismatch for $m")
+            assertEquals(m.token, m.toString(), "toString mismatch for $m")
         }
     }
 

@@ -560,7 +560,7 @@ class AsyncAmbientInterruptSweepTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Redirect.builder().shouldRedirect { throw primary }.build())
+                .install(Redirect.builder().redirectPredicate { throw primary }.build())
                 .build()
         val thrown = assertFailsWith<Throwable> { pipeline.send(request("/redir-close")) }
         assertCloseSuppressionOutcome(thrown, primary, closeErr, vmCloseError, "RedirectStage")

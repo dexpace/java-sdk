@@ -1995,7 +1995,7 @@ class LoggingTest {
         // Direct emitInstrumentationError must also rethrow VME rather than swallow it (PIPE-57).
         val diagThrown =
             assertFailsWith<OutOfMemoryError> {
-                emitInstrumentationError(
+                logInstrumentationError(
                     ClientLogger.forTesting(throwingSlf4j),
                     "http.instrumentation.test",
                     "test",
@@ -2481,13 +2481,16 @@ class LoggingTest {
     }
 
     @Test
-    fun `pre-normalized allowedQueryParamLowerNames preserves default identity and redacts URL headers`() {
+    fun `pre-normalized allowedQueryParameterLowerNames preserves default identity and redacts URL headers`() {
         val defaultAllowed = org.dexpace.sdk.core.instrumentation.UrlRedactor.DEFAULT_ALLOWED
-        assertSame(defaultAllowed, Logging.builder().level(HttpLogLevel.HEADERS).build().allowedQueryParamLowerNames)
+        assertSame(
+            defaultAllowed,
+            Logging.builder().level(HttpLogLevel.HEADERS).build().allowedQueryParameterLowerNames,
+        )
         assertSame(
             defaultAllowed,
             Logging.builder().level(HttpLogLevel.HEADERS).allowedQueryParameterNames(setOf("API-VERSION")).build()
-                .allowedQueryParamLowerNames,
+                .allowedQueryParameterLowerNames,
         )
 
         val fake = RecordingSlf4jLogger()

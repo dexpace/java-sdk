@@ -684,7 +684,7 @@ class SidePipelineTest {
 
     @Test
     fun `Call NONE send and detachedSideSender throw IllegalStateException before any request`() {
-        val ex1 = assertFailsWith<IllegalStateException> { Call.NONE.send(apiReq) }
+        val ex1 = assertFailsWith<IllegalStateException> { Call.NONE.sendSubrequest(apiReq) }
         assertTrue(ex1.message!!.contains("NONE"))
         val ex2 = assertFailsWith<IllegalStateException> { Call.NONE.detachedSideSender }
         assertTrue(ex2.message!!.contains("NONE"))
@@ -835,7 +835,7 @@ class SidePipelineTest {
                 .build()
         val customAllowAll =
             Redirect.builder()
-                .shouldRedirect { true }
+                .redirectPredicate { true }
                 .build()
 
         for (redirectPlugin in listOf(widened, customAllowAll)) {

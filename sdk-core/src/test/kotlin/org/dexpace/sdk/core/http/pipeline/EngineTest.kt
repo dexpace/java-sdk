@@ -1953,7 +1953,7 @@ class EngineTest {
                         .build(),
                 )
             "redirectPredicate" ->
-                builder.install(Redirect.builder().shouldRedirect { throwExpected(expected) }.build())
+                builder.install(Redirect.builder().redirectPredicate { throwExpected(expected) }.build())
             "retryPredicate" ->
                 builder.install(Retry.builder().retryPredicate { throwExpected(expected) }.build())
             "retryDelay" ->

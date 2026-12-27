@@ -906,7 +906,7 @@ class RetryTest {
                     .baseDelay(Duration.ofSeconds(1))
                     .maxDelay(Duration.ofSeconds(60))
                     .build()
-            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.use {
+            runCall(mode, transport, retry) { addEventSink(retryScheduledSink(scheduled)) }.use {
                 assertEquals(200, it.status.code, "[$mode]")
             }
             assertEquals(3, scheduled.size, "[$mode]")
@@ -936,7 +936,7 @@ class RetryTest {
                         }
                         .enqueueSync { r, _ -> response(r, Status.OK) }
                 val retry = Retry.builder().maxRetries(1).delayStrategy { custom }.build()
-                runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+                runCall(mode, transport, retry) { addEventSink(retryScheduledSink(scheduled)) }.close()
                 val event = scheduled.single()
                 assertEquals(custom ?: Duration.ofSeconds(5), event.delay, "[$mode] custom=$custom")
                 assertEquals(custom == null, event.isServerDirected, "[$mode] custom=$custom")
@@ -975,7 +975,7 @@ class RetryTest {
                     clock = clock,
                     scheduler = scheduler,
                 ) {
-                    eventSink(retryScheduledSink(events))
+                    addEventSink(retryScheduledSink(events))
                 }
             assertEquals(503, res.status.code, "[$mode] Retry-After: 61 must give up under 60s maxWait")
             assertEquals(1, transport.requestCount)
@@ -1470,7 +1470,7 @@ class RetryTest {
                         seenAttemptsInHook.add(call.attempt)
                         req.newBuilder().setHeader("X-Hook-Attempt", call.attempt.toString()).build()
                     }
-                    eventSink(
+                    addEventSink(
                         object : EventSink {
                             override fun observes(definition: EventDefinition<*>): Boolean =
                                 definition === CoreEvents.ATTEMPT_STARTED ||
@@ -1793,7 +1793,7 @@ class RetryTest {
                 .build()
         val resp =
             runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
-                eventSink(retryScheduledSink(scheduled))
+                addEventSink(retryScheduledSink(scheduled))
                 onRequest(Position.ATTEMPT) { r, call ->
                     parentAttempts.incrementAndGet()
                     call.sendSubrequest(sideReq).close()
@@ -1844,7 +1844,7 @@ class RetryTest {
                 .build()
         val resp =
             runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
-                eventSink(retryScheduledSink(scheduled))
+                addEventSink(retryScheduledSink(scheduled))
                 onRequest(Position.ATTEMPT) { r, call ->
                     val tooLongResp = call.sendSubrequest(sideReqTooLong)
                     sideStatusRef.set(tooLongResp.status.code)
@@ -1894,7 +1894,7 @@ class RetryTest {
                     .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
                     .enqueueSync { r, _ -> response(r, Status.OK) }
             val retry = Retry.builder().maxRetries(1).delayStrategy { Duration.ofSeconds(-5) }.build()
-            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+            runCall(mode, transport, retry) { addEventSink(retryScheduledSink(scheduled)) }.close()
             assertEquals(Duration.ZERO, scheduled.single().delay, "[$mode]")
         }
     }
@@ -1909,7 +1909,7 @@ class RetryTest {
                     .enqueueFailure(IOException("reset"))
                     .enqueueSync { r, _ -> response(r, Status.OK) }
             val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
-            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+            runCall(mode, transport, retry) { addEventSink(retryScheduledSink(scheduled)) }.close()
             assertEquals(2, scheduled.single().nextAttempt, "[$mode]")
         }
     }
@@ -1989,7 +1989,7 @@ class RetryTest {
                     .attemptTimeout(Duration.ofSeconds(2))
                     .build()
             runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
-                eventSink(retryScheduledSink(scheduled))
+                addEventSink(retryScheduledSink(scheduled))
                 install(
                     Auth.builder()
                         .addAuthenticator(slowChallengeAuth)
@@ -2059,7 +2059,7 @@ class RetryTest {
                         "[$mode, cancelInDelay=$cancelInDelay, onError=$onError] must abort immediately",
                     ) {
                         runCall(mode, transport, retryBuilder.build()) {
-                            eventSink(retryScheduledSink(scheduled))
+                            addEventSink(retryScheduledSink(scheduled))
                         }
                     }
                     assertEquals(

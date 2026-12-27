@@ -83,7 +83,7 @@ class JsonFieldTest {
     fun `fold dispatches to the matching branch`() {
         fun <T> label(field: JsonField<T>): String =
             field.fold(
-                onMissing = { "missing" },
+                onAbsent = { "missing" },
                 onNull = { "null" },
                 onKnown = { "known:$it" },
                 onRaw = { "raw:$it" },

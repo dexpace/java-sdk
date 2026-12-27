@@ -1383,7 +1383,7 @@ class AsyncPaginatorTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .executor(pool)
-                    .propagate {
+                    .addContextPropagator {
                         val captured = tenant.get()
                         ContextSnapshot {
                             val prior = tenant.get()

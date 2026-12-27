@@ -131,7 +131,7 @@ class WaitsTest {
 
             // awaitUntil must receive the full 10s remaining and succeed without false deadline failure.
             val seenWaitArgs = ArrayList<Duration>()
-            child.awaitUntil { rem ->
+            child.awaitCondition { rem ->
                 seenWaitArgs.add(rem)
                 true
             }
@@ -149,7 +149,7 @@ class WaitsTest {
             // Exceeding parent budget during awaitUntil throws DeadlineExceededException, never attempt timeout.
             val expiredInAwait =
                 assertFailsWith<DeadlineExceededException> {
-                    child.awaitUntil { rem ->
+                    child.awaitCondition { rem ->
                         assertEquals(Duration.ofSeconds(7), rem)
                         parentClock.advance(Duration.ofSeconds(7))
                         false
@@ -732,7 +732,7 @@ class WaitsTest {
 
                 val thrown =
                     runCatching {
-                        call.awaitUntil { left ->
+                        call.awaitCondition { left ->
                             Thread.sleep(minOf(left.toMillis(), 10L))
                             false
                         }
@@ -1005,7 +1005,7 @@ class WaitsTest {
 
         // Returns true on 2nd call
         val attempts = AtomicInteger(0)
-        call.awaitUntil { rem ->
+        call.awaitCondition { rem ->
             assertTrue(!rem.isNegative, "remaining must never be negative")
             if (attempts.incrementAndGet() == 1) {
                 clock.advance(Duration.ofSeconds(1))
@@ -1019,7 +1019,7 @@ class WaitsTest {
 
         // Never succeeds -> throws DeadlineExceededException when clock passes deadline
         assertFailsWith<DeadlineExceededException> {
-            call.awaitUntil { _ ->
+            call.awaitCondition { _ ->
                 clock.advance(Duration.ofSeconds(2))
                 false
             }
@@ -1027,17 +1027,17 @@ class WaitsTest {
 
         // Unbounded wait receives Duration.ofNanos(Long.MAX_VALUE)
         val unbounded = Call(Call.nextId(), RequestOptions.EMPTY, clock)
-        unbounded.awaitUntil { rem ->
+        unbounded.awaitCondition { rem ->
             assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
             true
         }
 
         // Throwing wait propagates unchanged
         val boom = IllegalArgumentException("bad wait")
-        assertSame(boom, assertFailsWith<IllegalArgumentException> { unbounded.awaitUntil { throw boom } })
+        assertSame(boom, assertFailsWith<IllegalArgumentException> { unbounded.awaitCondition { throw boom } })
 
         // NONE passes unbounded duration and returns on true
-        Call.NONE.awaitUntil { rem ->
+        Call.NONE.awaitCondition { rem ->
             assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
             true
         }
@@ -1084,7 +1084,7 @@ class WaitsTest {
                     chain.call.sleep(Duration.ofMillis(10))
                     val v = chain.call.await(CompletableFuture.completedFuture("ok"))
                     assertEquals("ok", v)
-                    chain.call.awaitUntil { true }
+                    chain.call.awaitCondition { true }
                     chain.proceed(r)
                 }
                 .build()
@@ -1201,7 +1201,7 @@ class WaitsTest {
         val child = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = parent)
         val rounds = AtomicInteger(0)
         val observedRemaining = ArrayList<Duration>()
-        child.awaitUntil { rem ->
+        child.awaitCondition { rem ->
             observedRemaining.add(rem)
             if (rounds.incrementAndGet() == 1) {
                 parentClock.advance(Duration.ofSeconds(1))

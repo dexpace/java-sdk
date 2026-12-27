@@ -223,7 +223,7 @@ class HttpExceptionFactoryTest {
                 status = Status.TOO_MANY_REQUESTS,
                 headers = Headers.Builder().build(),
                 body = null,
-                value = payload,
+                payload = payload,
             ) {}
         assertSame(payload, ex.payload, "value must be carried through as the same instance")
         assertEquals(true, ex.isRetryable, "429 is retryable")

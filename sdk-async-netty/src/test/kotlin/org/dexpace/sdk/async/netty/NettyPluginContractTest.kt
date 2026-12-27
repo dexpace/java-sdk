@@ -72,7 +72,7 @@ class NettyPluginContractTest : HttpPluginContract() {
         nettyFuture.addListener { f ->
             if (f.isCancelled) {
                 cf.cancel(false)
-            } else if (f.isSuccessful) {
+            } else if (f.isSuccess) {
                 val res = nettyFuture.now
                 if (!cf.complete(res)) {
                     res.close()

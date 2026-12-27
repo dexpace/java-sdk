@@ -325,7 +325,7 @@ class RedirectTest {
                         .enqueueSync { req, _ -> okResponse(req) }
                 val redirectBuilder = Redirect.builder()
                 if (viaPredicate) {
-                    redirectBuilder.followSeeOther(false).shouldRedirect { true }
+                    redirectBuilder.followSeeOther(false).redirectPredicate { true }
                 } else {
                     redirectBuilder.followSeeOther(true)
                 }
@@ -478,7 +478,7 @@ class RedirectTest {
                 .addTrustedOrigin("https://partner.example")
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             observedCrossOrigin += ctx.isCrossOrigin
                             true
                         }
@@ -514,7 +514,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .maxHops(4)
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -536,7 +536,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -565,7 +565,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -789,7 +789,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .logger(ClientLogger.forTesting(fakeLogger))
-                        .shouldRedirect {
+                        .redirectPredicate {
                             predicateCalled.set(true)
                             true
                         }
@@ -947,7 +947,7 @@ class RedirectTest {
                     HttpPipeline.builder(transport)
                         .install(
                             Redirect.builder()
-                                .shouldRedirect {
+                                .redirectPredicate {
                                     count.incrementAndGet()
                                     true
                                 }
@@ -977,7 +977,7 @@ class RedirectTest {
                         .remove(Retry.ID)
                         .install(
                             Redirect.builder()
-                                .shouldRedirect {
+                                .redirectPredicate {
                                     count.incrementAndGet()
                                     true
                                 }
@@ -1017,7 +1017,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .maxHops(0)
-                        .shouldRedirect {
+                        .redirectPredicate {
                             count.incrementAndGet()
                             true
                         }
@@ -1148,7 +1148,7 @@ class RedirectTest {
                 .enqueueSync { req, _ -> redirectResponse(req, 302, "https://api.example/v2", body = body) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Redirect.builder().shouldRedirect { false }.build())
+                .install(Redirect.builder().redirectPredicate { false }.build())
                 .build()
         val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
         assertEquals(302, resp.status.code)
@@ -1168,7 +1168,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             contexts += Triple(ctx.location.toExternalForm(), ctx.call.hop, ctx.isCrossOrigin)
                             assertTrue(ctx.call.id > 0L)
                             val expectedReq =
@@ -1202,7 +1202,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { throw IllegalArgumentException("predicate boom") }
+                        .redirectPredicate { throw IllegalArgumentException("predicate boom") }
                         .build(),
                 )
                 .build()
@@ -1392,7 +1392,7 @@ class RedirectTest {
                 .addEventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .install(
                     Redirect.builder()
-                        .shouldRedirect {
+                        .redirectPredicate {
                             clock.advance(Duration.ofSeconds(10))
                             true
                         }
@@ -1430,7 +1430,7 @@ class RedirectTest {
                 .onFailure(Position.CALL) { _, _ -> IOException("mapped-by-call-hook") }
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             if (mode == DriverMode.SYNC) {
                                 Thread.currentThread().interrupt()
                             } else {
@@ -1490,7 +1490,7 @@ class RedirectTest {
                 .clock(clock)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             clock.advance(Duration.ofSeconds(2))
                             observedRemaining = ctx.call.remainingTime()
                             ctx.call.sleep(Duration.ofSeconds(2))
@@ -1596,7 +1596,7 @@ class RedirectTest {
                 .addEventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .install(
                     Redirect.builder()
-                        .shouldRedirect {
+                        .redirectPredicate {
                             clock.advance(Duration.ofSeconds(2))
                             true
                         }

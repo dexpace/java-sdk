@@ -582,7 +582,7 @@ class UrlBoundaryGuardSweepTest {
         val longValue = "v".repeat(LONG_QUERY_VALUE_LEN)
         val url = URL("https://evil.example/path?a=$longValue&b=$longValue&c=$longValue;d=$longValue")
         val request = Request.builder().method(Method.GET).url(url).build()
-        val secretHeaders = CallPlan.emptySecretHeaders
+        val secretHeaders = CallPlan.defaultSecretHeaders
         val secretQueryParams = setOf("api_key", "access_token")
 
         repeat(ALLOC_WARMUP_CALLS) {

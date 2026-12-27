@@ -462,7 +462,7 @@ class PropagationTest {
         val captures = AtomicInteger(0)
         val pipeline =
             HttpPipeline.builder(okTransport())
-                .propagate {
+                .addContextPropagator {
                     captures.incrementAndGet()
                     ContextSnapshot { noopContextScope }
                 }

@@ -155,7 +155,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(pool)
-                .propagate { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
+                .addContextPropagator { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
                 .intercept(Position.CALL) { req, chain ->
                     failing.set(1)
                     val side = chain.call.detachedSideSender.sendAsync(req)
@@ -174,7 +174,7 @@ class SegmentFailureTest {
     fun `a cancellation a propagator throws does not read as the caller's`() {
         val foreign = CancellationException("foreign")
         val capturing =
-            HttpPipeline.builder(respondingTransport()).executor(pool).propagate { throw foreign }.build()
+            HttpPipeline.builder(respondingTransport()).executor(pool).addContextPropagator { throw foreign }.build()
         val restoring = propagating(respondingTransport(), restoreFailingAt(1, foreign))
         for (pipeline in listOf(capturing, restoring)) {
             val future = pipeline.sendAsync(sampleReq)
@@ -400,7 +400,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(reportingExecutor(reachedExecutor))
-                .propagate { ContextSnapshot { closingOnce(fatal) } }
+                .addContextPropagator { ContextSnapshot { closingOnce(fatal) } }
                 .build()
         val future = pipeline.sendAsync(sampleReq)
         assertSame<Throwable?>(fatal, reachedExecutor.poll(FAILSAFE_SECONDS, TimeUnit.SECONDS))
@@ -563,7 +563,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .executor(pool)
-                .propagate { ContextSnapshot { ContextScope { if (forking.get()) throw boom } } }
+                .addContextPropagator { ContextSnapshot { ContextScope { if (forking.get()) throw boom } } }
                 .intercept(Position.CALL) { req, chain ->
                     val fork =
                         chain.call.fork {
@@ -594,7 +594,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .executor(pool)
-                .propagate { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
+                .addContextPropagator { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
                 .install(
                     Auth.builder()
                         .addAuthenticator(HttpBearerAuthenticator("oauth", credential))

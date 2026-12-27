@@ -88,7 +88,7 @@ class NettyTest {
         }
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertTrue(listenerDone.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertTrue(future.isSuccessful)
+        assertTrue(future.isSuccess)
         future.now.use { assertEquals(200, it.status.code) }
         assertEquals("netty-sdk-worker", seenWorker.get())
         assertTrue(listenerInEventLoop.get(), "Netty listeners must fire on promiseExecutor")
@@ -101,7 +101,7 @@ class NettyTest {
         val pipeline = HttpPipeline.builder(transport).executor(workerExecutor).build()
         val future = pipeline.sendNettyFuture(getRequest(), promiseExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertTrue(future.isSuccessful)
+        assertTrue(future.isSuccess)
         future.now.use { assertEquals(201, it.status.code) }
     }
 
@@ -169,7 +169,7 @@ class NettyTest {
             }
         val future = sender.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertFalse(future.isSuccessful)
+        assertFalse(future.isSuccess)
         assertSame(sentinel, future.cause())
     }
 
@@ -307,7 +307,7 @@ class NettyTest {
         assertTrue(promiseExecutor.submit {}.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
 
         var deliveredClosedPrematurely = false
-        if (nettyFuture.isSuccessful) {
+        if (nettyFuture.isSuccess) {
             val delivered = nettyFuture.now
             if (body.closeCount != 0) {
                 deliveredClosedPrematurely = true

@@ -225,7 +225,7 @@ class SecretCheckTest {
     private fun urlHolds(
         host: String,
         port: Int,
-    ): Boolean = runCatching { URL("http", host, port, "/") }.isSuccessful
+    ): Boolean = runCatching { URL("http", host, port, "/") }.isSuccess
 
     @Test
     fun `a stripped spelling with no origin loses its authority rather than throwing`() {

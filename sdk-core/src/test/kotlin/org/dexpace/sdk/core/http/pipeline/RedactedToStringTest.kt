@@ -487,7 +487,7 @@ class RedactedToStringTest {
                 .addToken(PLANTED_API_KEY)
         val tracingBuilder =
             org.dexpace.sdk.core.http.pipeline.plugins.Tracing.builder()
-                .tracer(org.dexpace.sdk.core.instrumentation.NoopTracer.INSTANCE)
+                .tracer(org.dexpace.sdk.core.instrumentation.NoopTracer)
         assertTrue(
             idempotencyBuilder.toString().startsWith("Idempotency.Builder("),
             "Idempotency.Builder must override toString(): $idempotencyBuilder",

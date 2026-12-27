@@ -926,11 +926,11 @@ public abstract class HttpTransportContract {
                 val req =
                     Request.builder()
                         .method(method)
-                        .url(server.url("/empty-${method.method.lowercase()}").toUrl())
+                        .url(server.url("/empty-${method.token.lowercase()}").toUrl())
                         .build()
                 transport.execute(req, Call.NONE).close()
                 val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals(method.method, recorded.method)
+                assertEquals(method.token, recorded.method)
                 assertEquals(0L, recorded.bodySize, "$method must send an empty body")
                 assertEquals("0", recorded.headers["Content-Length"], "$method must send Content-Length: 0")
             }

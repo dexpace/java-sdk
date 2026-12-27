@@ -503,7 +503,7 @@ class SenderTest {
                 assertTrue(ran.await(5, TimeUnit.SECONDS), "race $race: the task must run")
                 val outcome = runCatching { future.get(5, TimeUnit.SECONDS) }
                 assertTrue(handled.get() <= 1, "race $race: the handler ran ${handled.get()} times")
-                assertEquals(handled.get() == 1, outcome.isSuccessful, "race $race: $outcome")
+                assertEquals(handled.get() == 1, outcome.isSuccess, "race $race: $outcome")
                 assertEquals(1, body.closeCount, "race $race: the response must be closed once")
             }
         } finally {

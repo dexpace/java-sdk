@@ -683,7 +683,7 @@ class SecurityWireSuiteTest {
                     serverA.enqueue(MockResponse.Builder().code(200).body("done").build())
                     val pipe303 =
                         HttpPipeline.builder(transport)
-                            .install(Redirect.builder().followSeeOther(false).shouldRedirect { true }.build())
+                            .install(Redirect.builder().followSeeOther(false).redirectPredicate { true }.build())
                             .build()
                     val postReq =
                         Request.builder()
