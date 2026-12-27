@@ -157,7 +157,7 @@ public abstract class HttpTransportContract {
                     val pipeline = HttpPipeline.builder(view).build()
                     val opts = RequestOptions.builder().timeout(Duration.ofMillis(500)).build()
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { pipeline.send(getRequest("/held"), opts).close() }
+                    val failure = catchFailure { pipeline.sendThrough(view, getRequest("/held"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
                         DeadlineExceededException::class.java,
@@ -193,7 +193,7 @@ public abstract class HttpTransportContract {
                 val pipeline = HttpPipeline.builder(view).build()
                 val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
                 val text =
-                    pipeline.send(getRequest("/trickle"), opts).use { response ->
+                    pipeline.sendThrough(view, getRequest("/trickle"), opts).use { response ->
                         assertEquals(200, response.status.code)
                         response.body?.string()
                     }
@@ -220,7 +220,8 @@ public abstract class HttpTransportContract {
                             .attemptTimeout(Duration.ofMillis(300))
                             .timeout(Duration.ofSeconds(30))
                             .build()
-                    val failure = catchFailure { pipeline.send(getRequest("/attempt-timeout"), opts).close() }
+                    val failure =
+                        catchFailure { pipeline.sendThrough(view, getRequest("/attempt-timeout"), opts).close() }
                     assertInstanceOf(
                         NetworkException::class.java,
                         failure,
@@ -380,15 +381,11 @@ public abstract class HttpTransportContract {
                 for (view in transportViews(transport)) {
                     val timeout = Duration.ofMillis(500)
                     val clock = ReachDeadlineAfterCheckBeforeSendClock(timeout)
-                    // Use sync-only triggering wrapper on the sync view and async-triggering on async view.
-                    val wrapped =
-                        onEnterTransport(view, includeAsync = view === transport && supportsNonBlockingAsync) {
-                            clock.enterTransport()
-                        }
+                    val wrapped = onEnterTransport(view, clock::enterTransport)
                     val pipeline = HttpPipeline.builder(wrapped).clock(clock).build()
                     val opts = RequestOptions.builder().timeout(timeout).build()
                     val startNanos = System.nanoTime()
-                    val failure = catchFailure { pipeline.send(getRequest("/zero-arm"), opts).close() }
+                    val failure = catchFailure { pipeline.sendThrough(view, getRequest("/zero-arm"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
                         DeadlineExceededException::class.java,
@@ -406,47 +403,34 @@ public abstract class HttpTransportContract {
         }
     }
 
+    /** Runs [onEnter] as a request enters the one member [view], from [transportViews], offers. */
     private fun onEnterTransport(
-        delegate: HttpTransport,
-        includeAsync: Boolean,
+        view: HttpTransport,
         onEnter: () -> Unit,
     ): HttpTransport =
-        if (includeAsync) {
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response {
-                    onEnter()
-                    return delegate.execute(request, call)
-                }
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response>? {
-                    onEnter()
-                    return delegate.executeAsync(request, call)
-                }
-
-                override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
-
-                override fun canSend(url: URL): Boolean = delegate.canSend(url)
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response {
+                onEnter()
+                return view.execute(request, call)
             }
-        } else {
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response {
-                    onEnter()
-                    return delegate.execute(request, call)
+
+            override fun executeAsync(
+                request: Request,
+                call: Call,
+            ): CompletionStage<Response>? {
+                if (!view.isNonBlocking()) {
+                    return null
                 }
-
-                override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
-
-                override fun canSend(url: URL): Boolean = delegate.canSend(url)
+                onEnter()
+                return view.executeAsync(request, call)
             }
+
+            override fun isNonBlocking(): Boolean = view.isNonBlocking()
+
+            override fun canSend(url: URL): Boolean = view.canSend(url)
         }
 
     /**
@@ -672,7 +656,7 @@ public abstract class HttpTransportContract {
                         .url(server.url("/host-check").toUrl())
                         .addHeader("Host", "evil.example")
                         .build()
-                HttpPipeline.builder(view).build().send(req).close()
+                HttpPipeline.builder(view).build().sendThrough(view, req).close()
                 val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 val hostHeader = requireNotNull(recorded.headers["Host"])
                 assertFalse(
@@ -1005,7 +989,7 @@ public abstract class HttpTransportContract {
                 server.enqueue(MockResponse.Builder().code(200).body("reached").build())
 
                 val pipeline = HttpPipeline.builder(view).build()
-                pipeline.send(getRequest("/v1/items?page=1")).use { response ->
+                pipeline.sendThrough(view, getRequest("/v1/items?page=1")).use { response ->
                     assertEquals(200, response.status.code)
                     assertEquals("reached", response.body?.string())
                 }
@@ -1768,15 +1752,31 @@ public abstract class HttpTransportContract {
             .build()
 
     /**
-     * Returns the transport views to exercise: `execute`-only view plus the full transport when
-     * [supportsNonBlockingAsync] is true.
+     * Returns one view of [transport] per member it implements: `execute` alone, and `executeAsync` alone
+     * when [supportsNonBlockingAsync] is true. A case sends through each with [sendThrough].
      */
     protected fun transportViews(transport: HttpTransport): List<HttpTransport> =
-        if (supportsNonBlockingAsync) {
-            listOf(syncOnlyView(transport), transport)
-        } else {
-            listOf(transport)
+        listOfNotNull(syncOnlyView(transport), asyncOnlyView(transport).takeIf { supportsNonBlockingAsync })
+
+    /**
+     * Sends [request] through this pipeline over [view], from [transportViews], so that the member [view]
+     * offers runs it, and waits for the response. `HttpPipeline.send` holds its thread and so runs
+     * `execute` even over a non-blocking transport (SEAM-16); only `sendAsync` reaches `executeAsync`.
+     */
+    protected fun HttpPipeline.sendThrough(
+        view: HttpTransport,
+        request: Request,
+        options: RequestOptions = RequestOptions.EMPTY,
+    ): Response {
+        if (!view.isNonBlocking()) {
+            return send(request, options)
         }
+        return try {
+            sendAsync(request, options, Runnable::run).get(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
 
     /** Wraps [transport] so callers exercise its blocking `execute(request, call)` member directly. */
     protected fun syncOnlyView(transport: HttpTransport): HttpTransport =
@@ -1787,6 +1787,24 @@ public abstract class HttpTransportContract {
             ): Response = transport.execute(request, call)
 
             override fun isNonBlocking(): Boolean = false
+
+            override fun canSend(url: URL): Boolean = transport.canSend(url)
+        }
+
+    /** Wraps [transport] so callers exercise its `executeAsync(request, call)` member alone: `execute` fails. */
+    protected fun asyncOnlyView(transport: HttpTransport): HttpTransport =
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response = throw AssertionError("execute ran where the case exercises executeAsync")
+
+            override fun executeAsync(
+                request: Request,
+                call: Call,
+            ): CompletionStage<Response>? = transport.executeAsync(request, call)
+
+            override fun isNonBlocking(): Boolean = true
 
             override fun canSend(url: URL): Boolean = transport.canSend(url)
         }
@@ -2168,6 +2186,9 @@ public abstract class HttpTransportContract {
         }
     }
 }
+
+/** Bounds a wait for an asynchronous send that never completes, so its case fails with a timeout. */
+private const val ASYNC_FAILSAFE_SECONDS: Long = 15L
 
 /** Larger than a transport buffers along with the headers, so a body read reaches its stream. */
 private const val INTERRUPTED_READ_BODY_BYTES: Int = 256 * 1024
