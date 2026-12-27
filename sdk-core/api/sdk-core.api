@@ -736,8 +736,8 @@ public abstract interface class org/dexpace/sdk/core/http/pipeline/Interceptor {
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/Order {
-	public final fun after ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
-	public final fun before ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
+	public final fun andAfter ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
+	public final fun andBefore ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -749,8 +749,8 @@ public final class org/dexpace/sdk/core/http/pipeline/Order {
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/Order$Companion {
-	public final fun after ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
-	public final fun before ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
+	public final fun andAfter ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
+	public final fun andBefore ([Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/Order;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/Position : java/lang/Enum {

@@ -225,7 +225,7 @@ class RedactedToStringTest {
         builder: HttpPipeline.Builder,
     ): List<Pair<String, String>> {
         val chain = Chain(call, ChainInvocation(Thread.currentThread()), null) { r, _ -> okResponse(r) }
-        val order = Order.before("com.example.a").after("com.example.b")
+        val order = Order.before("com.example.a").andAfter("com.example.b")
         val security = SecurityRequirement.of("apiKey", "items:read")
         val proxy =
             ProxyOptions.builder()

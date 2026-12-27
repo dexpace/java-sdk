@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
  * Coverage focus: identity-cache for the [OkioBuffer] wrapper, close forwarding, repeated
  * reads exercising the cached-wrapper branch, and exhaustion semantics.
  */
-class ForeignSourceAdapterTest {
+class SdkSourceAdapterTest {
     @BeforeTest
     fun installProvider() {
         Io.installProvider(OkioIoProvider)

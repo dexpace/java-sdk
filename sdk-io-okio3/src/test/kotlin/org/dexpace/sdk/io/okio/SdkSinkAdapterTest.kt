@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  * Coverage focus: identity-cache for `OkioBuffer` wrapper, flush idempotency, close
  * idempotency, write through both Okio-backed and foreign Buffer sources.
  */
-class ForeignSinkAdapterTest {
+class SdkSinkAdapterTest {
     @BeforeTest
     fun installProvider() {
         Io.installProvider(OkioIoProvider)

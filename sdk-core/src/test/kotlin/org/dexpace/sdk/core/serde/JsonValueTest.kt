@@ -17,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-class RawJsonTest {
+class JsonValueTest {
     // ----- Obj -----
 
     @Test

@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  * `else` branch that does a pump loop through an intermediate `OkioBuffer`, and on the
  * contract guard that rejects a foreign Source returning 0 for a non-zero byteCount.
  */
-class WriteAllIntoTest {
+class OkioTransfersTest {
     @BeforeTest
     fun installProvider() {
         Io.installProvider(OkioIoProvider)

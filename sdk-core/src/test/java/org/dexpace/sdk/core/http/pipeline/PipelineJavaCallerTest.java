@@ -55,7 +55,7 @@ final class PipelineJavaCallerTest {
                         .onRequest(Position.CALL, (req, call) -> req.newBuilder().addHeader(X_JAVA, "yes").build())
                         .onRequest(
                                 Position.ATTEMPT,
-                                Order.after("acme.missing").before("acme.other"),
+                                Order.after("acme.missing").andBefore("acme.other"),
                                 (req, call) -> req)
                         .onResponse(Position.CALL, (resp, call) -> resp)
                         .onFailure(Position.CALL, (err, call) -> err)
