@@ -56,8 +56,7 @@ public object OkioIoProvider : IoProvider {
 
     override fun sink(output: OutputStream): BufferedSink = OkioBufferedSink(output.sink().buffer())
 
-    override fun bufferedSource(source: Source): BufferedSource =
-        OkioBufferedSource(SdkSourceAdapter(source).buffer())
+    override fun bufferedSource(source: Source): BufferedSource = OkioBufferedSource(SdkSourceAdapter(source).buffer())
 
     override fun bufferedSink(sink: Sink): BufferedSink = OkioBufferedSink(SdkSinkAdapter(sink).buffer())
 }

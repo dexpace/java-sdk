@@ -190,8 +190,7 @@ internal class JacksonSerializer internal constructor(
     private val mapper: ObjectMapper,
 ) : Serializer {
     /** @throws SerializationException if [input] cannot be encoded. */
-    override fun serialize(input: Any): String =
-        translateSerializationExceptions { mapper.writeValueAsString(input) }
+    override fun serialize(input: Any): String = translateSerializationExceptions { mapper.writeValueAsString(input) }
 
     /** @throws SerializationException if [input] cannot be encoded. */
     override fun serializeToByteArray(input: Any): ByteArray =

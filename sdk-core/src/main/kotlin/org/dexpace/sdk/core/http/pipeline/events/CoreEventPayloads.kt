@@ -467,8 +467,7 @@ public class CredentialRefreshed private constructor(
 
     override fun hashCode(): Int = Objects.hash(callId, scheme, isProactive)
 
-    override fun toString(): String =
-        "CredentialRefreshed(callId=$callId, scheme=$scheme, isProactive=$isProactive)"
+    override fun toString(): String = "CredentialRefreshed(callId=$callId, scheme=$scheme, isProactive=$isProactive)"
 
     internal companion object {
         @JvmSynthetic

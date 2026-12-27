@@ -75,8 +75,7 @@ public class Tracing private constructor(
             return Tracing(configured)
         }
 
-        override fun toString(): String =
-            "Tracing.Builder(tracer=${tracer?.javaClass?.simpleName ?: "none"})"
+        override fun toString(): String = "Tracing.Builder(tracer=${tracer?.javaClass?.simpleName ?: "none"})"
 
         internal companion object {
             @JvmSynthetic
