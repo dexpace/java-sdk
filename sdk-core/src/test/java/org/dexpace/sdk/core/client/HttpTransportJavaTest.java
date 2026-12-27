@@ -56,6 +56,20 @@ final class HttpTransportJavaTest {
         }
     }
 
+    public static class GenericResultSupport<S> {
+        public S executeAsync(Request request, Call call) {
+            return null;
+        }
+    }
+
+    public static final class AsyncFromGenericResult
+            extends GenericResultSupport<CompletionStage<Response>> implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
     /** Static, so no transport's executeAsync. */
     public static class StaticExecuteAsync {
         public static CompletionStage<Response> executeAsync(Request request, Call call) {
@@ -113,5 +127,6 @@ final class HttpTransportJavaTest {
         assertTrue(new AsyncFromHiddenSupport().isNonBlocking());
         assertTrue(new AsyncFromNarrowSupport().isNonBlocking());
         assertTrue(new AsyncFromGenericSupport().isNonBlocking());
+        assertTrue(new AsyncFromGenericResult().isNonBlocking());
     }
 }

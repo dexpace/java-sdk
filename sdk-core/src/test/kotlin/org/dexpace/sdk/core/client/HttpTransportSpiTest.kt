@@ -20,7 +20,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -104,6 +104,7 @@ class HttpTransportSpiTest {
         assertFalse(ExecuteOnlySubclass().isNonBlocking())
         assertFalse(ExecuteOnlyThroughInterface().isNonBlocking())
         assertFalse(ExecuteOnlyBesideOtherMethods().isNonBlocking())
+        assertFalse(ExecuteOnlyBelowOtherMethods().isNonBlocking())
         assertFalse(HttpTransport { _, _ -> error("not sent") }.isNonBlocking())
 
         val pipeline = HttpPipeline.builder(ExecuteOnly()).build()
@@ -126,19 +127,23 @@ class HttpTransportSpiTest {
     fun `isNonBlocking survives a supertype that names a class missing at run time`() {
         // Such as a library's base class with a method for an optional dependency. The bridge may lead there,
         // so it counts as an override, and building a pipeline over the transport must not fail.
-        val own = listOf(Bindable::class.java, ExecuteOnlyBindable::class.java)
-        val loader = HidingClassLoader(hidden = MissingDependency::class.java, own = own)
-        val type = loader.loadClass(ExecuteOnlyBindable::class.java.name)
-        assertFailsWith<NoClassDefFoundError> { type.superclass.methods }
+        // A class loader reports the missing class by ClassNotFoundException, or by an exception of its own.
+        for (failure in listOf(ClassNotFoundException("missing"), IllegalStateException("missing"))) {
+            val own = listOf(Bindable::class.java, ExecuteOnlyBindable::class.java)
+            val loader = HidingClassLoader(MissingDependency::class.java, failure, own)
+            val type = loader.loadClass(ExecuteOnlyBindable::class.java.name)
+            assertFails { type.superclass.methods }
 
-        val transport = type.getDeclaredConstructor().newInstance() as HttpTransport
-        assertTrue(transport.isNonBlocking())
-        HttpPipeline.builder(transport).build()
+            val transport = type.getDeclaredConstructor().newInstance() as HttpTransport
+            assertTrue(transport.isNonBlocking(), "$failure")
+            HttpPipeline.builder(transport).build()
+        }
     }
 
-    /** Loads the [own] classes itself, and finds [hidden] nowhere. */
+    /** Loads the [own] classes itself, and throws [failure] for [hidden]. */
     private class HidingClassLoader(
         private val hidden: Class<*>,
+        private val failure: Exception,
         private val own: List<Class<*>>,
     ) : ClassLoader(hidden.classLoader) {
         override fun loadClass(
@@ -146,7 +151,7 @@ class HttpTransportSpiTest {
             resolve: Boolean,
         ): Class<*> {
             if (name == hidden.name) {
-                throw ClassNotFoundException(name)
+                throw failure
             }
             val source = own.find { it.name == name } ?: return super.loadClass(name, resolve)
             return findLoadedClass(name) ?: define(source)
@@ -187,6 +192,34 @@ class HttpTransportSpiTest {
             request: Any,
             call: Call,
         ): String = "$request $call"
+    }
+
+    /** Each method differs from `executeAsync` in one way that rules it out as what a bridge calls. */
+    @Suppress("unused")
+    open class OtherMethods {
+        fun oneParameter(request: Request): CompletionStage<Response>? = error("$request")
+
+        fun otherRequest(
+            request: String,
+            call: Call,
+        ): CompletionStage<Response>? = error("$request $call")
+
+        fun otherCall(
+            request: Request,
+            call: String,
+        ): CompletionStage<Response>? = error("$request $call")
+
+        fun otherResult(
+            request: Request,
+            call: Call,
+        ): String = "$request $call"
+    }
+
+    private class ExecuteOnlyBelowOtherMethods : OtherMethods(), HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
     }
 
     private open class Async : ExecuteOnly() {

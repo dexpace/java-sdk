@@ -82,10 +82,12 @@ public fun interface HttpTransport : AutoCloseable {
      * forwards both [execute] and [executeAsync] to a wrapped transport should override this method
      * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
      * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
+     * Override it too where a supertype has an unrelated method that takes a [Request] and a [Call] and
+     * returns a [CompletionStage], which can be taken for an [executeAsync].
      */
     public fun isNonBlocking(): Boolean =
         try {
-            isExecuteAsyncOverride(javaClass.getMethod(EXECUTE_ASYNC, Request::class.java, Call::class.java))
+            isExecuteAsyncOverride(javaClass.getMethod("executeAsync", Request::class.java, Call::class.java))
         } catch (_: NoSuchMethodException) {
             false
         }
@@ -107,8 +109,6 @@ public fun interface HttpTransport : AutoCloseable {
     }
 }
 
-private const val EXECUTE_ASYNC = "executeAsync"
-
 /**
  * Whether [method], an `executeAsync`, is or may call one other than [HttpTransport]'s default.
  *
@@ -119,8 +119,8 @@ private const val EXECUTE_ASYNC = "executeAsync"
  * and declares it with a narrower return type or with type parameters.
  *
  * Reflection does not say which method a bridge calls. It counts as an override unless every method above it
- * can be read and none but [HttpTransport]'s default could be the one. So an unrelated `executeAsync` there
- * that would take the same arguments counts, and so does a supertype naming a class missing at run time.
+ * can be read and none but [HttpTransport]'s default could be the one. So an unrelated method there that takes
+ * and returns the same types counts, and so does a supertype naming a class missing at run time.
  */
 private fun isExecuteAsyncOverride(method: Method): Boolean {
     val owner = method.declaringClass
@@ -132,15 +132,24 @@ private fun isExecuteAsyncOverride(method: Method): Boolean {
 
 private fun mayOverrideExecuteAsync(supertype: Class<*>): Boolean =
     try {
-        supertype.methods.any { it.canBackExecuteAsync() && isExecuteAsyncOverride(it) }
+        supertype.methods.any { it.fitsExecuteAsync() && isExecuteAsyncOverride(it) }
     } catch (_: LinkageError) {
+        true
+    } catch (_: RuntimeException) {
+        // A class loader may throw its own exception for a class it cannot find.
         true
     }
 
-/** Whether an `executeAsync` bridge may call this method, whose parameters a type parameter can widen. */
-private fun Method.canBackExecuteAsync(): Boolean =
-    name == EXECUTE_ASYNC &&
-        !Modifier.isStatic(modifiers) &&
+/**
+ * Whether an `executeAsync` bridge could call this method. The name is not asked for, as a shrinker renames an
+ * inherited method that [HttpTransport] does not declare. Type parameters can widen each type.
+ */
+private fun Method.fitsExecuteAsync(): Boolean =
+    !Modifier.isStatic(modifiers) &&
         parameterCount == 2 &&
         parameterTypes[0].isAssignableFrom(Request::class.java) &&
-        parameterTypes[1].isAssignableFrom(Call::class.java)
+        parameterTypes[1].isAssignableFrom(Call::class.java) &&
+        (
+            CompletionStage::class.java.isAssignableFrom(returnType) ||
+                returnType.isAssignableFrom(CompletionStage::class.java)
+        )
