@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
  * `execute`).
  */
 class RequestAdapterRestrictedHeadersTest {
-    private val policy = OutboundHeaderPolicy(RequestAdapter.restrictedHeaders)
+    private val policy = OutboundHeaderPolicy(RequestAdapter.RESTRICTED_HEADERS)
 
     @Test
     fun `the jdk disallowed headers are all restricted`() {

@@ -1274,7 +1274,7 @@ class JsonFieldModuleTest {
         assertEquals(JsonValue.JsonObject.of(mapOf("k" to JsonValue.JsonNumber.of(1))), obj)
         assertNull(mapper.readValue<ObjHolder>("""{"obj":null}""").obj)
         val error = assertFailsWith<MismatchedInputException> { mapper.readValue<ObjHolder>("""{"obj":[1]}""") }
-        assertTrue(error.originalMessage.contains("JsonValue\$Obj"), error.originalMessage)
+        assertTrue(error.originalMessage.contains("JsonValue\$JsonObject"), error.originalMessage)
     }
 
     /** Holds what [StartConsumingDeserializer] decoded. */

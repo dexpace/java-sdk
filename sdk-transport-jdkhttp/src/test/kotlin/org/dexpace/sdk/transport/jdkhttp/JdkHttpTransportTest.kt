@@ -2360,7 +2360,7 @@ class JdkHttpTransportTest {
         }
 
         override fun onNext(item: ByteBuffer) {
-            received.addAndGet(item.remainingTime().toLong())
+            received.addAndGet(item.remaining().toLong())
             item.position(item.limit())
         }
 
@@ -2401,7 +2401,7 @@ class JdkHttpTransportTest {
                 }
 
                 override fun onNext(item: ByteBuffer) {
-                    val chunk = ByteArray(item.remainingTime())
+                    val chunk = ByteArray(item.remaining())
                     item.get(chunk)
                     out.write(chunk)
                 }
