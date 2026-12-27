@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonSerializer
+import com.fasterxml.jackson.databind.PropertyName
 import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
@@ -224,9 +225,14 @@ internal class TristateSerializerModifier internal constructor() : BeanSerialize
  * sentinel — overriding `serializeAsField` lets us choose between calling the standard write
  * path and doing nothing (which causes the property key to never appear in the output).
  */
-internal class TristatePropertyWriter internal constructor(
-    base: BeanPropertyWriter,
-) : BeanPropertyWriter(base) {
+internal class TristatePropertyWriter : BeanPropertyWriter {
+    internal constructor(base: BeanPropertyWriter) : super(base)
+
+    private constructor(base: BeanPropertyWriter, name: PropertyName) : super(base, name)
+
+    /** Keeps this writer (and so Absent omission) when Jackson renames, e.g. `@JsonUnwrapped(prefix)`. */
+    override fun _new(newName: PropertyName): BeanPropertyWriter = TristatePropertyWriter(this, newName)
+
     override fun serializeAsField(
         bean: Any,
         gen: JsonGenerator,

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.serde.jackson
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
@@ -81,6 +82,16 @@ class TristateModuleTest {
         assertEquals("""{"x":"hello"}""", json)
     }
 
+    @Test
+    fun `each state keeps its wire form when an unwrapped parent renames the property`() {
+        // SERDE-15: Jackson rebuilds every property writer of a bean unwrapped under a prefix, and a rebuilt
+        // writer that forgot Absent would send `null`, which a PATCH server reads as "clear".
+        val m = mapper()
+        assertEquals("""{}""", m.writeValueAsString(Prefixed(Holder(Tristate.Absent))))
+        assertEquals("""{"p_x":null}""", m.writeValueAsString(Prefixed(Holder(Tristate.Null))))
+        assertEquals("""{"p_x":"v"}""", m.writeValueAsString(Prefixed(Holder(Tristate.Present("v")))))
+    }
+
     // ----- Round-trip combinations -----
 
     @Test
@@ -123,6 +134,10 @@ class TristateModuleTest {
             m.readValue(""""hello"""", object : TypeReference<Tristate<String>>() {})
         assertEquals(Tristate.Present("hello"), present)
     }
+
+    data class Prefixed(
+        @get:JsonUnwrapped(prefix = "p_") val holder: Holder,
+    )
 
     data class Inner(val k: String)
 
