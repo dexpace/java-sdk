@@ -7,12 +7,19 @@
 
 package org.dexpace.sdk.serde.jackson
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.type.TypeReference
+import com.fasterxml.jackson.databind.DeserializationContext
+import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.module.kotlin.readValue
 import org.dexpace.sdk.core.serde.Tristate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -81,6 +88,43 @@ class TristateModuleTest {
         assertEquals("""{"x":"hello"}""", json)
     }
 
+    @Test
+    fun `each state keeps its wire form when an unwrapped parent renames the property`() {
+        // SERDE-15: Jackson rebuilds every property writer of a bean unwrapped under a prefix, and a rebuilt
+        // writer that forgot Absent would send `null`, which a PATCH server reads as "clear".
+        val m = mapper()
+        assertEquals("""{}""", m.writeValueAsString(Prefixed(Holder(Tristate.Absent))))
+        assertEquals("""{"p_x":null}""", m.writeValueAsString(Prefixed(Holder(Tristate.Null))))
+        assertEquals("""{"p_x":"v"}""", m.writeValueAsString(Prefixed(Holder(Tristate.Present("v")))))
+    }
+
+    @Test
+    fun `JsonUnwrapped on a Tristate property fails on read and write rather than be ignored`() {
+        val m = mapper()
+        val field = UnwrappedField().apply { inner = Tristate.Present(Inner("v")) }
+        val write = assertFailsWith<InvalidDefinitionException> { m.writeValueAsString(field) }
+        assertTrue(write.originalMessage.contains("Tristate property \"inner\""), write.originalMessage)
+        val read = assertFailsWith<InvalidDefinitionException> { m.readValue<UnwrappedField>("""{"k":"v"}""") }
+        assertTrue(read.originalMessage.contains("Tristate property \"inner\""), read.originalMessage)
+    }
+
+    @Test
+    fun `JsonUnwrapped on a Tristate property is rejected when the property names its own deserializer`() {
+        val read = assertFailsWith<InvalidDefinitionException> { mapper().readValue<OwnReader>("""{"k":"v"}""") }
+        assertTrue(read.originalMessage.contains("Tristate property \"inner\""), read.originalMessage)
+    }
+
+    @Test
+    fun `JsonUnwrapped on a Tristate getter with nothing to bind does not stop a read`() {
+        assertEquals("a", mapper().readValue<GetterOnly>("""{"other":"a"}""").other)
+    }
+
+    @Test
+    fun `JsonUnwrapped on a container of Tristates is left to Jackson`() {
+        val parsed = mapper().readValue<UnwrappedLabels>("""{"labels":{"a":"v","b":null}}""")
+        assertEquals(mapOf("a" to Tristate.Present("v"), "b" to Tristate.Null), parsed.labels)
+    }
+
     // ----- Round-trip combinations -----
 
     @Test
@@ -122,6 +166,41 @@ class TristateModuleTest {
         val present: Tristate<String> =
             m.readValue(""""hello"""", object : TypeReference<Tristate<String>>() {})
         assertEquals(Tristate.Present("hello"), present)
+    }
+
+    data class Prefixed(
+        @get:JsonUnwrapped(prefix = "p_") val holder: Holder,
+    )
+
+    /** Setter-bound, so Jackson itself accepts the `@JsonUnwrapped` it rejects on a creator parameter. */
+    class UnwrappedField {
+        @JsonUnwrapped
+        var inner: Tristate<Inner> = Tristate.Absent
+    }
+
+    class OwnReader {
+        @JsonUnwrapped
+        @JsonDeserialize(using = InnerReader::class)
+        var inner: Tristate<Inner> = Tristate.Absent
+    }
+
+    class InnerReader : JsonDeserializer<Tristate<Inner>>() {
+        override fun deserialize(
+            p: JsonParser,
+            ctxt: DeserializationContext,
+        ): Tristate<Inner> = Tristate.Present(p.readValueAs(Inner::class.java))
+    }
+
+    class GetterOnly {
+        var other: String? = null
+
+        @get:JsonUnwrapped
+        val inner: Tristate<Inner> get() = Tristate.Absent
+    }
+
+    class UnwrappedLabels {
+        @JsonUnwrapped
+        var labels: Map<String, Tristate<String>> = emptyMap()
     }
 
     data class Inner(val k: String)

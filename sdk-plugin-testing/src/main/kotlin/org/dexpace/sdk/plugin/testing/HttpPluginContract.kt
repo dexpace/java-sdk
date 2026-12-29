@@ -189,7 +189,12 @@ public abstract class HttpPluginContract {
             ContractScenarios.runEveryResponseClosed(plugin(), request(), options(), ::configureHarness, route)
         }
 
-    /** Verifies neither built-in nor plugin-declared secrets reach an untrusted origin or `toString()`. */
+    /**
+     * Verifies neither built-in nor plugin-declared secrets reach an untrusted origin or `toString()`.
+     *
+     * Reaches that origin twice, by a hook that re-aims the request and by a redirect, and fails when the
+     * plugin keeps either request from it: a check over no request would show nothing.
+     */
     @TestFactory
     public fun noSecretReachesAnUntrustedOrigin(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->

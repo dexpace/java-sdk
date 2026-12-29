@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.UrlSyntax
 import java.io.IOException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.net.URL
 import java.util.concurrent.CompletionStage
 
@@ -75,16 +77,23 @@ public fun interface HttpTransport : AutoCloseable {
      * Returns `true` when this transport offers a non-blocking [executeAsync] path, or `false`
      * when it falls back to blocking [execute].
      *
-     * By default, inspects whether this concrete class overrides [executeAsync] (whose default on
-     * [HttpTransport] returns `null`). A delegating transport that forwards both [execute] and
-     * [executeAsync] to a wrapped transport should override this method to delegate as well
-     * (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so pipeline description,
-     * fast-path selection, and nested `asTransport()` classify it accurately.
+     * By default, inspects whether this concrete class overrides [executeAsync], or inherits an
+     * override of it (the default on [HttpTransport] returns `null`). A delegating transport that
+     * forwards both [execute] and [executeAsync] to a wrapped transport should override this method
+     * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
+     * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
+     * Override it too where a supertype has an unrelated method that could take a [Request] and a [Call] and
+     * return a [CompletionStage], as a generic one such as `BiFunction.apply` can: it may be taken for an
+     * [executeAsync].
      */
     public fun isNonBlocking(): Boolean =
         try {
-            javaClass.getMethod("executeAsync", Request::class.java, Call::class.java).declaringClass !=
-                HttpTransport::class.java
+            val found = javaClass.getMethod("executeAsync", Request::class.java, Call::class.java)
+            if (found.declaringClass == HttpTransport::class.java) {
+                inheritsOverrideOf(found, javaClass)
+            } else {
+                isExecuteAsyncOverride(found)
+            }
         } catch (_: NoSuchMethodException) {
             false
         }
@@ -105,3 +114,68 @@ public fun interface HttpTransport : AutoCloseable {
         // Default no-op.
     }
 }
+
+/**
+ * Whether [type] inherits an override of [default], [HttpTransport]'s `executeAsync`, that [Class.getMethod]
+ * passed over. On JDK 8 it does so where a superclass implements [HttpTransport] and an interface [type]
+ * also implements overrides the method. A type that cannot be read counts as having none.
+ */
+private fun inheritsOverrideOf(
+    default: Method,
+    type: Class<*>,
+): Boolean =
+    type.anyMethod(ifUnreadable = false) {
+        it.name == default.name &&
+            it.parameterTypes.contentEquals(default.parameterTypes) &&
+            isExecuteAsyncOverride(it)
+    }
+
+/**
+ * Whether [method], an `executeAsync`, is or may call one other than [HttpTransport]'s default.
+ *
+ * A bridge a compiler added is no override: it only calls a method its class would otherwise inherit. Kotlin
+ * adds one, in every `-jvm-default` mode but `no-compatibility`, to each class that implements an interface
+ * with default methods, [HttpTransport]'s own included. javac adds one to a public class that inherits the
+ * method from a package-private one, and to a class that inherits it from a superclass that is no transport
+ * and declares it with a narrower return type or with type parameters.
+ *
+ * Reflection does not say which method a bridge calls. It counts as an override unless every method above it
+ * can be read and none but [HttpTransport]'s default could be the one. So an unrelated method there whose types
+ * allow it counts, and so does a supertype naming a class missing at run time.
+ */
+private fun isExecuteAsyncOverride(method: Method): Boolean {
+    val owner = method.declaringClass
+    if (!method.isBridge) {
+        return owner != HttpTransport::class.java
+    }
+    return (listOfNotNull(owner.superclass) + owner.interfaces).any { supertype ->
+        supertype.anyMethod(ifUnreadable = true) { it.fitsExecuteAsync() && isExecuteAsyncOverride(it) }
+    }
+}
+
+/** Whether any public method matches [predicate], or [ifUnreadable] where one names a class missing at run time. */
+private fun Class<*>.anyMethod(
+    ifUnreadable: Boolean,
+    predicate: (Method) -> Boolean,
+): Boolean =
+    try {
+        methods.any(predicate)
+    } catch (_: LinkageError) {
+        ifUnreadable
+    } catch (_: RuntimeException) {
+        // A class loader may throw its own exception for a class it cannot find.
+        ifUnreadable
+    }
+
+/**
+ * Whether an `executeAsync` bridge could call this method. The name is not asked for, as a shrinker renames an
+ * inherited method that [HttpTransport] does not declare. Type parameters can widen each type, and one for the
+ * result may erase to any bound of it, so only a final type that is no [CompletionStage] rules a method out.
+ * An abstract method counts, as an interface compiled with `-jvm-default=disable` declares its defaults so.
+ */
+private fun Method.fitsExecuteAsync(): Boolean =
+    !Modifier.isStatic(modifiers) &&
+        parameterCount == 2 &&
+        parameterTypes[0].isAssignableFrom(Request::class.java) &&
+        parameterTypes[1].isAssignableFrom(Call::class.java) &&
+        (CompletionStage::class.java.isAssignableFrom(returnType) || !Modifier.isFinal(returnType.modifiers))

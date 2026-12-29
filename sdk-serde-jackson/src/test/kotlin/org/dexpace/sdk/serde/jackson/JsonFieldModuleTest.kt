@@ -41,6 +41,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder
+import com.fasterxml.jackson.databind.annotation.JsonSerialize
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.databind.json.JsonMapper
@@ -485,7 +486,30 @@ class JsonFieldModuleTest {
         var other: String? = null
     }
 
+    class OwnReader {
+        @JsonUnwrapped
+        @JsonDeserialize(using = LettersReader::class)
+        var pair: JsonField<Letters> = JsonField.Absent
+    }
+
+    class LettersReader : JsonDeserializer<JsonField<Letters>>() {
+        override fun deserialize(
+            p: JsonParser,
+            ctxt: DeserializationContext,
+        ): JsonField<Letters> = JsonField.known(p.readValueAs(Letters::class.java))
+    }
+
+    class UnwrappedLabels {
+        @JsonUnwrapped
+        var labels: Map<String, JsonField<String>> = emptyMap()
+    }
+
     data class RawHolder(val r: JsonField<JsonValue> = JsonField.Absent)
+
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    data class MarkedRow(
+        @get:JsonSerialize(using = MarkerSerializer::class) val a: JsonField<String> = JsonField.Absent,
+    )
 
     /** A caller-side serializer that writes a marker, to observe which handler Jackson picks. */
     class MarkerSerializer : JsonSerializer<Any>() {
@@ -1078,9 +1102,17 @@ class JsonFieldModuleTest {
         val read =
             assertFailsWith<InvalidDefinitionException> { mapper.readValue<UnwrappedField>("""{"k":"a","j":"b"}""") }
         assertTrue(read.originalMessage.contains("\"pair\""), read.originalMessage)
+        // Nor does a deserializer of the property's own lift the rejection.
+        assertFailsWith<InvalidDefinitionException> { mapper.readValue<OwnReader>("""{"k":"a","j":"b"}""") }
         // Unwrapping a bean whose properties are JsonFields stays supported.
         val unwrapping = mapper.readValue<Unwrapping>("""{"raw":1,"n":2}""")
         assertEquals(JsonField.Known(2), unwrapping.part?.n)
+    }
+
+    @Test
+    fun `JsonUnwrapped on a container of JsonFields is left to Jackson`() {
+        val parsed = mapper.readValue<UnwrappedLabels>("""{"labels":{"a":"x"}}""")
+        assertEquals(mapOf("a" to JsonField.known("x")), parsed.labels)
     }
 
     @Test
@@ -1172,6 +1204,9 @@ class JsonFieldModuleTest {
         val list: List<JsonField<String>> = listOf(JsonField.Absent, JsonField.known("x"))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(list))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(Row(b = JsonField.known("x"))))
+        // The slot is null by the property writer: a serializer named on the property never sees Absent.
+        assertEquals("[null]", mapper.writeValueAsString(MarkedRow()))
+        assertEquals("""["custom"]""", mapper.writeValueAsString(MarkedRow(JsonField.known("x"))))
     }
 
     @Test
