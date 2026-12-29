@@ -126,13 +126,19 @@ class PagedIterableTest {
 
     @Test
     fun `close reports the held page's failure with the prefetched page's attached`() {
-        val heldFailure = IllegalStateException("held")
-        val prefetchedFailure = IOException("prefetched")
-        val view = viewWithPrefetchedPage(AtomicInteger(0), AtomicInteger(0), heldFailure, prefetchedFailure)
+        // PAGE-15: the first failure propagates, over an unchecked second one and an Error too.
+        val pairs =
+            listOf(
+                IllegalStateException("held") to IOException("prefetched"),
+                IOException("held") to IllegalStateException("prefetched"),
+                IOException("held") to AssertionError("prefetched"),
+            )
+        for ((heldFailure, prefetchedFailure) in pairs) {
+            val view = viewWithPrefetchedPage(AtomicInteger(0), AtomicInteger(0), heldFailure, prefetchedFailure)
 
-        val thrown = assertFailsWith<IllegalStateException> { view.close() }
-        assertSame(heldFailure, thrown)
-        assertEquals(listOf<Throwable>(prefetchedFailure), thrown.suppressed.toList())
+            assertSame(heldFailure, assertFailsWith<Throwable> { view.close() })
+            assertEquals(listOf(prefetchedFailure), heldFailure.suppressed.toList())
+        }
     }
 
     @Test
