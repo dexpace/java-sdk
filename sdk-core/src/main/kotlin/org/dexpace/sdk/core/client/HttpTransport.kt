@@ -88,7 +88,12 @@ public fun interface HttpTransport : AutoCloseable {
      */
     public fun isNonBlocking(): Boolean =
         try {
-            isExecuteAsyncOverride(javaClass.getMethod("executeAsync", Request::class.java, Call::class.java))
+            val found = javaClass.getMethod("executeAsync", Request::class.java, Call::class.java)
+            if (found.declaringClass == HttpTransport::class.java) {
+                inheritsOverrideOf(found, javaClass)
+            } else {
+                isExecuteAsyncOverride(found)
+            }
         } catch (_: NoSuchMethodException) {
             false
         }
@@ -111,6 +116,21 @@ public fun interface HttpTransport : AutoCloseable {
 }
 
 /**
+ * Whether [type] inherits an override of [default], [HttpTransport]'s `executeAsync`, that [Class.getMethod]
+ * passed over. On JDK 8 it does so where a superclass implements [HttpTransport] and an interface [type]
+ * also implements overrides the method. A type that cannot be read counts as having none.
+ */
+private fun inheritsOverrideOf(
+    default: Method,
+    type: Class<*>,
+): Boolean =
+    type.anyMethod(ifUnreadable = false) {
+        it.name == default.name &&
+            it.parameterTypes.contentEquals(default.parameterTypes) &&
+            isExecuteAsyncOverride(it)
+    }
+
+/**
  * Whether [method], an `executeAsync`, is or may call one other than [HttpTransport]'s default.
  *
  * A bridge a compiler added is no override: it only calls a method its class would otherwise inherit. Kotlin
@@ -128,23 +148,30 @@ private fun isExecuteAsyncOverride(method: Method): Boolean {
     if (!method.isBridge) {
         return owner != HttpTransport::class.java
     }
-    return (listOfNotNull(owner.superclass) + owner.interfaces).any(::mayOverrideExecuteAsync)
+    return (listOfNotNull(owner.superclass) + owner.interfaces).any { supertype ->
+        supertype.anyMethod(ifUnreadable = true) { it.fitsExecuteAsync() && isExecuteAsyncOverride(it) }
+    }
 }
 
-private fun mayOverrideExecuteAsync(supertype: Class<*>): Boolean =
+/** Whether any public method matches [predicate], or [ifUnreadable] where one names a class missing at run time. */
+private fun Class<*>.anyMethod(
+    ifUnreadable: Boolean,
+    predicate: (Method) -> Boolean,
+): Boolean =
     try {
-        supertype.methods.any { it.fitsExecuteAsync() && isExecuteAsyncOverride(it) }
+        methods.any(predicate)
     } catch (_: LinkageError) {
-        true
+        ifUnreadable
     } catch (_: RuntimeException) {
         // A class loader may throw its own exception for a class it cannot find.
-        true
+        ifUnreadable
     }
 
 /**
  * Whether an `executeAsync` bridge could call this method. The name is not asked for, as a shrinker renames an
  * inherited method that [HttpTransport] does not declare. Type parameters can widen each type, and one for the
  * result may erase to any bound of it, so only a final type that is no [CompletionStage] rules a method out.
+ * An abstract method counts, as an interface compiled with `-jvm-default=disable` declares its defaults so.
  */
 private fun Method.fitsExecuteAsync(): Boolean =
     !Modifier.isStatic(modifiers) &&

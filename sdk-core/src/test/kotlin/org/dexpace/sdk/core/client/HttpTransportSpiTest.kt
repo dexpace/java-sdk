@@ -15,6 +15,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.LegacyAsyncTransport
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.lang.reflect.Modifier
 import java.net.URL
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -102,6 +105,10 @@ class HttpTransportSpiTest {
 
         assertFalse(ExecuteOnly().isNonBlocking())
         assertFalse(ExecuteOnlySubclass().isNonBlocking())
+        assertEquals(
+            ExecuteOnlyThroughInterface::class.java,
+            executeAsyncOf(ExecuteOnlyThroughInterface()).declaringClass,
+        )
         assertFalse(ExecuteOnlyThroughInterface().isNonBlocking())
         assertFalse(ExecuteOnlyBesideOtherMethods().isNonBlocking())
         assertFalse(ExecuteOnlyBelowOtherMethods().isNonBlocking())
@@ -124,6 +131,16 @@ class HttpTransportSpiTest {
     }
 
     @Test
+    fun `isNonBlocking is true for an override inherited from an interface compiled without JVM defaults`() {
+        val declared =
+            LegacyAsyncTransport::class.java.getMethod("executeAsync", Request::class.java, Call::class.java)
+        assertTrue(Modifier.isAbstract(declared.modifiers))
+        assertTrue(executeAsyncOf(AsyncThroughLegacyInterface()).isBridge)
+
+        assertTrue(AsyncThroughLegacyInterface().isNonBlocking())
+    }
+
+    @Test
     fun `isNonBlocking survives a supertype that names a class missing at run time`() {
         // Such as a library's base class with a method for an optional dependency. The bridge may lead there,
         // so it counts as an override, and building a pipeline over the transport must not fail.
@@ -137,6 +154,23 @@ class HttpTransportSpiTest {
             val transport = type.getDeclaredConstructor().newInstance() as HttpTransport
             assertTrue(transport.isNonBlocking(), "$failure")
             HttpPipeline.builder(transport).build()
+        }
+    }
+
+    @Test
+    fun `isNonBlocking stays false where an interface beside a blocking superclass cannot be read`() {
+        // No bridge here, so nothing hints at an override. Only JDK 8 gets as far as asking: getMethod there
+        // stops at the superclass, where a later JDK reads the interface too and throws.
+        assumeTrue(System.getProperty("java.specification.version") == "1.8")
+        for (failure in listOf(ClassNotFoundException("missing"), IllegalStateException("missing"))) {
+            val own =
+                listOf(BlockingBase::class.java, BindableInterface::class.java, BlockingBindable::class.java)
+            val loader = HidingClassLoader(MissingDependency::class.java, failure, own)
+            val type = loader.loadClass(BlockingBindable::class.java.name)
+            assertFails { type.methods }
+
+            val constructor = type.getDeclaredConstructor().apply { isAccessible = true }
+            assertFalse((constructor.newInstance() as HttpTransport).isNonBlocking(), "$failure")
         }
     }
 
@@ -178,7 +212,12 @@ class HttpTransportSpiTest {
 
     private interface TransportWithoutOverride : HttpTransport
 
-    private class ExecuteOnlyThroughInterface : ExecuteOnly(), TransportWithoutOverride
+    private class ExecuteOnlyThroughInterface : TransportWithoutOverride {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
+    }
 
     /** Has a static and an overloaded `executeAsync`, neither of which a pipeline calls. */
     private class ExecuteOnlyBesideOtherMethods : HttpTransportJavaTest.StaticExecuteAsync(), HttpTransport {
@@ -246,6 +285,13 @@ class HttpTransportSpiTest {
     }
 
     private class AsyncThroughInterface : AsyncTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
+    }
+
+    private class AsyncThroughLegacyInterface : LegacyAsyncTransport {
         override fun execute(
             request: Request,
             call: Call,

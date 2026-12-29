@@ -67,6 +67,14 @@ tasks.named<KotlinCompile>("compileTestKotlin") {
     }
 }
 
+// The fixtures stand for a library built in Kotlin's default mode before 2.2, which leaves an interface's own
+// defaults abstract in bytecode (`LegacyAsyncTransport`).
+tasks.named<KotlinCompile>("compileTestFixturesKotlin") {
+    compilerOptions {
+        jvmDefault.set(JvmDefaultMode.DISABLE)
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
     filter {
