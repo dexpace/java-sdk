@@ -137,10 +137,10 @@ class HttpPluginContractSelfTest {
 
     @Test
     fun knownBadRedirectSecretPluginFailsOnlyNoSecretReachesUntrustedOriginCase() {
-        // The redirect must be followed for a POST too, or the check would read no request and pass.
-        assertFailsExactly(
+        // By the secret it leaks, as an unfollowed redirect of the POST would fail the case too.
+        assertSecretCaseFailsWith(
             KnownBadRedirectSecretPluginContract::class.java,
-            "noSecretReachesAnUntrustedOrigin",
+            KnownBadRedirectSecretPlugin.SECRET_VALUE,
         )
     }
 
@@ -226,13 +226,10 @@ class HttpPluginContractSelfTest {
         contractClass: Class<out HttpPluginContract>,
         text: String,
     ) {
-        val failures =
-            executeContract(contractClass).testEvents().failed().list()
-                .filter { methodNameOf(it.testDescriptor) == "noSecretReachesAnUntrustedOrigin" }
-                .map { it.getRequiredPayload(TestExecutionResult::class.java).throwable.get().message.orEmpty() }
-        assertTrue(failures.isNotEmpty(), "${contractClass.simpleName} must fail the case")
-        for (message in failures) {
-            assertTrue(message.contains(text), message)
+        val results = assertFailsExactly(contractClass, "noSecretReachesAnUntrustedOrigin")
+        for (event in results.testEvents().failed().list()) {
+            val failure = event.getRequiredPayload(TestExecutionResult::class.java).throwable.get()
+            assertTrue(failure.message.orEmpty().contains(text), failure.message)
         }
     }
 
@@ -410,7 +407,7 @@ class HttpPluginContractSelfTest {
     private fun assertFailsExactly(
         contractClass: Class<out HttpPluginContract>,
         expectedMethod: String,
-    ) {
+    ): EngineExecutionResults {
         val results = executeContract(contractClass)
         val failed = failedMethodNames(results)
         assertEquals(
@@ -419,6 +416,7 @@ class HttpPluginContractSelfTest {
             "${contractClass.simpleName} must fail exactly [$expectedMethod], but failed $failed: " +
                 failedSummaries(results),
         )
+        return results
     }
 
     private fun failedSummaries(results: EngineExecutionResults): String {
