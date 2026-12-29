@@ -649,7 +649,7 @@ Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
 | `plugins/Auth.kt` | public | Built-in `Auth` plugin and Auth slot |
 | `plugins/Tracing.kt` / `TracingStage.kt` | public / internal | Built-in `Tracing` plugin, Tracing slot, and call span lifecycle |
 | `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin and Logging slot |
-| `plugins/ObservabilitySupport.kt` | internal | Shared attempt trace context and `error.type` formatting between `TracingStage` and `LoggingStage` |
+| `plugins/AttemptTraceContext.kt` | internal | Shared attempt trace context and `error.type` formatting between `TracingStage` and `LoggingStage` |
 | `plugins/ObservedResponseBody.kt` | internal | Records response body bytes as read without read-ahead |
 | `plugins/RequestBodyPreview.kt` / `BodyPreviewFormat.kt` | internal | Request preview capture and preview formatting |
 | `plugins/HttpLogLevel.kt` | public | `HttpLogLevel` enum |
