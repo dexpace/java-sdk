@@ -104,9 +104,15 @@ class PagedIterableTest {
 
     @Test
     fun `close releases the prefetched page whatever closing the held page throws`() {
-        // PAGE-12: close() releases both pages. A caller's ResponseBody may throw an unchecked exception
-        // or an Error from close(), not only an IOException.
-        val failures = listOf(IOException("held"), IllegalStateException("held"), AssertionError("held"))
+        // PAGE-12: close() releases both pages. A caller's ResponseBody may throw an unchecked exception,
+        // an Error or, written in Kotlin, any checked exception from close(), not only an IOException.
+        val failures =
+            listOf(
+                IOException("held"),
+                IllegalStateException("held"),
+                AssertionError("held"),
+                Exception("held"),
+            )
         for (heldFailure in failures) {
             val heldCloses = AtomicInteger(0)
             val prefetchedCloses = AtomicInteger(0)
