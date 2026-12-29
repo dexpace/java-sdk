@@ -18,7 +18,6 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonSerializer
-import com.fasterxml.jackson.databind.PropertyName
 import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
@@ -55,7 +54,7 @@ import org.dexpace.sdk.core.serde.Tristate
  * ## Serialization
  *
  * [TristateSerializer] writes Null as JSON `null` and Present(v) as `v` (recurring through the
- * mapper). Absent is the absence case — handled by [TristatePropertyWriter] (installed via the
+ * mapper). Absent is the absence case — handled by [OmittingPropertyWriter] (installed via the
  * [BeanSerializerModifier]) which **skips the property** entirely when the value is Absent.
  *
  * The serializer also overrides `isEmpty` so callers relying on `@JsonInclude(NON_EMPTY)` get
@@ -140,7 +139,7 @@ internal class TristateDeserializer internal constructor(
 /**
  * Writes [Tristate.Present] payloads through the parent mapper (so nested types serialize
  * correctly) and [Tristate.Null] as JSON `null`. [Tristate.Absent] never reaches this serializer
- * in the typical bean-property path: [TristatePropertyWriter] short-circuits the property
+ * in the typical bean-property path: [OmittingPropertyWriter] short-circuits the property
  * write entirely. For top-level / raw `Tristate` serialization (no wrapping bean), this
  * implementation writes `null` for both Absent and Null — JSON itself has no "field is
  * missing" concept when there's no enclosing object to omit a key from.
@@ -200,7 +199,7 @@ internal class TristateSerializer internal constructor() : JsonSerializer<Trista
 
 /**
  * [BeanSerializerModifier] that rewrites every [Tristate]-typed bean property to use
- * [TristatePropertyWriter], which knows to skip the field entirely when the value is
+ * [OmittingPropertyWriter], which knows to skip the field entirely when the value is
  * [Tristate.Absent]. Without this hook, Jackson would always emit the field key — collapsing
  * Absent into Null on the wire.
  */
@@ -211,54 +210,8 @@ internal class TristateSerializerModifier internal constructor() : BeanSerialize
         beanProperties: MutableList<BeanPropertyWriter>,
     ): MutableList<BeanPropertyWriter> {
         beanProperties.replaceAll { writer ->
-            if (writer.type.isTristate()) TristatePropertyWriter(writer) else writer
+            if (writer.type.isTristate()) OmittingPropertyWriter(writer, Tristate.Absent::class.java) else writer
         }
         return beanProperties
-    }
-}
-
-/**
- * A [BeanPropertyWriter] that delegates to the standard writer for [Tristate.Null] and
- * [Tristate.Present], but **omits the property entirely** when the value is [Tristate.Absent].
- *
- * This is the Jackson-idiomatic way to model `@JsonInclude(NON_ABSENT)` semantics for a custom
- * sentinel — overriding `serializeAsField` lets us choose between calling the standard write
- * path and doing nothing (which causes the property key to never appear in the output).
- */
-internal class TristatePropertyWriter : BeanPropertyWriter {
-    internal constructor(base: BeanPropertyWriter) : super(base)
-
-    private constructor(base: BeanPropertyWriter, name: PropertyName) : super(base, name)
-
-    /** Keeps this writer (and so Absent omission) when Jackson renames, e.g. `@JsonUnwrapped(prefix)`. */
-    override fun _new(newName: PropertyName): BeanPropertyWriter = TristatePropertyWriter(this, newName)
-
-    override fun serializeAsField(
-        bean: Any,
-        gen: JsonGenerator,
-        prov: SerializerProvider,
-    ) {
-        val raw = get(bean)
-        if (raw is Tristate.Absent) {
-            // Skip the property — gen never sees a field name written.
-            return
-        }
-        super.serializeAsField(bean, gen, prov)
-    }
-
-    override fun serializeAsElement(
-        bean: Any,
-        gen: JsonGenerator,
-        prov: SerializerProvider,
-    ) {
-        val raw = get(bean)
-        if (raw is Tristate.Absent) {
-            // In array context Jackson cannot truly skip — emit a JSON null. This is a
-            // best-effort: Absent in an array is semantically odd, but consumers occasionally
-            // do it and we should not throw.
-            prov.defaultSerializeNull(gen)
-            return
-        }
-        super.serializeAsElement(bean, gen, prov)
     }
 }

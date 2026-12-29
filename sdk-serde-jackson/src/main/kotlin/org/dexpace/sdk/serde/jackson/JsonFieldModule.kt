@@ -18,7 +18,6 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonSerializer
-import com.fasterxml.jackson.databind.PropertyName
 import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
@@ -344,7 +343,7 @@ private class JsonFieldSerializer(
         provider: SerializerProvider,
     ) {
         when (value) {
-            // A bean property never reaches here for Missing (JsonFieldPropertyWriter omits it); a
+            // A bean property never reaches here for Missing (OmittingPropertyWriter omits it); a
             // top-level value, collection element, or map value has no property to omit, so it
             // degrades to null (a map with content inclusion NON_EMPTY skips it through isEmpty).
             JsonField.Missing, JsonField.Null -> gen.writeNull()
@@ -405,7 +404,7 @@ private class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
     }
 }
 
-/** Swaps every [JsonField]-typed bean property's writer for a [JsonFieldPropertyWriter]. */
+/** Swaps every [JsonField]-typed bean property's writer for a [OmittingPropertyWriter]. */
 private class JsonFieldSerializerModifier : BeanSerializerModifier() {
     override fun changeProperties(
         config: SerializationConfig,
@@ -423,7 +422,7 @@ private class JsonFieldSerializerModifier : BeanSerializerModifier() {
                         beanDesc,
                         null,
                     )
-                else -> JsonFieldPropertyWriter(writer)
+                else -> OmittingPropertyWriter(writer, JsonField.Missing::class.java)
             }
         }
         return beanProperties
@@ -434,42 +433,6 @@ private class JsonFieldSerializerModifier : BeanSerializerModifier() {
 private fun unwrappedMessage(name: String): String =
     "Cannot unwrap JsonField property \"$name\": `@JsonUnwrapped` is not supported on a JsonField " +
         "(a scalar or Raw value has no members to flatten)"
-
-/**
- * Omits the property when its value is [JsonField.Missing]; otherwise writes it normally. The value is
- * read once here to test for Missing and again by the base writer, so a computed getter runs twice for a
- * value that is written. Reusing the base writer keeps all of Jackson's own handling (inclusion rules,
- * null serializers, type ids, self-reference checks) rather than re-implementing it for a single read.
- */
-private class JsonFieldPropertyWriter : BeanPropertyWriter {
-    constructor(base: BeanPropertyWriter) : super(base)
-
-    private constructor(base: BeanPropertyWriter, name: PropertyName) : super(base, name)
-
-    /** Keeps this writer (and so Missing omission) when Jackson renames, e.g. `@JsonUnwrapped(prefix)`. */
-    override fun _new(newName: PropertyName): BeanPropertyWriter = JsonFieldPropertyWriter(this, newName)
-
-    override fun serializeAsField(
-        bean: Any,
-        gen: JsonGenerator,
-        prov: SerializerProvider,
-    ) {
-        if (get(bean) !is JsonField.Missing) super.serializeAsField(bean, gen, prov)
-    }
-
-    override fun serializeAsElement(
-        bean: Any,
-        gen: JsonGenerator,
-        prov: SerializerProvider,
-    ) {
-        // An array-shaped bean cannot skip a slot, so Missing degrades to null there.
-        if (get(bean) is JsonField.Missing) {
-            prov.defaultSerializeNull(gen)
-        } else {
-            super.serializeAsElement(bean, gen, prov)
-        }
-    }
-}
 
 /** Streams [RawJson] to and from Jackson tokens, keeping every number's literal text. */
 private object RawJsonCodec {
