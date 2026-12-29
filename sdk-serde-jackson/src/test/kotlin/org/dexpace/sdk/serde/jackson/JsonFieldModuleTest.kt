@@ -41,6 +41,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder
+import com.fasterxml.jackson.databind.annotation.JsonSerialize
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.databind.json.JsonMapper
@@ -504,6 +505,11 @@ class JsonFieldModuleTest {
     }
 
     data class RawHolder(val r: JsonField<RawJson> = JsonField.Missing)
+
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    data class MarkedRow(
+        @get:JsonSerialize(using = MarkerSerializer::class) val a: JsonField<String> = JsonField.Missing,
+    )
 
     /** A caller-side serializer that writes a marker, to observe which handler Jackson picks. */
     class MarkerSerializer : JsonSerializer<Any>() {
@@ -1173,6 +1179,9 @@ class JsonFieldModuleTest {
         val list: List<JsonField<String>> = listOf(JsonField.Missing, JsonField.known("x"))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(list))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(Row(b = JsonField.known("x"))))
+        // The slot is null by the property writer: a serializer named on the property never sees Missing.
+        assertEquals("[null]", mapper.writeValueAsString(MarkedRow()))
+        assertEquals("""["custom"]""", mapper.writeValueAsString(MarkedRow(JsonField.known("x"))))
     }
 
     @Test
