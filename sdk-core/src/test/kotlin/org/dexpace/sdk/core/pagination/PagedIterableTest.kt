@@ -152,6 +152,17 @@ class PagedIterableTest {
     }
 
     @Test
+    fun `close drops the prefetched page's failure after a VirtualMachineError from the held page`() {
+        val prefetchedCloses = AtomicInteger(0)
+        val fatal = OutOfMemoryError("held")
+        val view = viewWithPrefetchedPage(AtomicInteger(0), prefetchedCloses, fatal, IOException("prefetched"))
+
+        assertSame(fatal, assertFailsWith<OutOfMemoryError> { view.close() })
+        assertEquals(emptyList(), fatal.suppressed.toList())
+        assertEquals(1, prefetchedCloses.get(), "the prefetched page is closed all the same")
+    }
+
+    @Test
     fun `close reports the prefetched page's failure when the held page closes cleanly`() {
         val heldCloses = AtomicInteger(0)
         val prefetchedFailure = IllegalStateException("prefetched")

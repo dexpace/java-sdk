@@ -140,9 +140,11 @@ public class CloseablePages<T>
         /**
          * Closes the page currently held open (the one being inspected) **and** any page fetched by
          * a `hasNext()` probe but never returned by `next()`. Safe to call repeatedly. Whatever
-         * closing the first page throws, the second is closed too, so neither page's connection is
-         * leaked. If both closes fail, the first failure propagates with the second attached as a
-         * suppressed exception, except that a [VirtualMachineError] from either takes precedence.
+         * closing the held page throws, the prefetched page is closed too, so neither page's
+         * connection is leaked. If both closes fail, the held page's failure propagates with the
+         * prefetched page's attached as a suppressed exception. A [VirtualMachineError] takes
+         * precedence: one from the prefetched page propagates with the held page's failure
+         * suppressed, and after one from the held page the prefetched page's failure is dropped.
          *
          * @throws IOException If a held page's [Page.close] (and thus its [Page.response] close)
          *   fails.
