@@ -77,13 +77,14 @@ during initial adoption" and saying to "Tighten incrementally".
   compiled under the legacy `disable` mode can still link against `DefaultImpls` shims. Here the
   root `KotlinCompile` block in `build.gradle.kts` sets
   `jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)` (Kotlin 2.2+'s `-jvm-default=no-compatibility`,
-  matching the guide's `all` mode) across every module, emitting JVM 8 interface default methods
-  without `DefaultImpls` compatibility bridges.
+  matching the guide's `all` mode) for every module's main sources, emitting JVM 8 interface default
+  methods without `DefaultImpls` compatibility bridges. `sdk-core/build.gradle.kts` overrides it for
+  its tests (`ENABLE`) and test fixtures (`DISABLE`), which stand for a caller's code (TRANSPORT-34).
 - **Why.** No release or tag of `java-sdk` has been published, so no downstream bytecode compiled
   against `DefaultImpls` shims exists, and compatibility mode kept the synthetic shims #469 and
   #546 removed.
 - **Probe.** `grep -n 'JvmDefaultMode.NO_COMPATIBILITY' build.gradle.kts` names the root compiler
-  option, and `grep -c 'DefaultImpls' */api/*.api` prints 0 for every module.
+  option, `grep -n 'jvmDefault.set' */build.gradle.kts` only `sdk-core`'s two test overrides, and `grep -c 'DefaultImpls' */api/*.api` prints 0 for every module.
 
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
