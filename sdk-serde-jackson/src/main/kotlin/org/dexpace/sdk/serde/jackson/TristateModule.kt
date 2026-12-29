@@ -18,14 +18,11 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonSerializer
-import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
 import com.fasterxml.jackson.databind.deser.Deserializers
 import com.fasterxml.jackson.databind.module.SimpleModule
 import com.fasterxml.jackson.databind.module.SimpleSerializers
-import com.fasterxml.jackson.databind.ser.BeanPropertyWriter
-import com.fasterxml.jackson.databind.ser.BeanSerializerModifier
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
 import org.dexpace.sdk.core.serde.Tristate
 
@@ -55,10 +52,17 @@ import org.dexpace.sdk.core.serde.Tristate
  *
  * [TristateSerializer] writes Null as JSON `null` and Present(v) as `v` (recurring through the
  * mapper). Absent is the absence case — handled by [OmittingPropertyWriter] (installed via the
- * [BeanSerializerModifier]) which **skips the property** entirely when the value is Absent.
+ * [OmittingSerializerModifier]) which **skips the property** entirely when the value is Absent.
  *
  * The serializer also overrides `isEmpty` so callers relying on `@JsonInclude(NON_EMPTY)` get
  * Absent omission for free even without the bean-property wrapper.
+ *
+ * ## Unwrapping
+ *
+ * A `Tristate` property of a bean that is itself `@JsonUnwrapped` keeps all three states. `@JsonUnwrapped`
+ * on the `Tristate` property is not supported, since a flattened Null would have no key to write: the read
+ * or write fails with an `InvalidDefinitionException` rather than silently write the value nested and read
+ * a flattened document as Absent.
  */
 public class TristateModule : SimpleModule(MODULE_NAME, Version(1, 0, 0, null, null, null)) {
     public companion object {
@@ -69,7 +73,8 @@ public class TristateModule : SimpleModule(MODULE_NAME, Version(1, 0, 0, null, n
         super.setupModule(context)
         context.addDeserializers(TristateDeserializers())
         context.addSerializers(SimpleSerializers().apply { addSerializer(Tristate::class.java, TristateSerializer()) })
-        context.addBeanSerializerModifier(TristateSerializerModifier())
+        context.addBeanDeserializerModifier(UnwrappedRejectingModifier(Tristate::class.java))
+        context.addBeanSerializerModifier(OmittingSerializerModifier(Tristate::class.java, Tristate.Absent::class.java))
     }
 }
 
@@ -194,24 +199,5 @@ internal class TristateSerializer internal constructor() : JsonSerializer<Trista
                 result.serializer
             }
         resolved.serialize(inner, gen, serializers)
-    }
-}
-
-/**
- * [BeanSerializerModifier] that rewrites every [Tristate]-typed bean property to use
- * [OmittingPropertyWriter], which knows to skip the field entirely when the value is
- * [Tristate.Absent]. Without this hook, Jackson would always emit the field key — collapsing
- * Absent into Null on the wire.
- */
-internal class TristateSerializerModifier internal constructor() : BeanSerializerModifier() {
-    override fun changeProperties(
-        config: SerializationConfig,
-        beanDesc: BeanDescription,
-        beanProperties: MutableList<BeanPropertyWriter>,
-    ): MutableList<BeanPropertyWriter> {
-        beanProperties.replaceAll { writer ->
-            if (writer.type.isTristate()) OmittingPropertyWriter(writer, Tristate.Absent::class.java) else writer
-        }
-        return beanProperties
     }
 }

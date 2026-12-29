@@ -27,8 +27,6 @@ import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.databind.jsontype.TypeDeserializer
 import com.fasterxml.jackson.databind.jsontype.TypeSerializer
 import com.fasterxml.jackson.databind.module.SimpleModule
-import com.fasterxml.jackson.databind.ser.BeanPropertyWriter
-import com.fasterxml.jackson.databind.ser.BeanSerializerModifier
 import com.fasterxml.jackson.databind.ser.ContextualSerializer
 import com.fasterxml.jackson.databind.ser.Serializers
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
@@ -84,9 +82,9 @@ import java.util.IdentityHashMap
  * Polymorphic type ids come from the element type (`@JsonTypeInfo` on the class or its supertype).
  * `@JsonTypeInfo` on a `JsonField` or `RawJson` property itself, or default typing that reaches one, is
  * not supported: the read or write fails rather than guess where the type id belongs. Neither is
- * `@JsonUnwrapped` on a `JsonField` property (a value that may be a scalar or Raw has no members to
- * flatten): the read or write fails with an [InvalidDefinitionException] rather than silently write the
- * value nested and read a flattened document as Missing.
+ * `@JsonUnwrapped` on a `JsonField` property (a null or scalar value has no members to flatten): the read
+ * or write fails with an [InvalidDefinitionException] rather than silently write the value nested and read
+ * a flattened document as Missing.
  *
  * [RawJson] is a first-class type as well: `RawJson` (or subtype) properties, `Map<String, RawJson>`,
  * and a `@JsonAnySetter` taking `(String, RawJson)` decode every number's exact literal text from the
@@ -103,7 +101,10 @@ public class JsonFieldModule :
         super.setupModule(context)
         context.addDeserializers(JsonFieldDeserializers())
         context.addSerializers(JsonFieldSerializers())
-        context.addBeanSerializerModifier(JsonFieldSerializerModifier())
+        context.addBeanDeserializerModifier(UnwrappedRejectingModifier(JsonField::class.java))
+        context.addBeanSerializerModifier(
+            OmittingSerializerModifier(JsonField::class.java, JsonField.Missing::class.java),
+        )
     }
 }
 
@@ -137,10 +138,6 @@ private class JsonFieldDeserializer(
         ctxt: DeserializationContext,
         property: BeanProperty?,
     ): JsonDeserializer<*> {
-        if (property != null && property.isUnwrappedJsonField(ctxt)) {
-            // Left alone, Jackson would read it as an ordinary property, so a flattened document reads as Missing.
-            return ctxt.reportBadDefinition(property.type, unwrappedMessage(property.name))
-        }
         // Resolved here, outside the bind attempt, so a definition or configuration error fails the decode.
         return if (elementType.isJavaLangObject) {
             this
@@ -151,15 +148,6 @@ private class JsonFieldDeserializer(
                 ctxt.factory.findTypeDeserializer(ctxt.config, elementType)?.forProperty(property),
             )
         }
-    }
-
-    /**
-     * Whether this property is itself a `JsonField` marked `@JsonUnwrapped`. A container property holding
-     * JsonFields, or a JsonField inside a bean that is unwrapped, is not.
-     */
-    private fun BeanProperty.isUnwrappedJsonField(ctxt: DeserializationContext): Boolean {
-        val accessor = member ?: return false
-        return type.isJsonField() && ctxt.annotationIntrospector?.findUnwrappingNameTransformer(accessor) != null
     }
 
     override fun deserialize(
@@ -403,36 +391,6 @@ private class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
         RawJsonCodec.write(value, gen)
     }
 }
-
-/** Swaps every [JsonField]-typed bean property's writer for a [OmittingPropertyWriter]. */
-private class JsonFieldSerializerModifier : BeanSerializerModifier() {
-    override fun changeProperties(
-        config: SerializationConfig,
-        beanDesc: BeanDescription,
-        beanProperties: MutableList<BeanPropertyWriter>,
-    ): MutableList<BeanPropertyWriter> {
-        beanProperties.replaceAll { writer ->
-            when {
-                !writer.type.isJsonField() -> writer
-                // Left alone, the copied writer would drop the unwrapping and write the value nested.
-                writer.isUnwrapping ->
-                    throw InvalidDefinitionException.from(
-                        null as JsonGenerator?,
-                        unwrappedMessage(writer.name),
-                        beanDesc,
-                        null,
-                    )
-                else -> OmittingPropertyWriter(writer, JsonField.Missing::class.java)
-            }
-        }
-        return beanProperties
-    }
-}
-
-/** Why `@JsonUnwrapped` on the `JsonField` property [name] is rejected. */
-private fun unwrappedMessage(name: String): String =
-    "Cannot unwrap JsonField property \"$name\": `@JsonUnwrapped` is not supported on a JsonField " +
-        "(a scalar or Raw value has no members to flatten)"
 
 /** Streams [RawJson] to and from Jackson tokens, keeping every number's literal text. */
 private object RawJsonCodec {
