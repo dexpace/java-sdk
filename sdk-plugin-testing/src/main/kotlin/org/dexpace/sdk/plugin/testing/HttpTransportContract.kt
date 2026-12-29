@@ -80,10 +80,10 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  *
  * Subclasses supply a managed transport ([managedTransport]), a BYO-client transport
  * ([byoTransport]), and transport-specific expectations such as [deliveriesOnDroppedConnection].
- * Each test runs against a fresh [MockWebServer] (started before and closed after every case) and
- * exercises every transport member the implementation provides (`execute` and, when non-null,
- * `executeAsync`). Each case's timeout runs it on a separate thread, so a transport that ignores
- * interrupts fails that case instead of hanging the suite.
+ * Each test runs against a fresh [MockWebServer] (started before and closed after every case). Some
+ * cases run `execute` alone even over a transport that implements `executeAsync`, so passing them
+ * says nothing of that member (#615). Each case's timeout runs it on a separate thread, so a
+ * transport that ignores interrupts fails that case instead of hanging the suite.
  */
 @Suppress("LargeClass", "MagicNumber")
 public abstract class HttpTransportContract {
