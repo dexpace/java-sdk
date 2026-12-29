@@ -214,8 +214,10 @@ internal object LeakTesting {
     }
 
     /**
-     * Asks for a full collection, which the JVM may ignore. The one explicit call among these tests: allocation
-     * pressure only causes young collections, and those free nothing in the old generation.
+     * Asks for a full collection, which the JVM may ignore.
+     *
+     * The one explicit call among these tests. While the old generation has room, allocation pressure causes only
+     * young collections, and those free nothing in it.
      */
     @Suppress("ExplicitGarbageCollectionCall")
     fun requestFullCollection() {
