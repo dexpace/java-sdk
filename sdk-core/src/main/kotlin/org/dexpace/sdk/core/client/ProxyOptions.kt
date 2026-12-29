@@ -406,9 +406,8 @@ public class ProxyOptions private constructor(
 
         /**
          * Constructs a [ProxyOptions] for the given [host] / [port] / credential triple.
-         * Returns null and logs at warning when the settings are unusable: [InetSocketAddress]
-         * rejects [host] or [port], or [Builder.build] refuses [user] (AUTH-14). The warning holds
-         * neither [host] nor [port], which [parseProxyUrl] may have read from a password.
+         * Returns null and logs at warning when [Builder.build] refuses [user] (AUTH-14). The warning
+         * holds neither [host] nor [port], which [parseProxyUrl] may have read from a password.
          */
         private fun buildOptions(
             host: String,

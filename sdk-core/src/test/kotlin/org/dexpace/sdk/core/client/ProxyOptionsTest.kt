@@ -548,9 +548,12 @@ class ProxyOptionsTest {
                 "http://alice:99999",
                 "http://alice:99999/hunter2@proxy.corp:8080",
                 "http://alice:#hunter2@proxy.corp:8080",
+                "http://alice:?hunter2@proxy.corp:8080",
                 // No valid host.
                 "http://alice:hunter2@:8080",
                 "http://alice:x@hunter2@proxy.corp:8080",
+                "http://alice:x#hunter2@proxy.corp:8080",
+                "http://alice:x?hunter2@proxy.corp:8080",
                 "alice:hunter2@proxy.corp:8080",
                 "alice:hunter2",
                 "/alice:hunter2@proxy.corp:8080",
