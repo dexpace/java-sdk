@@ -366,7 +366,7 @@ public class ProxyOptions private constructor(
             if (host.isNullOrEmpty()) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
-                    .log("Proxy URL has no host; ignoring")
+                    .log("Proxy URL has no valid host; ignoring")
                 return null
             }
 

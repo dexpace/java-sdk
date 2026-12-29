@@ -538,7 +538,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `the warning for an unusable proxy URL holds none of its credentials`() {
-        // XCUT-19: each URL fails a different check, or hides its userinfo from a different URL parser.
+        // XCUT-19: URLs failing each check; some hide their userinfo from `URI`, `URL` or `UrlRedactor`.
         val urls =
             listOf(
                 // No port, or one out of range.
@@ -548,7 +548,7 @@ class ProxyOptionsTest {
                 "http://alice:99999",
                 "http://alice:99999/hunter2@proxy.corp:8080",
                 "http://alice:#hunter2@proxy.corp:8080",
-                // No host.
+                // No valid host.
                 "http://alice:hunter2@:8080",
                 "http://alice:x@hunter2@proxy.corp:8080",
                 "alice:hunter2@proxy.corp:8080",
@@ -578,6 +578,12 @@ class ProxyOptionsTest {
         val url = "http://alice:%zzhunter2@proxy.corp:8080"
         val reason = assertFailsWith<URISyntaxException> { URI(url) }.reason
         assertEquals(reason, proxyWarningFor(url).keyValues.single { it.key == "reason" }.value)
+    }
+
+    @Test
+    fun `the warning for a proxy user name holding a colon keeps the cause`() {
+        val cause = proxyWarningFor("http://corp%3Aalice:hunter2@127.0.0.1:8080").cause
+        assertEquals("username must not contain ':' (RFC 7617 section 2)", cause?.message)
     }
 
     /** The one record logged when `HTTPS_PROXY` is [url], which must configure no proxy. */
