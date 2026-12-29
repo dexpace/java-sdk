@@ -342,10 +342,10 @@ public class ProxyOptions private constructor(
          * Parses a full proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].
          * Returns null on any parse/validation failure (proxies are optional — never throw).
          *
-         * The warnings here hold no part of [url], nor the [URISyntaxException] that quotes it, as any part may
-         * be a credential (XCUT-19): `http://user:12345678`, a value without its host, parses as the host
-         * `user` and a port. Nor do they pass it through `UrlRedactor`, which masks userinfo only where it finds
-         * an authority and so keeps the password of a value such as `user:pass`.
+         * The warnings here and in [buildOptions] hold no part of [url], nor the [URISyntaxException] that
+         * quotes it, as any part may be a credential (XCUT-19): `http://user:12345678`, a value without its
+         * host, parses as the host `user` and a port. Nor do they pass it through `UrlRedactor`, which masks
+         * userinfo only where it finds an authority and so keeps the password of a value such as `user:pass`.
          */
         private fun parseProxyUrl(
             url: String,
@@ -407,7 +407,8 @@ public class ProxyOptions private constructor(
         /**
          * Constructs a [ProxyOptions] for the given [host] / [port] / credential triple.
          * Returns null and logs at warning when the settings are unusable: [InetSocketAddress]
-         * rejects [host] or [port], or [Builder.build] refuses [user] (AUTH-14).
+         * rejects [host] or [port], or [Builder.build] refuses [user] (AUTH-14). The warning holds
+         * neither [host] nor [port], which [parseProxyUrl] may have read from a password.
          */
         private fun buildOptions(
             host: String,
@@ -427,8 +428,6 @@ public class ProxyOptions private constructor(
             } catch (t: IllegalArgumentException) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
-                    .field("host", host)
-                    .field("port", port)
                     .cause(t)
                     .log("Invalid proxy settings; ignoring")
                 null

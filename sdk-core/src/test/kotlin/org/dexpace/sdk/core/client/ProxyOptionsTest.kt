@@ -19,6 +19,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
+import java.net.URISyntaxException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -558,15 +559,25 @@ class ProxyOptionsTest {
                 "http://alice:hunter2 @proxy.corp:8080",
                 "http://alice:%zzhunter2@proxy.corp:8080",
                 "http://alice:hunter2@[::1",
+                // A user name holding `:` (AUTH-14); the parser reads the second's host and port from its password.
+                "http://corp%3Aalice:hunter2@127.0.0.1:8080",
+                "http://corp%3Aalice:x@10.9.8.7:1234/hunter2@proxy.corp:8080",
             )
         for (url in urls) {
             val record = proxyWarningFor(url)
             val causes = generateSequence(record.cause) { it.cause }.toList()
             val logged = "${record.message} ${record.keyValues} $causes"
-            for (credential in listOf("alice", "hunter2", "99999")) {
+            for (credential in listOf("alice", "hunter2", "99999", "10.9.8.7", "1234")) {
                 assertFalse(credential in logged, "$credential of $url logged: $logged")
             }
         }
+    }
+
+    @Test
+    fun `the warning for a proxy URL that does not parse gives the reason`() {
+        val url = "http://alice:%zzhunter2@proxy.corp:8080"
+        val reason = assertFailsWith<URISyntaxException> { URI(url) }.reason
+        assertEquals(reason, proxyWarningFor(url).keyValues.single { it.key == "reason" }.value)
     }
 
     /** The one record logged when `HTTPS_PROXY` is [url], which must configure no proxy. */
@@ -584,9 +595,8 @@ class ProxyOptionsTest {
         } finally {
             ProxyOptions.logger = savedLogger
         }
-        val record = fake.records.single()
-        assertEquals(Level.WARN, record.level)
-        return record
+        assertEquals(listOf(Level.WARN), fake.eventLevels("proxy.config.invalid"), url)
+        return fake.records.single()
     }
 
     // ----- fromConfiguration: nonProxyHosts -----
