@@ -11,7 +11,11 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.Interceptor
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
@@ -157,8 +161,65 @@ class HttpPluginContractSelfTest {
     }
 
     @Test
+    fun redirectSecretCheckKeepsTheMethodWhenThePluginWrapsAReplayableBody() {
+        assertSecretCaseFailsWith(
+            KnownBadRedirectSecretWrappedBodyPluginContract::class.java,
+            KnownBadRedirectSecretPlugin.SECRET_VALUE,
+        )
+    }
+
+    @Test
+    fun redirectSecretCheckPassesAPluginThatReplacesAOneShotBody() {
+        // Redirect re-sends the one-shot body it passed down, not the replayable one that reached the transport.
+        runSecretCase(oneShotPost()) { request, chain ->
+            val replaced = request.newBuilder().body(request.body?.let { RequestBody.create("replaced") }).build()
+            chain.proceed(replaced)
+        }
+    }
+
+    @Test
+    fun redirectSecretCheckFollowsTheRedirectOfAOneShotSideRequest() {
+        // The side request's own body decides its redirect, not that of the GET whose handler sends it: on a
+        // side request Redirect returns a 302 that would re-send a body to another origin.
+        runSecretCase(ContractDefaults.defaultRequest()) { request, chain ->
+            chain.call.send(oneShotPost()).use { assertEquals(Status.OK, it.status) }
+            chain.proceed(request)
+        }
+    }
+
+    @Test
     fun redirectSecretCheckFailsWhenNoRedirectIsFollowed() {
         assertSecretCaseFailsWith(RedirectThatFollowsNoPostContract::class.java, "to be followed")
+    }
+
+    private fun oneShotPost(): Request =
+        ContractDefaults.defaultRequest().newBuilder()
+            .method(Method.POST)
+            .body(RequestBody.create(Io.provider.source("one-shot".toByteArray())))
+            .build()
+
+    /** Runs the secret case for a plugin of one `ATTEMPT` [interceptor], and throws when the case fails. */
+    private fun runSecretCase(
+        request: Request,
+        interceptor: Interceptor,
+    ) {
+        val plugin =
+            object : HttpPlugin {
+                override val id: String = "org.dexpace.sample.attempt-interceptor"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.intercept(Position.ATTEMPT, interceptor = interceptor)
+                }
+            }
+        ContractScenarios.runNoSecretReachesUntrustedOrigin(
+            plugin = plugin,
+            baseRequest = request,
+            options = RequestOptions.EMPTY,
+            secretHeaders = emptySet(),
+            secretQueryParams = emptySet(),
+            plantedSecrets = emptySet(),
+            route = BuiltInRoutes.blockingRoute(),
+        )
     }
 
     private fun assertSecretCaseFailsWith(

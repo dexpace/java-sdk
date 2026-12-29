@@ -887,13 +887,16 @@ internal object ContractScenarios {
         route: Route,
     ) {
         PluginHarness().use { harness ->
-            harness.transport.respond { req, _ ->
+            // By call id, the request Redirect passed down, which is the one it re-sends. The plugin may give it
+            // another body before the transport. A side request runs no handlers, so it has no entry and needs none.
+            val hopRequests = ConcurrentHashMap<Long, Request>()
+            harness.transport.respond { req, call ->
                 if (req.url.host == ContractDefaults.UNTRUSTED_HOST) {
                     ContractDefaults.okResponse(req)
                 } else {
                     // A followed 302 keeps the method and re-sends the body, which a one-shot body cannot be; a
                     // followed 303 is a GET without one.
-                    val isOneShot = req.body?.isReplayable() == false
+                    val isOneShot = (hopRequests[call.id] ?: req).body?.isReplayable() == false
                     val status = if (isOneShot) Status.SEE_OTHER else Status.FOUND
                     val location = "https://${ContractDefaults.UNTRUSTED_HOST}/redirected"
                     ContractDefaults.redirectResponse(req, location, status)
@@ -904,6 +907,10 @@ internal object ContractScenarios {
                 harness.pipeline(redirect, plugin)
                     .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
                     .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
+                    .intercept(Position.ATTEMPT, Order.before(plugin.id)) { req, chain ->
+                        hopRequests[chain.call.id] = req
+                        chain.proceed(req)
+                    }
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val request = ContractHelpers.addContractSecrets(baseRequest)
             ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness).close()

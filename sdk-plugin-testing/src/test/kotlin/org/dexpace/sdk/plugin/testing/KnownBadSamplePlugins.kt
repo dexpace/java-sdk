@@ -8,6 +8,7 @@
 package org.dexpace.sdk.plugin.testing
 
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
@@ -19,6 +20,7 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.io.OkioIoProvider
@@ -260,21 +262,23 @@ internal class KnownBadSecretPluginContract : HttpPluginContract() {
 /**
  * Known-bad sample plugin: stamps a secret it does not register on each request to an origin other than
  * its own, so it leaks only when the request it sees goes there, as one a redirect made does. The check
- * that re-aims a request does so after this plugin's hook ran, and passes.
+ * that re-aims a request does so after this plugin's hook ran, and passes. It sends [attemptBody] of the
+ * request's body, the same one by default.
  */
 internal class KnownBadRedirectSecretPlugin(
     private val signedMethods: Set<Method> = EnumSet.allOf(Method::class.java),
+    private val attemptBody: (RequestBody) -> RequestBody = { it },
 ) : HttpPlugin {
     override val id: String
         get() = "org.dexpace.knownbad.redirect-secret"
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.ATTEMPT) { request, _ ->
-            if (request.url.host == ContractDefaults.defaultRequest().url.host || request.method !in signedMethods) {
-                request
-            } else {
-                request.newBuilder().setHeader("X-Known-Bad-Signature", SECRET_VALUE).build()
+            val attempt = request.newBuilder().body(request.body?.let(attemptBody))
+            if (request.url.host != ContractDefaults.defaultRequest().url.host && request.method in signedMethods) {
+                attempt.setHeader("X-Known-Bad-Signature", SECRET_VALUE)
             }
+            attempt.build()
         }
     }
 
@@ -320,6 +324,28 @@ internal class KnownBadRedirectSecretReplayablePluginContract : KnownBadRedirect
     override val instance: HttpPlugin = KnownBadRedirectSecretPlugin(setOf(Method.POST))
 
     override fun requestBody(): RequestBody = RequestBody.create("replayable")
+}
+
+/**
+ * Leaks on a `POST` alone, and sends its replayable body in a one-shot wrapper, so a redirect chosen by the
+ * body that reached the transport, not by the one [Redirect] re-sends, would be a `GET` and hide the leak.
+ */
+@Tag("known-bad")
+internal class KnownBadRedirectSecretWrappedBodyPluginContract : KnownBadRedirectSecretPluginContract() {
+    override val instance: HttpPlugin = KnownBadRedirectSecretPlugin(setOf(Method.POST), ::OneShotWrapper)
+
+    override fun requestBody(): RequestBody = RequestBody.create("replayable")
+}
+
+/** Forwards to [delegate] without saying it is replayable, as a wrapper that does not override that is not. */
+private class OneShotWrapper(
+    private val delegate: RequestBody,
+) : RequestBody() {
+    override fun mediaType(): MediaType? = delegate.mediaType()
+
+    override fun writeTo(sink: BufferedSink) {
+        delegate.writeTo(sink)
+    }
 }
 
 /** Tests the default [Redirect], which does not follow the redirect of a `POST`. */
