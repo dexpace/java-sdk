@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
 import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
+import org.dexpace.sdk.core.instrumentation.LeakTesting.requestFullCollection
 import org.dexpace.sdk.core.instrumentation.LeakTesting.settle
 import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
@@ -156,6 +157,21 @@ class LeakDetectionEndToEndTest {
         assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
         assertFalse(streamClosed.get(), "the detector is log-only: it must never close a leaked resource")
         keepAlive(stream)
+    }
+
+    @Test
+    fun `a closed body the collector moved to the old generation while in use is still collected`() {
+        val (fake, settings) = recordingSettings()
+
+        val closed =
+            withLeakDetection(settings) {
+                val body = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())
+                requestFullCollection() // Promotes what is still reachable.
+                body.close()
+                WeakReference(body)
+            }
+
+        assertOnlyControlReported(fake, settings, listOf(closed)) { dropUnclosedBody(settings) }
     }
 
     // --- Logging body observation over a tracked body --------------------------------------

@@ -20,9 +20,10 @@ import kotlin.test.fail
  * Shared helpers for the leak-detector tests. Detection is driven by the real process-wide reaper
  * thread. The only non-determinism is when the garbage collector reclaims a dropped resource, so
  * every wait is a bounded loop that applies allocation pressure (which triggers a young collection,
- * enough for the short-lived resources these tests drop) and re-checks a condition. A wait never
- * relies on a single poll or a fixed sleep, and it fails with a message instead of hanging when the
- * deadline passes.
+ * enough for most of the short-lived resources these tests drop) and re-checks a condition. A resource
+ * that a collection moved to the old generation while its test still held it outlives every young one, so
+ * a wait that goes on also asks for a full collection. A wait never relies on a single poll or a fixed
+ * sleep, and it fails with a message instead of hanging when the deadline passes.
  *
  * The tests are hermetic with respect to the process: none of them reads the shared registry's
  * total live count, which other test classes change whenever detection happens to be enabled in the
@@ -33,6 +34,7 @@ import kotlin.test.fail
 internal object LeakTesting {
     private const val TIMEOUT_SECONDS = 30L
     private const val POLL_MILLIS = 10L
+    private const val FULL_COLLECTION_INTERVAL_SECONDS = 1L
     private const val PRESSURE_CHUNK_BYTES = 64 * 1024
     private const val PRESSURE_CHUNKS_PER_ROUND = 256
     private const val SETTLE_ROUNDS = 5
@@ -188,21 +190,39 @@ internal object LeakTesting {
     }
 
     /**
-     * Applies allocation pressure and re-checks [condition] until it holds. Fails the test, rather
-     * than hanging, if it still does not hold after [TIMEOUT_SECONDS].
+     * Applies allocation pressure, and every [FULL_COLLECTION_INTERVAL_SECONDS] a full collection, and
+     * re-checks [condition] until it holds. Fails the test, rather than hanging, if it still does not hold
+     * after [TIMEOUT_SECONDS].
      */
     fun awaitUntil(
         what: String,
         condition: () -> Boolean,
     ) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS)
+        val interval = TimeUnit.SECONDS.toNanos(FULL_COLLECTION_INTERVAL_SECONDS)
+        var nextFullCollection = System.nanoTime() + interval
         while (!condition()) {
             if (System.nanoTime() - deadline >= 0) {
                 fail("timed out after ${TIMEOUT_SECONDS}s waiting for $what")
             }
+            if (System.nanoTime() - nextFullCollection >= 0) {
+                requestFullCollection()
+                nextFullCollection = System.nanoTime() + interval
+            }
             allocatePressure()
             Thread.sleep(POLL_MILLIS)
         }
+    }
+
+    /**
+     * Asks for a full collection, which the JVM may ignore.
+     *
+     * The one explicit call among these tests. While the old generation has room, allocation pressure causes only
+     * young collections, and those free nothing in it.
+     */
+    @Suppress("ExplicitGarbageCollectionCall")
+    fun requestFullCollection() {
+        System.gc()
     }
 
     /** Allocates and discards short-lived arrays so the collector runs a young collection. */
