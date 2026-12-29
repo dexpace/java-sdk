@@ -240,7 +240,7 @@ class ResponseExtensionsTest {
     data class ErrorPayload(val code: String)
 
     @Test
-    fun `bodyAs decodes body with Deserializer`() {
+    fun `deserializeBodyOrNull decodes body with Deserializer`() {
         val expected = ErrorPayload("err_code")
         val fakeDeserializer = constantDeserializer(expected)
         val r = response(Status.BAD_REQUEST, """{"code":"err_code"}""")
@@ -250,7 +250,7 @@ class ResponseExtensionsTest {
     }
 
     @Test
-    fun `bodyAs returns null when exception body is null`() {
+    fun `deserializeBodyOrNull returns null when exception body is null`() {
         val neverDeserializer = throwingDeserializer()
         val ex =
             object : HttpException(
@@ -262,14 +262,14 @@ class ResponseExtensionsTest {
     }
 
     @Test
-    fun `bodyAs returns null when Deserializer throws`() {
+    fun `deserializeBodyOrNull returns null when Deserializer throws`() {
         val r = response(Status.INTERNAL_SERVER_ERROR, """{"x":1}""")
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
         assertNull(ex.deserializeBodyOrNull(throwingDeserializer(), ErrorPayload::class.java))
     }
 
     @Test
-    fun `bodyAs closes the body on success`() {
+    fun `deserializeBodyOrNull closes the body on success`() {
         var closed = false
         val fakeBody = trackingBody { closed = true }
         val ex =
@@ -283,7 +283,7 @@ class ResponseExtensionsTest {
     }
 
     @Test
-    fun `bodyAs closes the body when Deserializer throws`() {
+    fun `deserializeBodyOrNull closes the body when Deserializer throws`() {
         var closed = false
         val fakeBody = trackingBody { closed = true }
         val ex =

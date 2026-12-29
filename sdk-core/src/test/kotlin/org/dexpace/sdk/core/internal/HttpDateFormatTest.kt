@@ -12,7 +12,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class DateTimeRfc1123Test {
+class HttpDateFormatTest {
     @Test
     fun `format epoch produces canonical RFC 1123 string`() {
         assertEquals(

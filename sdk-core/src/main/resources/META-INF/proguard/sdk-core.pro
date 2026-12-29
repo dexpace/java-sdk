@@ -16,7 +16,7 @@
 #   * the immutable HTTP models, which Jackson and other reflective serializers bind by walking
 #     constructors, accessors, and Kotlin metadata rather than through direct call sites the
 #     shrinker can see; and
-#   * the Tristate, JsonField, and RawJson types, whose adapter modules (e.g. sdk-serde-jackson)
+#   * the Tristate, JsonField, and JsonValue types, whose adapter modules (e.g. sdk-serde-jackson)
 #     branch on their runtime variants.
 
 # --- SPI contracts wired at runtime --------------------------------------------------

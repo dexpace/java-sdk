@@ -34,8 +34,8 @@ import java.time.Duration
 internal class RetryStage(
     private val config: Retry,
 ) : SlotStage {
-    private val isDefaultPredicate: Boolean = config.shouldRetry === Retry.defaultPredicate()
-    private val hasCustomDelay: Boolean = config.delay != null
+    private val isDefaultPredicate: Boolean = config.retryPredicate === Retry.defaultPredicate()
+    private val hasCustomDelay: Boolean = config.delayStrategy != null
 
     override val description: String =
         buildString {
@@ -195,7 +195,7 @@ internal class RetryStage(
         val context = RetryContext.create(request, call, response, null, parsedHint)
         val shouldRetry =
             try {
-                config.shouldRetry.shouldRetry(context)
+                config.retryPredicate.shouldRetry(context)
             } catch (e: Error) {
                 throw e
             } catch (t: Throwable) {
@@ -259,7 +259,7 @@ internal class RetryStage(
             val ctx = RetryContext.create(request, call, null, error, null)
             val shouldRetry =
                 try {
-                    config.shouldRetry.shouldRetry(ctx)
+                    config.retryPredicate.shouldRetry(ctx)
                 } catch (e: Error) {
                     throw e
                 } catch (t: Throwable) {
@@ -290,7 +290,7 @@ internal class RetryStage(
         suppressed: List<Throwable>?,
     ): Duration? =
         try {
-            config.delay?.delay(context)
+            config.delayStrategy?.delay(context)
         } catch (e: Error) {
             throw e
         } catch (t: Throwable) {
@@ -304,7 +304,7 @@ internal class RetryStage(
         suppressed: List<Throwable>?,
     ): Duration? =
         try {
-            config.delay?.delay(context)
+            config.delayStrategy?.delay(context)
         } catch (e: Error) {
             throw e
         } catch (t: Throwable) {

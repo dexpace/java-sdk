@@ -545,7 +545,7 @@ class PaginatorSecurityTest {
     }
 
     @Test
-    fun `paginator over empty pipeline with secretHeader strips custom secret under trustAnchor`() {
+    fun `paginator over empty pipeline with addSecretHeader strips custom secret under trustAnchor`() {
         runBothDrivers { async ->
             val secretTransport =
                 FakeHttpTransport().respond { req, _ ->

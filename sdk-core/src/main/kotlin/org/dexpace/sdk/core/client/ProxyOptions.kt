@@ -209,7 +209,7 @@ public class ProxyOptions private constructor(
         public fun challengeHandler(value: ChallengeHandler?): Builder = apply { challengeHandler = value }
 
         /** Sets whether to bypass the proxy for every host regardless of [nonProxyHosts]. */
-        public fun isBypassAllHosts(value: Boolean): Builder = apply { isBypassAllHosts = value }
+        public fun bypassAllHosts(value: Boolean): Builder = apply { isBypassAllHosts = value }
 
         /**
          * Materializes the immutable [ProxyOptions].

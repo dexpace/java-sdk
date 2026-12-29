@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.common
 
 /**
  * Validates an HTTP header name at the transport-agnostic model layer and returns its trimmed
- * form. Shared by the String-keyed [Headers.Builder] API and the typed [HttpHeaderName.fromString]
+ * form. Shared by the String-keyed [Headers.Builder] API and the typed [HttpHeaderName.of]
  * entry point so a malformed name cannot slip through either one — the two were previously
  * inconsistent (only the String API validated, and only against the raw input). The trimmed name is
  * returned so callers reuse it instead of trimming a second time.
@@ -107,7 +107,7 @@ internal fun requireValidHeaderValues(
 
 /**
  * Validates the [value] of an *inbound* (response) header [name] leniently. Like OkHttp's
- * `addInbound`/`addLenient` read path, the ASCII restriction is dropped so **non-ASCII bytes
+ * `addUnsafeNonAscii`/`addLenient` read path, the ASCII restriction is dropped so **non-ASCII bytes
  * are permitted**; unlike that path — which does no value validation at all — control characters are
  * still rejected here as defence-in-depth against a misbehaving transport (a stray CR/LF/NUL has no
  * place in a parsed field-value). RFC 7230 explicitly allows obs-text (`0x80`+) in field-content,

@@ -49,32 +49,43 @@ private class LoggingResponseState(
 private class AttemptLogContext(
     val call: Call,
     plugin: Logging,
-    request: Request,
     val level: HttpLogLevel,
-    // `null` when the backend has INFO and WARN off: no log event of this stage could be emitted.
+    // `null` when the backend has INFO and WARN off (for instance if turned off between
+    // `isActiveFor` and `execute`): no log event of this stage could be emitted.
     val logger: ClientLogger?,
     val startNanos: Long,
     val preparedReq: PreparedRequest,
+    attemptTrace: AttemptTraceContext?,
 ) {
     val plan: CallPlan = call.requirePlan()
     val maxPreview: Int = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
+    val attemptSpan: Span? = attemptTrace?.span
 
     // Whether the request, response and read-ahead body events, all INFO, can be logged.
     val infoEnabled: Boolean = logger != null && logger.isEnabled(LogLevel.INFO)
 
+    private val reusableTrace: AttemptTraceContext? =
+        attemptTrace?.takeIf { it.allowedQueryParameterNames === plugin.allowedQueryParameterLowerNames }
+
     val secretQueryParams: Set<String> =
-        if (logger != null) {
-            call.effectiveSecretQueryParamNames()
-        } else {
-            plan.secretQueryParamNames
+        when {
+            reusableTrace != null -> reusableTrace.secretQueryParamNames
+            logger != null -> call.effectiveSecretQueryParamNames()
+            else -> plan.secretQueryParamNames
         }
 
-    // Only a log event reads it, so a call with logging off skips the redaction.
+    // Only a log event reads it, so a call with logging off skips the redaction; when Tracing
+    // already redacted the same URL with the same allow-list, reuse that result.
     val redactedUrl: String =
-        if (logger != null) {
-            UrlRedactor.redactPreNormalized(request.url, plugin.allowedQueryParameterLowerNames, secretQueryParams)
-        } else {
-            ""
+        when {
+            logger == null -> ""
+            reusableTrace != null -> reusableTrace.redactedUrl
+            else ->
+                UrlRedactor.redactPreNormalized(
+                    preparedReq.outgoing.url,
+                    plugin.allowedQueryParameterLowerNames,
+                    secretQueryParams,
+                )
         }
 }
 
@@ -107,11 +118,13 @@ internal class LoggingStage(
     ): Response {
         val ctx = buildAttemptLogContext(call, request, chainAttributes)
         var received: Response? = null
+        var rawStatusCode = -1
         var downstreamFailed = false
         try {
             val logger = ctx.logger
-            if (ctx.level != HttpLogLevel.NONE && logger != null && ctx.infoEnabled) {
-                withOptionalSpanScope(call.activeAttemptSpan) {
+            // logger may still be null if the backend's enabled level changed after isActiveFor.
+            if (logger != null && ctx.infoEnabled) {
+                withOptionalSpanScope(ctx.attemptSpan) {
                     logRequest(logger, ctx, plugin)
                 }
             }
@@ -123,8 +136,7 @@ internal class LoggingStage(
                     throw t
                 }
             received = raw
-            // Record response status on any active attempt span before preview capture can fail (OBS-44).
-            call.activeAttemptSpan?.setAttribute("http.response.status_code", raw.status.code)
+            rawStatusCode = raw.status.code
             val responseState =
                 try {
                     prepareResponseForLogging(raw, ctx)
@@ -137,7 +149,13 @@ internal class LoggingStage(
             logSuccessEvents(ctx, responseState)
             return responseState.response
         } catch (t: Throwable) {
-            throw handleAttemptFailure(ctx, received, downstreamFailed, t)
+            val toThrow = handleAttemptFailure(ctx, received, downstreamFailed, t)
+            if (rawStatusCode >= 0) {
+                // Record response status on any active attempt span when response handling fails
+                // before TracingStage can observe the returned response (OBS-44).
+                ctx.attemptSpan?.setAttribute("http.response.status_code", rawStatusCode)
+            }
+            throw toThrow
         }
     }
 
@@ -148,21 +166,22 @@ internal class LoggingStage(
         chainAttributes: ChainAttributes?,
     ): AttemptLogContext {
         val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
-        // Decided once per attempt, so a backend with the levels off costs no redaction, body
-        // wrapping, clock read (PIPE-56), or event building.
+        // Re-checked once per attempt in case the backend's level changed after isActiveFor, so a
+        // disabled backend costs no redaction, body wrapping, clock read (PIPE-56), or event build.
         val logger = plugin.effectiveLogger()?.takeIf { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
-        val startNanos = readStartNanos(call, level, logger)
+        val startNanos = readStartNanos(call, logger)
         val preparedReq = prepareRequestForLogging(call, request, level, maxPreview, logger)
-        return AttemptLogContext(call, plugin, request, level, logger, startNanos, preparedReq)
+        val attemptTrace = chainAttributes?.get(ATTEMPT_TRACE_CONTEXT_KEY)
+        return AttemptLogContext(call, plugin, level, logger, startNanos, preparedReq, attemptTrace)
     }
 
     private fun readStartNanos(
         call: Call,
-        level: HttpLogLevel,
         logger: ClientLogger?,
     ): Long {
-        if (level == HttpLogLevel.NONE || logger == null) {
+        // logger may be null if the backend's enabled level changed after isActiveFor.
+        if (logger == null) {
             return 0L
         }
         return try {
@@ -180,11 +199,11 @@ internal class LoggingStage(
         responseState: LoggingResponseState,
     ) {
         val logger = ctx.logger
-        if (ctx.level == HttpLogLevel.NONE || logger == null || !ctx.infoEnabled) {
+        if (logger == null || !ctx.infoEnabled) {
             return
         }
         val request = ctx.preparedReq.outgoing
-        withOptionalSpanScope(ctx.call.activeAttemptSpan) {
+        withOptionalSpanScope(ctx.attemptSpan) {
             logResponse(
                 logger = logger,
                 response = responseState.response,
@@ -296,8 +315,8 @@ internal class LoggingStage(
     ): Throwable {
         val toThrow = closeSuppressing(receivedResponse, error)
         val logger = ctx.logger
-        if (downstreamFailed && ctx.level != HttpLogLevel.NONE && logger != null) {
-            withOptionalSpanScope(ctx.call.activeAttemptSpan) {
+        if (downstreamFailed && logger != null) {
+            withOptionalSpanScope(ctx.attemptSpan) {
                 logAttemptFailure(
                     logger = logger,
                     cause = toThrow,
@@ -553,5 +572,3 @@ internal fun elapsedMillis(
     clock: Clock,
     startNanos: Long,
 ): Double = (clock.nanoTime() - startNanos) / NANOS_PER_MILLI_DOUBLE
-
-internal fun errorTypeOf(t: Throwable): String = t.javaClass.name

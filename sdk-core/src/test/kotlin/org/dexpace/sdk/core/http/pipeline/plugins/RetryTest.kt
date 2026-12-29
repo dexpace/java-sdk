@@ -244,8 +244,8 @@ class RetryTest {
             listOf(HttpHeaderName.RETRY_AFTER, HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.X_MS_RETRY_AFTER_MS),
             defaults.retryAfterHeaders,
         )
-        assertSame(Retry.defaultPredicate(), defaults.shouldRetry)
-        assertNull(defaults.delay)
+        assertSame(Retry.defaultPredicate(), defaults.retryPredicate)
+        assertNull(defaults.delayStrategy)
         assertEquals(HttpHeaderName.IDEMPOTENCY_KEY, defaults.idempotencyHeader)
         assertNull(defaults.attemptHeader)
 
@@ -293,13 +293,13 @@ class RetryTest {
         assertEquals(Duration.ofSeconds(10), derived.maxWait)
         assertEquals(Duration.ofMillis(100), derived.fixedDelay)
         assertEquals(listOf(HttpHeaderName.RETRY_AFTER_MS), derived.retryAfterHeaders)
-        assertSame(predicate, derived.shouldRetry)
-        assertSame(delayFunction, derived.delay)
+        assertSame(predicate, derived.retryPredicate)
+        assertSame(delayFunction, derived.delayStrategy)
         assertEquals(HttpHeaderName.of("X-Idempotency-Key"), derived.idempotencyHeader)
         assertEquals(HttpHeaderName.of("X-Attempt"), derived.attemptHeader)
 
         val clearedDelay = original.newBuilder().delayStrategy(null).build()
-        assertNull(clearedDelay.delay, "delay(null) must clear any custom RetryDelayStrategy override")
+        assertNull(clearedDelay.delayStrategy, "delayStrategy(null) must clear any custom RetryDelayStrategy override")
     }
 
     @Test
@@ -1283,10 +1283,10 @@ class RetryTest {
         }
     }
 
-    // ---- Throwing shouldRetry and RetryDelayStrategy (SD-23, RETRY-40, #284) ----
+    // ---- Throwing retryPredicate and RetryDelayStrategy (SD-23, RETRY-40, #284) ----
 
     @Test
-    fun `throwing shouldRetry or RetryDelayStrategy on response path closes response and propagates unchanged`() {
+    fun `throwing retryPredicate or RetryDelayStrategy on response path closes response and propagates unchanged`() {
         for (mode in drivers) {
             val body1 = CloseCountingResponseBody.ofText("503")
             val boom1 = IllegalStateException("predicate boom")
@@ -1307,7 +1307,7 @@ class RetryTest {
     }
 
     @Test
-    fun `throwing shouldRetry or RetryDelayStrategy on exception path propagates unchanged with suppressed trail`() {
+    fun `throwing retryPredicate or RetryDelayStrategy on exception path propagates unchanged with suppressed trail`() {
         for (mode in drivers) {
             val io1 = NetworkException("io1")
             val io2 = NetworkException("io2")
@@ -2078,7 +2078,7 @@ class RetryTest {
     }
 
     @Test
-    fun `shouldRetry throwing attaches response close IOException as suppressed and promotes VirtualMachineError`() {
+    fun `retryPredicate throwing attaches response close IOException as suppressed and promotes VirtualMachineError`() {
         for (vmCloseError in listOf(false, true)) {
             val primary = IllegalStateException("predicate-boom")
             val closeErr: Throwable =

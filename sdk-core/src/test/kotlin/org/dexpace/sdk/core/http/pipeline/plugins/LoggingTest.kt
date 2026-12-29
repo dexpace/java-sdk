@@ -829,7 +829,8 @@ class LoggingTest {
     fun `an attempt span throwing after the response arrives closes that response before propagating`() =
         runBothDrivers { driver ->
             // OBS-30: a throwing span callback propagates. The response it cut off reaches no
-            // caller, so the stage closes it rather than leak it.
+            // caller, so the stage closes it rather than leak it. When `end()` itself throws,
+            // `TracingStage` must not follow it with `setError` or a second `end(throwable)`.
             for (failingCallback in listOf("setAttribute", "end")) {
                 val boom = IllegalStateException("span $failingCallback failed")
                 val body = CloseCountingResponseBody.ofText("unread")
@@ -837,21 +838,107 @@ class LoggingTest {
                     makeTransport(driver) { req, _ ->
                         Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
                     }
-                val tracing = Tracing.create(throwingSpanTracer(failingCallback, boom))
+                val attemptCallbacks = CopyOnWriteArrayList<String>()
+                val tracing = Tracing.create(throwingSpanTracer(failingCallback, boom, attemptCallbacks))
                 val pipeline = HttpPipeline.builder(transport).install(tracing).build()
 
                 val req = Request.builder().get().url("https://api.example/v1/items").build()
                 val thrown = assertFailsWith<IllegalStateException> { execute(driver, pipeline, req) }
                 assertSame(boom, thrown, "[$driver] span.$failingCallback")
                 assertEquals(1, body.closeCount, "[$driver] response cut off by span.$failingCallback closed once")
+                if (failingCallback == "end") {
+                    assertEquals(
+                        listOf("setAttribute:http.response.status_code=200", "end()"),
+                        attemptCallbacks,
+                        "[$driver] spanEnded guard must prevent setError or second end after end() throws",
+                    )
+                }
             }
         }
 
-    /** A [Tracer] whose spans throw [failure] from the response-status `setAttribute` or the no-arg `end`. */
-    private fun throwingSpanTracer(
-        failingCallback: String,
-        failure: RuntimeException,
-    ): Tracer =
+    @Test
+    fun `Tracing builder throws IllegalStateException when built without a tracer`() {
+        val ex = assertFailsWith<IllegalStateException> { Tracing.builder().build() }
+        assertEquals("Tracing requires a tracer", ex.message)
+    }
+
+    @Test
+    fun `http response status code is written once on success when Tracing and Logging are active`() =
+        runBothDrivers { driver ->
+            val writes = CopyOnWriteArrayList<Any>()
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.OK)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(CloseCountingResponseBody.ofText("hello"))
+                            .build()
+                    },
+                )
+                    .install(Tracing.create(statusCodeCountingTracer(writes)))
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .enableReadAheadPreview(true)
+                            .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
+                            .build(),
+                    )
+                    .build()
+
+            execute(driver, pipeline, Request.builder().get().url("https://api.example/once").build()).use {
+                assertEquals(Status.OK, it.status)
+            }
+            assertEquals(listOf<Any>(200), writes, "[$driver] status_code must be set exactly once on success")
+        }
+
+    @Test
+    fun `http response status code is written once on preview failure when Tracing and Logging are active`() =
+        runBothDrivers { driver ->
+            val writes = CopyOnWriteArrayList<Any>()
+            val boom = IOException("peek failed after headers")
+            val failingBody =
+                object : ResponseBody() {
+                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+
+                    override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                    override fun contentLength(): Long = 6L
+
+                    override fun source(): BufferedSource = src
+
+                    override fun close() = src.close()
+                }
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.SERVICE_UNAVAILABLE)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(failingBody)
+                            .build()
+                    },
+                )
+                    .remove(Retry.ID)
+                    .install(Tracing.create(statusCodeCountingTracer(writes)))
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .bodyPreviewMaxBytes(8)
+                            .enableReadAheadPreview(true)
+                            .logger(ClientLogger.forTesting(RecordingSlf4jLogger()))
+                            .build(),
+                    )
+                    .build()
+
+            val req = Request.builder().get().url("https://api.example/once-fail").build()
+            assertSame(boom, assertFailsWith<IOException> { execute(driver, pipeline, req) })
+            assertEquals(listOf<Any>(503), writes, "[$driver] status_code must be set exactly once on preview failure")
+        }
+
+    private fun statusCodeCountingTracer(recordedStatusWrites: MutableList<Any>): Tracer =
         object : Tracer {
             override fun startSpan(
                 name: String,
@@ -866,8 +953,8 @@ class LoggingTest {
                         key: String,
                         value: Any,
                     ): Span {
-                        if (failingCallback == "setAttribute" && key == "http.response.status_code") {
-                            throw failure
+                        if (key == "http.response.status_code") {
+                            recordedStatusWrites.add(value)
                         }
                         return this
                     }
@@ -876,14 +963,67 @@ class LoggingTest {
 
                     override fun makeCurrent(): TracingScope = TracingScope {}
 
+                    override fun end() {}
+
+                    override fun end(throwable: Throwable) {}
+                }
+        }
+
+    /** A [Tracer] whose attempt spans throw [failure] from the response-status `setAttribute` or no-arg `end`. */
+    private fun throwingSpanTracer(
+        failingCallback: String,
+        failure: RuntimeException,
+        attemptCallbacks: MutableList<String>,
+    ): Tracer =
+        object : Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): Span {
+                val isAttempt = attributes.containsKey("http.request.method")
+                return object : Span {
+                    override val isRecording: Boolean = true
+                    override val traceId: String = "00000000000000000000000000000000"
+                    override val spanId: String = "0000000000000000"
+
+                    override fun setAttribute(
+                        key: String,
+                        value: Any,
+                    ): Span {
+                        if (isAttempt) {
+                            attemptCallbacks.add("setAttribute:$key=$value")
+                        }
+                        if (failingCallback == "setAttribute" && key == "http.response.status_code") {
+                            throw failure
+                        }
+                        return this
+                    }
+
+                    override fun setError(errorType: String): Span {
+                        if (isAttempt) {
+                            attemptCallbacks.add("setError:$errorType")
+                        }
+                        return this
+                    }
+
+                    override fun makeCurrent(): TracingScope = TracingScope {}
+
                     override fun end() {
+                        if (isAttempt) {
+                            attemptCallbacks.add("end()")
+                        }
                         if (failingCallback == "end") {
                             throw failure
                         }
                     }
 
-                    override fun end(throwable: Throwable) {}
+                    override fun end(throwable: Throwable) {
+                        if (isAttempt) {
+                            attemptCallbacks.add("end(${throwable.javaClass.simpleName})")
+                        }
+                    }
                 }
+            }
         }
 
     @Test

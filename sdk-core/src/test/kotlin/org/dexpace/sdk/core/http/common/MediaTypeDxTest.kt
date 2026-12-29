@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 
 class MediaTypeDxTest {
     @Test
-    fun `APPLICATION_JSON companion val has correct fullType`() {
+    fun `APPLICATION_JSON companion val has correct essence`() {
         assertEquals("application/json", MediaType.APPLICATION_JSON.essence)
     }
 
@@ -22,7 +22,7 @@ class MediaTypeDxTest {
     }
 
     @Test
-    fun `TEXT_PLAIN companion val has correct fullType`() {
+    fun `TEXT_PLAIN companion val has correct essence`() {
         assertEquals("text/plain", MediaType.TEXT_PLAIN.essence)
     }
 
@@ -32,7 +32,7 @@ class MediaTypeDxTest {
     }
 
     @Test
-    fun `APPLICATION_OCTET_STREAM companion val has correct fullType`() {
+    fun `APPLICATION_OCTET_STREAM companion val has correct essence`() {
         assertEquals("application/octet-stream", MediaType.APPLICATION_OCTET_STREAM.essence)
     }
 
@@ -42,7 +42,7 @@ class MediaTypeDxTest {
     }
 
     @Test
-    fun `APPLICATION_FORM_URLENCODED companion val has correct fullType`() {
+    fun `APPLICATION_FORM_URLENCODED companion val has correct essence`() {
         assertEquals("application/x-www-form-urlencoded", MediaType.APPLICATION_FORM_URLENCODED.essence)
     }
 
@@ -52,7 +52,7 @@ class MediaTypeDxTest {
     }
 
     @Test
-    fun `TEXT_HTML companion val has correct fullType`() {
+    fun `TEXT_HTML companion val has correct essence`() {
         assertEquals("text/html", MediaType.TEXT_HTML.essence)
     }
 
@@ -62,7 +62,7 @@ class MediaTypeDxTest {
     }
 
     @Test
-    fun `APPLICATION_XML companion val has correct fullType`() {
+    fun `APPLICATION_XML companion val has correct essence`() {
         assertEquals("application/xml", MediaType.APPLICATION_XML.essence)
     }
 

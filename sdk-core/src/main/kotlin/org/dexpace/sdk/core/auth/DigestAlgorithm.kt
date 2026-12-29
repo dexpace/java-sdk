@@ -17,7 +17,7 @@ import java.util.Locale
  * keyed by the (nonce, cnonce) pair rather than being a static derivation of the
  * password. Non-session variants compute HA1 as `H(username:realm:password)`.
  *
- * [javaName] is the algorithm string passed to `MessageDigest.getInstance(...)`.
+ * [jcaAlgorithm] is the algorithm string passed to `MessageDigest.getInstance(...)`.
  * Both session and non-session variants share the same JDK algorithm — what
  * changes is how HA1 is constructed (see [DigestChallengeHandler]).
  *

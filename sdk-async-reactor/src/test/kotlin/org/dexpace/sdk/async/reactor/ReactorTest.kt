@@ -380,7 +380,7 @@ class ReactorTest {
                 bodies.add(body)
                 responseWithBody(request, body)
             }
-        val flux = sender.sseFlux(getRequest())
+        val flux = sender.serverSentEvents(getRequest())
         StepVerifier.create(flux)
             .assertNext { assertEquals(listOf("s1-a"), it.data) }
             .assertNext { assertEquals(listOf("s1-b"), it.data) }
@@ -405,7 +405,7 @@ class ReactorTest {
                     .body(body)
                     .build()
             }
-        val failure = assertFailsWith<HttpException> { sender.sseFlux(getRequest()).collectList().block() }
+        val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).collectList().block() }
         assertEquals(401, failure.status.code)
         assertTrue(body.closeCount >= 1, "the error response is closed")
     }
@@ -423,7 +423,7 @@ class ReactorTest {
                     .executor(pool)
                     .build()
             val subscription =
-                pipeline.sseFlux(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+                pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
             assertTrue(errorBody.awaitRead())
             assertTrue(errorBody.readerThread.orEmpty().startsWith("sse-reader"), "read on ${errorBody.readerThread}")
             subscription.dispose()
@@ -448,7 +448,7 @@ class ReactorTest {
         // Holds every task, so the read is still queued when the flux is disposed.
         val queued = CopyOnWriteArrayList<Runnable>()
         val scheduler = Schedulers.fromExecutor { queued.add(it) }
-        val subscription = pipeline.sseFlux(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+        val subscription = pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
         assertTrue(queued.isNotEmpty(), "the read must have been handed to the scheduler")
         subscription.dispose()
         assertEquals(1, errorBody.closeCount)
@@ -470,7 +470,7 @@ class ReactorTest {
                     .body(body)
                     .build()
             }
-        StepVerifier.create(sender.sseFlux(getRequest()))
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
             .expectErrorMatches { it is IOException && it.message.orEmpty().contains("304") }
             .verify(FAILSAFE_TIMEOUT)
         assertEquals(1, body.closeCount, "the refused response is closed once")
@@ -488,7 +488,7 @@ class ReactorTest {
         val received = CopyOnWriteArrayList<ServerSentEvent>()
         Schedulers.parallel().schedule {
             subscriberThread.set(Thread.currentThread().name)
-            sender.sseFlux(getRequest())
+            sender.serverSentEvents(getRequest())
                 .subscribe(
                     { received.add(it) },
                     { done.countDown() },
@@ -515,7 +515,7 @@ class ReactorTest {
                 closes,
             )
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.sseFlux(getRequest()), 1)
+        StepVerifier.create(sender.serverSentEvents(getRequest()), 1)
             .assertNext { event ->
                 assertEquals(listOf("one"), event.data)
                 assertEquals(1, reads.get(), "request(1) must read at most 1 chunk")
@@ -530,7 +530,7 @@ class ReactorTest {
         val closes = AtomicInteger(0)
         val body = SseTestBodies.failingAfterFirstEvent("data: first\n\n", closes)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.sseFlux(getRequest()))
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
             .assertNext { assertEquals(listOf("first"), it.data) }
             .expectErrorMatches { it is IOException && it.message == "stream broken" }
             .verify(FAILSAFE_TIMEOUT)
@@ -543,7 +543,7 @@ class ReactorTest {
         val closeBoom = IOException("close boom")
         val body = SseTestBodies.failingOnOpen(sourceBoom, closeBoom)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
-        StepVerifier.create(sender.sseFlux(getRequest()))
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
             .expectErrorSatisfies { thrown ->
                 assertEquals(sourceBoom, thrown)
                 assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
@@ -559,7 +559,7 @@ class ReactorTest {
                 val request = Request.builder().method(Method.GET).url(probe.url("/sse")).build()
                 val firstSeen = CountDownLatch(1)
                 val disposable =
-                    pipeline.sseFlux(request)
+                    pipeline.serverSentEvents(request)
                         .subscribe({ firstSeen.countDown() }, {})
                 try {
                     assertTrue(firstSeen.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
@@ -578,7 +578,7 @@ class ReactorTest {
     @Test
     fun `serverSentEvents handles null response body cleanly`() {
         val sender = Sender { request, _ -> mockResponse(request, 204) }
-        StepVerifier.create(sender.sseFlux(getRequest()))
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
             .verifyComplete()
     }
 

@@ -24,9 +24,10 @@ import org.slf4j.spi.SLF4JServiceProvider
  *
  * Controlled by [enabled] (off by default, toggled in JMH `@Setup(Level.Trial)`): when `true`,
  * `INFO`/`WARN`/`ERROR` report enabled while flushing through [NOPLoggingEventBuilder.singleton],
- * so `logHeaders` exercises URL redaction, header redaction, and `LoggingEvent` construction
- * without measuring a logging backend's formatting allocations; when `false`, all levels report
- * disabled so `logHeadersDisabled` exercises the disabled-backend fast path (PIPE-56, NFR-18).
+ * so `logHeaders` and `tracingLogHeaders` exercise URL redaction, header redaction, and
+ * `LoggingEvent` construction without measuring a logging backend's formatting allocations; when
+ * `false`, all levels report disabled so `logHeadersDisabled` exercises the disabled-backend fast
+ * path (PIPE-56, NFR-18).
  */
 public class BenchmarkSlf4jProvider : SLF4JServiceProvider {
     private val loggerFactory: ILoggerFactory = ILoggerFactory { DynamicBenchmarkLogger }

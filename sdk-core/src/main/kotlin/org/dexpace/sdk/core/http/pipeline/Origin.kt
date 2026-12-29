@@ -117,7 +117,7 @@ internal class Origin private constructor(
         }
 
         /**
-         * Parses and validates a `trustOrigin(...)` string per SD-40 / TRUST-1:
+         * Parses and validates an `addTrustedOrigin(...)` string per SD-40 / TRUST-1:
          * accepts an absolute `http` or `https` URL whose host is non-empty and contains no `'*'`,
          * whose authority passes the RFC 3986 scan, and whose explicit port (if any) is in
          * `1..65535`. Keeps only its origin (ignoring userinfo, path, query, and fragment).
@@ -201,7 +201,7 @@ internal class Origin private constructor(
 
         /**
          * Zero-allocation trust check for [call] against [url], covering [call]'s `trustRoot` and
-         * the `trustOrigin` entries of [call]'s pipeline plus any ancestor pipeline when running
+         * the `addTrustedOrigin` entries of [call]'s pipeline plus any ancestor pipeline when running
          * nested or as a side call (SD-40, SD-45, TRUST-1).
          */
         fun isTrusted(

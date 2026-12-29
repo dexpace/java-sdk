@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
  * formatter. Every behavioural assertion runs through both the blocking (`send`) and asynchronous
  * (`sendAsync`) drivers.
  */
-class SetDateTest {
+class DateHeaderTest {
     @BeforeTest
     fun installIo() {
         Io.installProvider(OkioIoProvider)

@@ -117,7 +117,7 @@ internal class ModelServiceImpl(
             options: RequestOptions,
         ): ParsedResponse<Model> {
             val callOptions = withOperationName(options, params.operationName)
-            return sender.send(params.toRequest(baseUrl), callOptions).parsedWith(retrieveHandler)
+            return sender.send(params.toRequest(baseUrl), callOptions).parseWith(retrieveHandler)
         }
     }
 }

@@ -226,7 +226,7 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `self-requiring plugin fails build as a requires cycle`() {
+    fun `self-requiring plugin fails build as a requiredPlugins cycle`() {
         val selfReq =
             object : HttpPlugin {
                 override val id: String = "acme.self"
@@ -240,7 +240,7 @@ class BuildValidationTest {
             assertFailsWith<IllegalStateException> {
                 HttpPipeline.builder(FakeHttpTransport()).install(selfReq).build()
             }
-        assertTrue(ex.message!!.contains("requires cycle"))
+        assertTrue(ex.message!!.contains("requiredPlugins cycle"))
         assertTrue(ex.message!!.contains("acme.self"))
     }
 
@@ -344,7 +344,7 @@ class BuildValidationTest {
         )
         assertTrue(
             problemLines.any {
-                it.contains("requires cycle") && it.contains("acme.reqA") && it.contains("acme.reqB")
+                it.contains("requiredPlugins cycle") && it.contains("acme.reqA") && it.contains("acme.reqB")
             },
         )
         assertTrue(
@@ -357,7 +357,7 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `mutating HttpPlugin requires set after build does not alter built pipeline`() {
+    fun `mutating HttpPlugin requiredPlugins set after build does not alter built pipeline`() {
         val mutableReqs = mutableSetOf("acme.dep")
         val dep =
             object : HttpPlugin {

@@ -26,7 +26,7 @@ import java.util.concurrent.CompletionStage
  * over the starting call's side pipeline under that call's trusted-origin set (TRUST-8, AUTH-42).
  * If the token endpoint is outside the call's trusted origin set and sends header, query, or
  * userinfo credentials (for example `Authorization: Basic` client credentials), configure
- * `trustOrigin("<token-endpoint-origin>")` on
+ * `addTrustedOrigin("<token-endpoint-origin>")` on
  * [org.dexpace.sdk.core.http.pipeline.HttpPipeline.Builder] to allow it.
  *
  * ## Caching, expiry, and single-flight

@@ -51,7 +51,7 @@ class OutboundHeaderPolicyTest {
     }
 
     @Test
-    fun `VERBOSE_ONLY never warns`() {
+    fun `DEBUG_ONLY never warns`() {
         val p = policy(DroppedHeaderLogging.DEBUG_ONLY)
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"))
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"))

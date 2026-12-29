@@ -10,7 +10,7 @@ package org.dexpace.sdk.io.okio.internal
 import org.dexpace.sdk.core.io.Sink
 
 /**
- * Adapts a foreign primitive [Sink] (one whose `write` reads from our [org.dexpace.sdk.core.io.Buffer])
+ * Adapts an SDK primitive [Sink] (one whose `write` reads from our [org.dexpace.sdk.core.io.Buffer])
  * to an [okio.Sink] so Okio's buffering machinery can push bytes into it.
  *
  * As with [SdkSourceAdapter], Okio reuses the same `source` reference across writes for

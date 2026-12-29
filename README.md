@@ -83,7 +83,7 @@ val serde = JacksonSerde.withDefaults()
 val body = RequestBody.create(CreateUserRequest(name = "Ada", email = "ada@example.org"), serde)
 pipeline.send(Request.post("https://api.example.com/v1/users", body)).use { response ->
     response.throwOnError()
-    val user = response.parsedWith(jsonHandler(serde, User::class.java)).value()
+    val user = response.parseWith(jsonHandler(serde, User::class.java)).value()
     println(user)
 }
 ```
@@ -157,11 +157,11 @@ Async runtime adapters (`sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-
 
 ## Design principles
 
-- **Immutable models with nested builders.** Private constructors, `data class` models, nested `Builder` classes implementing `org.dexpace.sdk.core.Builder<T>`, `newBuilder()` copies, and Java-friendly factories (`@JvmOverloads`, `@JvmStatic`, `@JvmField` where applicable).
-- **One engine, plugin composition.** `HttpPipeline` implements `Sender` and runs both blocking (`send`) and asynchronous (`sendAsync`) calls through one engine. Plugins install hooks, interceptors (with re-callable `Chain.proceed`), and runtime-owned slots (`Redirect`, `Retry`, `Auth`, `Logging`) ordered by `Position` (`CALL` / `ATTEMPT`) and `Order`.
+- **Immutable models with nested builders.** Private constructors, `data class` models, nested `Builder` classes implementing `org.dexpace.sdk.core.SdkBuilder<T>`, `newBuilder()` copies, and Java-friendly factories (`@JvmOverloads`, `@JvmStatic`, `@JvmField` where applicable).
+- **One engine, plugin composition.** `HttpPipeline` implements `Sender` and runs both blocking (`send`) and asynchronous (`sendAsync`) calls through one engine. Plugins install hooks, interceptors (with re-callable `Chain.proceed`), and runtime-owned slots (`Redirect`, `Retry`, `Auth`, `Tracing`, `Logging`) ordered by `Position` (`CALL` / `ATTEMPT`) and `Order`.
 - **Resilience in the box.** `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by default. `Retry` honours `Retry-After`, backs off exponentially with jitter, and re-sends any request with a replayable body, a `POST` included (see [Quick start](#quick-start)), but a body-less non-idempotent one only when it carries the configured idempotency header. `Redirect` strips `Authorization` on every hop, strips cross-origin secrets against the trusted origin set, follows only `http`/`https`, and rejects HTTPS→HTTP downgrades by default.
 - **Scoped authentication.** `Auth` runs `Authenticator` implementations (`ApiKeyAuthenticator`, `HttpBearerAuthenticator`, `HttpBasicAuthenticator`) selected by `SecurityRequirement` only on trusted HTTPS origins. Digest authentication is **not** wired into `Auth` and is not supported out of the box (see [Auth](#auth)).
-- **Non-blocking body logging.** Under `HttpLogLevel.BODY_AND_HEADERS`, response bodies are observed as the caller reads (opt-in read-ahead only via `Logging.Builder.readAheadPreview(true)`). Replayable request bodies are previewed separately and sent unwrapped; only non-replayable request bodies are teed.
+- **Non-blocking body logging.** Under `HttpLogLevel.BODY_AND_HEADERS`, response bodies are observed as the caller reads (opt-in read-ahead only via `Logging.Builder.enableReadAheadPreview(true)`). Replayable request bodies are previewed separately and sent unwrapped; only non-replayable request bodies are teed.
 - **Two dependency-free seams.** `IoProvider` abstracts streams, and `HttpTransport` / `Sender` abstract transport. `sdk-core` has zero opinion about how bytes reach the wire.
 
 ## Modules
@@ -172,8 +172,8 @@ Every Gradle module in `settings.gradle.kts`:
 |---|---|---|---|
 | `sdk-core` | `org.dexpace:sdk-core` | Public contracts, single-engine `HttpPipeline`, built-in plugins and events. Zero runtime deps beyond the Kotlin stdlib and the SLF4J API, which the application supplies at runtime. | Java 8 |
 | `sdk-io-okio3` | `org.dexpace:sdk-io-okio3` | Okio 3.x implementation of `IoProvider`. Auto-registers via `ServiceLoader`. | Java 8 |
-| `sdk-async-coroutines` | `org.dexpace:sdk-async-coroutines` | Kotlin coroutines adapter: `Sender.sendAwait` and `Sender.sseFlow` (`Flow`). | Java 8 |
-| `sdk-async-reactor` | `org.dexpace:sdk-async-reactor` | Reactor adapter: `Sender.sendMono`, `Sender.sseFlux` (`Flux`), and `ServerSentEventReader.toFlux()`. | Java 8 |
+| `sdk-async-coroutines` | `org.dexpace:sdk-async-coroutines` | Kotlin coroutines adapter: `Sender.sendAwait` and `Sender.serverSentEvents` (`Flow`). | Java 8 |
+| `sdk-async-reactor` | `org.dexpace:sdk-async-reactor` | Reactor adapter: `Sender.sendMono`, `Sender.serverSentEvents` (`Flux`), and `ServerSentEventReader.toFlux()`. | Java 8 |
 | `sdk-async-netty` | `org.dexpace:sdk-async-netty` | Netty `io.netty.util.concurrent.Future` adapter: `Sender.sendNettyFuture` with bidirectional cancellation. | Java 8 |
 | `sdk-transport-okhttp` | `org.dexpace:sdk-transport-okhttp` | OkHttp 5.x implementation of `HttpTransport`. | Java 8 |
 | `sdk-transport-jdkhttp` | `org.dexpace:sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) implementation of `HttpTransport` (blocking + non-blocking `executeAsync`). | Java 11 |
@@ -317,11 +317,11 @@ Derive a variant without mutating the base pipeline via `pipeline.newBuilder()` 
 
 ```kotlin
 import org.dexpace.sdk.async.coroutines.sendAwait
-import org.dexpace.sdk.async.coroutines.sseFlow
+import org.dexpace.sdk.async.coroutines.serverSentEvents
 
 val response = pipeline.sendAwait(request)   // suspend fun
 
-pipeline.sseFlow(sseRequest).collect { event ->
+pipeline.serverSentEvents(sseRequest).collect { event ->
     println(event.data)
 }
 ```
@@ -330,7 +330,7 @@ pipeline.sseFlow(sseRequest).collect { event ->
 
 ```kotlin
 import org.dexpace.sdk.async.reactor.sendMono
-import org.dexpace.sdk.async.reactor.sseFlux
+import org.dexpace.sdk.async.reactor.serverSentEvents
 import org.dexpace.sdk.async.reactor.toFlux
 
 pipeline.sendMono(request)
@@ -338,7 +338,7 @@ pipeline.sendMono(request)
     .subscribe()
 
 // Server-Sent Events as a Flux with backpressure:
-pipeline.sseFlux(sseRequest)
+pipeline.serverSentEvents(sseRequest)
     .doOnNext { event -> println(event.data) }
     .subscribe()
 
@@ -381,7 +381,7 @@ Under `HttpLogLevel.BODY_AND_HEADERS`, `Logging` observes response bodies **as t
 val logging = Logging.builder()
     .level(HttpLogLevel.BODY_AND_HEADERS)
     .bodyPreviewMaxBytes(8 * 1024)
-    .readAheadPreview(true)   // optional; default false. Runs only for known-length non-SSE bodies <= bodyPreviewMaxBytes
+    .enableReadAheadPreview(true)   // optional; default false. Runs only for known-length non-SSE bodies <= bodyPreviewMaxBytes
     .build()
 ```
 
@@ -395,7 +395,7 @@ Wire authenticators through the `Auth` plugin and select them with `SecurityRequ
 
 - `ApiKeyAuthenticator.header(...)`, `.query(...)`, `.cookie(...)`
 - `HttpBearerAuthenticator(scheme, credential, refreshAhead)` (supports `onChallenge` replay on `401`)
-- `HttpBasicAuthenticator(scheme, user, password)`
+- `HttpBasicAuthenticator(scheme, username, password)`
 
 An authenticator runs only for a call whose security requirement names its scheme: the call's `RequestOptions.security`, else `Auth.Builder.defaultSecurity`. A call with neither is anonymous and sends no credential (AUTH-4), so set `defaultSecurity` when every call should authenticate.
 
@@ -532,7 +532,7 @@ val paginator = Paginator(
             val page = response.deserialize<ItemsPage>(serde)
             CursorResult(page.items, page.nextToken)
         },
-        cursorQueryParam = "page_token",
+        cursorParam = "page_token",
     ),
 )
 
@@ -581,16 +581,16 @@ When a response body built by `ResponseBody.create` (as both bundled transports 
 
 ## Pipeline execution model
 
-Every call flows through a fixed runtime shape built around two user-extensible positions (`Position.CALL` and `Position.ATTEMPT`) and four runtime-owned slots:
+Every call flows through a fixed runtime shape built around two user-extensible positions (`Position.CALL` and `Position.ATTEMPT`) and five runtime-owned slots:
 
 ```
 CALL handlers / interceptors  →  Redirect slot  →  Retry slot  →
 ATTEMPT handlers / interceptors  →  Auth slot  →  Secret check  →
-Logging slot  →  HttpTransport.execute / executeAsync
+Tracing slot  →  Logging slot  →  HttpTransport.execute / executeAsync
 ```
 
 - `Position.CALL` runs once per call, outside `Redirect` and `Retry` (where `HttpErrorMapping` inspects only the final response).
-- `Position.ATTEMPT` runs once per transport attempt, inside `Redirect` and `Retry` and outside `Auth` and `Logging`.
+- `Position.ATTEMPT` runs once per transport attempt, inside `Redirect` and `Retry` and outside `Auth`, `Tracing`, and `Logging`.
 - Ordering within each position is declared with `Order.before(...)` / `Order.after(...)` and resolved topologically in `HttpPipeline.Builder.build()`.
 - Call `pipeline.describe()` for a deterministic dump of the compiled plan, plugin order, slots, trusted origins, and registered secret names.
 
@@ -600,24 +600,24 @@ See [docs/pipelines.md](docs/pipelines.md) for the plugin-author guide.
 
 | Package | Highlights |
 |---|---|
-| `org.dexpace.sdk.core` | `Builder<T>` (implemented by all SDK builders), `InternalDexpaceApi`. |
-| `client` | `HttpTransport`, `Sender`, `Call`, `TimedWait`, `TransportFailures`, `ProxyOptions`. |
+| `org.dexpace.sdk.core` | `SdkBuilder<T>` (implemented by all SDK builders), `InternalDexpaceApi`. |
+| `client` | `HttpTransport`, `Sender`, `Call`, `TimedCondition`, `TransportFailures`, `ProxyOptions`. |
 | `config` | `Configuration` (layered override → env → system-property lookup; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `DEXPACE_LEAK_DETECTION`, `DEXPACE_LEAK_DETECTION_CAPTURE_STACK`), `Clock`. |
 | `http.request` | `Request`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `RequestOptions`, `AttributeKey`, `Method`. |
 | `http.response` | `Response`, `ResponseBody`, `Status` (total, with `isSuccessful`/`isError`), `ResponseHandler<T>`, `ParsedResponse<T>`, `PeekedResponse`, `ResponseExtensions` (`throwOnError`, `deserialize`, `buffer`, `peek`, `deserializeBodyOrNull`). |
 | `http.response.exception` | Typed `HttpException` hierarchy (`BadRequestException`, `RequestTimeoutException`, `TooManyRequestsException`, `ServiceUnavailableException`, …), `NetworkException`, `DeadlineExceededException`, `RetryClassifiable`, `HttpExceptionFactory`. |
 | `http.common` | `Headers`, `HttpHeaderName` (interned), `QueryParams` (RFC 3986), `MediaType`, `CommonMediaTypes`, `Protocol`, `HttpRange`, `ETag`, `RequestConditions`. |
 | `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Chain`, `Interceptor`, `RequestHook`, `ResponseHook`, `FailureHook`, `Position`, `Order`. |
-| `http.pipeline.plugins` | `Redirect`, `Retry`, `Auth`, `Logging`, `Tracing`, `Monitor`, `HttpErrorMapping`, `Idempotency`, `UserAgent`, `DateHeader`, `HttpLogLevel`, `Subscription`, `EventHandler`, and supporting policy interfaces. |
+| `http.pipeline.plugins` | `Redirect`, `Retry`, `Auth`, `Tracing`, `Logging`, `Monitor`, `HttpErrorMapping`, `Idempotency`, `UserAgent`, `DateHeader`, `HttpLogLevel`, `Subscription`, `EventHandler`, and supporting policy interfaces. |
 | `http.pipeline.events` | `CoreEvents`, `EventDefinition`, `EventSink`, and typed event payloads (`CallStarted`, `CallFinished`, `AttemptStarted`, `AttemptFinished`, `RetryScheduled`, `RedirectFollowed`, `AuthChallenged`, `CredentialRefreshed`, `SecretStripped`, `CallDeadlineExceeded`, `CallCancelled`). |
-| `http.sse` | `ServerSentEventReader` (WHATWG spec), `ServerSentEvent`, `ServerSentEvents`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`. |
+| `http.sse` | `ServerSentEventReader` (WHATWG spec), `ServerSentEvent`, `ServerSentEvents`, `ServerSentEventListener`, `SseMapper`, `SseStream`, `TypedSseStream`. |
 | `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBearerAuthenticator`, `HttpBasicAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `SecurityRequirement`, `AuthorizationHeader`, `AuthChallengeParser`, `AuthChallenge`, `ChallengeHandler`, `BasicChallengeHandler`, `DigestChallengeHandler`, `DigestAlgorithm`. |
 | `pagination` | `Page<T>`, `PageResult<T>`, `Paginator<T>`, `AsyncPaginator<T>`, `CloseablePages`, `PagedIterable<T>`, `PaginationOptions`, `PaginationStrategy` (cursor, page-number, link-header). |
 | `operation` | `OperationRequest` — projects typed inputs (path / query / header / body) into a `Request` via `toRequest(baseUrl)`. |
 | `serde` | `Serde`, `Serializer`, `Deserializer`, `TypeRef`, `Tristate<T>`, `OpenEnum<K, V>`, `JsonField<T>`, `JsonValue`, `SerdeException`, `SerializationException`, `DeserializationException`. |
 | `io` | `Source`, `Sink`, `Buffer`, `BufferedSource`, `BufferedSink`, `IoProvider`, `Io`. |
 | `instrumentation` | `ClientLogger`, `LoggingEvent`, `LogLevel`, `DroppedHeaderLogging`, `UrlRedactor`, `Tracer` / `NoopTracer`, `Span` / `NoopSpan`, `ContextPropagator`, `CapturedContext`. |
-| `internal` | Helpers shared by the SDK's own modules, `public` only for that and marked `@InternalDexpaceApi` (`OutboundHeaderPolicy`, `ResponseAssembly`, `Futures`, `UrlParts`, …): excluded from the binary-compatibility snapshot and changed or removed without notice. |
+| `internal` | Helpers shared by the SDK's own modules, `public` only for that and marked `@InternalDexpaceApi` (`OutboundHeaderPolicy`, `ResponseAssembly`, `Futures`, `UrlSyntax`, …): excluded from the binary-compatibility snapshot and changed or removed without notice. |
 
 ## Shrinking with R8 / ProGuard
 

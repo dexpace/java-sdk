@@ -54,8 +54,8 @@ public class OpenTelemetryTracer private constructor(
     override fun toString(): String = "OpenTelemetryTracer"
 
     public companion object {
-        /** Wraps an OpenTelemetry [OtelTracer] in an SDK [OpenTelemetryTracer]. */
+        /** Wraps an OpenTelemetry [OtelTracer] in an SDK [Tracer]. */
         @JvmStatic
-        public fun create(delegate: OtelTracer): OpenTelemetryTracer = OpenTelemetryTracer(delegate)
+        public fun create(delegate: OtelTracer): Tracer = OpenTelemetryTracer(delegate)
     }
 }

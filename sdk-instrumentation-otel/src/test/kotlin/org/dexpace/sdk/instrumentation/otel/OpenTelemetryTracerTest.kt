@@ -73,7 +73,7 @@ import io.opentelemetry.api.trace.Tracer as OtelTracer
  * Conformance tests for [OpenTelemetryTracer] (SD-102, SD-62, OBS-21, OBS-23, OBS-26, OBS-30,
  * OBS-44, XCUT-19, #262).
  */
-class OpenTelemetryTracingTest {
+class OpenTelemetryTracerTest {
     private var exporter: InMemorySpanExporter? = null
     private var tracerProvider: SdkTracerProvider? = null
     private var originalMdcAdapter: MDCAdapter? = null
@@ -248,6 +248,107 @@ class OpenTelemetryTracingTest {
             assertEquals(NetworkException::class.java.name, span.attributes.get(ERROR_TYPE_KEY))
             assertNull(span.attributes.get(STATUS_CODE_KEY))
             assertTrue(span.events.any { it.name == "exception" })
+        }
+    }
+
+    @Test
+    fun `structured request, response, and failure logs correlate MDC with the active attempt span`() {
+        val captured = ArrayList<Triple<String, String?, String?>>()
+        val sdkTracer = OpenTelemetryTracer.create(activeProvider().get("test"))
+        val logging =
+            Logging.builder()
+                .level(org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel.HEADERS)
+                .build()
+        val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
+
+        TestSlf4jProvider.delegate = mdcCapturingLogger(captured)
+        try {
+            // 1. Success path: request and response logs correlate with the attempt span (not the call span).
+            val okTransport =
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+                }
+            HttpPipeline.builder(okTransport)
+                .remove(Retry.ID)
+                .install(Tracing.create(sdkTracer))
+                .install(logging)
+                .build()
+                .send(request)
+                .close()
+
+            assertAttemptSpanMdcCorrelation(
+                captured,
+                "request and response log records must carry the attempt span's trace.id and span.id in MDC",
+            )
+
+            // 2. Failure path: request and failure logs correlate with the failed attempt span.
+            captured.clear()
+            activeExporter().reset()
+            val failTransport = FakeHttpTransport().respond { _, _ -> throw NetworkException("reset") }
+            val failPipeline =
+                HttpPipeline.builder(failTransport)
+                    .remove(Retry.ID)
+                    .install(Tracing.create(sdkTracer))
+                    .install(logging)
+                    .build()
+            assertFailsWith<NetworkException> { failPipeline.send(request) }
+
+            assertAttemptSpanMdcCorrelation(
+                captured,
+                "request and failure log records must carry the attempt span's trace.id and span.id in MDC",
+            )
+        } finally {
+            TestSlf4jProvider.delegate = null
+        }
+    }
+
+    private fun assertAttemptSpanMdcCorrelation(
+        captured: List<Triple<String, String?, String?>>,
+        message: String,
+    ) {
+        val spans = activeExporter().finishedSpanItems
+        val callSpan = spans.single { it.kind == SpanKind.INTERNAL }
+        val attemptSpan = spans.single { it.kind == SpanKind.CLIENT }
+        assertTrue(callSpan.spanId != attemptSpan.spanId)
+        assertEquals(
+            listOf(
+                Triple("http.request", attemptSpan.traceId, attemptSpan.spanId),
+                Triple("http.response", attemptSpan.traceId, attemptSpan.spanId),
+            ),
+            captured,
+            message,
+        )
+    }
+
+    private fun mdcCapturingLogger(captured: MutableList<Triple<String, String?, String?>>): org.slf4j.Logger {
+        val delegate = org.dexpace.sdk.core.testing.RecordingSlf4jLogger()
+        return object : org.slf4j.Logger by delegate {
+            override fun atLevel(level: org.slf4j.event.Level): org.slf4j.spi.LoggingEventBuilder {
+                val inner = delegate.atLevel(level)
+                var eventName: String? = null
+                return object : org.slf4j.spi.LoggingEventBuilder by inner {
+                    override fun addKeyValue(
+                        key: String?,
+                        value: Any?,
+                    ): org.slf4j.spi.LoggingEventBuilder {
+                        if (key == "event" && value is String) {
+                            eventName = value
+                        }
+                        inner.addKeyValue(key, value)
+                        return this
+                    }
+
+                    override fun log() {
+                        eventName?.let { captured.add(Triple(it, MDC.get("trace.id"), MDC.get("span.id"))) }
+                        inner.log()
+                    }
+
+                    override fun log(msg: String?) {
+                        eventName?.let { captured.add(Triple(it, MDC.get("trace.id"), MDC.get("span.id"))) }
+                        inner.log(msg)
+                    }
+                }
+            }
         }
     }
 

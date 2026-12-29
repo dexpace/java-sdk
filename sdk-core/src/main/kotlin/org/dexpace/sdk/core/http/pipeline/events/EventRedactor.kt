@@ -29,8 +29,6 @@ import java.net.URL
 internal object EventRedactor {
     internal const val REDACTED_VALUE: String = "REDACTED"
 
-    internal val emptyHeaders: Headers = Headers.builder().build()
-
     /** The secret check's built-in secret headers, so events redact what it strips. */
     internal val defaultSecretHeaderNames: Set<String> =
         OutboundSecretFilter.builtInHeaders.mapTo(HashSet()) { it.canonicalName }
@@ -38,10 +36,15 @@ internal object EventRedactor {
     internal fun redactUrl(
         call: Call,
         url: URL,
+    ): String = redactUrl(call, url, call.effectiveSecretQueryParamNames())
+
+    internal fun redactUrl(
+        call: Call,
+        url: URL,
+        secretQueryParamNames: Set<String>,
     ): String {
-        val plan = call.plan
-        val allowedQuery = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
-        return UrlRedactor.redactPreNormalized(url, allowedQuery, call.effectiveSecretQueryParamNames())
+        val allowedQuery = call.plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
+        return UrlRedactor.redactPreNormalized(url, allowedQuery, secretQueryParamNames)
     }
 
     internal fun redactHeaders(
@@ -49,7 +52,7 @@ internal object EventRedactor {
         headers: Headers,
     ): Headers {
         if (headers.isEmpty()) {
-            return emptyHeaders
+            return Headers.EMPTY
         }
         val plan = call.plan
         val allowedHeaderNames = plan?.allowedHeaderNames ?: Logging.defaultAllowedHeaderLowerNames

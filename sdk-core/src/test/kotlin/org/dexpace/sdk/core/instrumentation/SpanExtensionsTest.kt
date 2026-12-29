@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class SpanLoggingExtensionsTest {
+class SpanExtensionsTest {
     @BeforeTest
     fun installMdcAdapter() {
         // The test runtime uses slf4j-nop whose MDCAdapter is a no-op. MDC.setMDCAdapter

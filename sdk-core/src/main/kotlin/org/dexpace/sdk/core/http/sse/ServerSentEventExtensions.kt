@@ -87,4 +87,4 @@ public fun Response.sseStream(): SseStream {
  *
  * @param mapper Maps a raw event to a [SseMapper.Result].
  */
-public fun <T> SseStream.map(mapper: SseMapper<T>): TypedSseStream<T> = TypedSseStream(this, mapper)
+public fun <T> SseStream.mapEvents(mapper: SseMapper<T>): TypedSseStream<T> = TypedSseStream(this, mapper)

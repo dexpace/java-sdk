@@ -75,7 +75,7 @@ public fun Sender.sendMono(
  * built-in propagators; Reactor `Context` to thread-local mapping is out of scope (`#567`).
  */
 @JvmOverloads
-public fun Sender.sseFlux(
+public fun Sender.serverSentEvents(
     request: Request,
     options: RequestOptions = RequestOptions.EMPTY,
     scheduler: Scheduler = Schedulers.boundedElastic(),

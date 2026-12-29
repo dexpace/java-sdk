@@ -23,7 +23,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
  * (SD-35, SD-36, PLUG-1, PLUG-13, PLUG-14).
  *
  * A plugin identifies itself with a stable reverse-DNS [id] (for example `"com.acme.trace"`),
- * optionally declares a [version], other plugin ids it [requires], and a minimum SDK version
+ * optionally declares a [version], other plugin ids in [requiredPlugins], and a minimum SDK version
  * [minSdkVersion] evaluated by Semantic Versioning 2.0 precedence. Ids beginning with `"dexpace."`
  * are reserved for the SDK's own built-in plugin classes (PLUG-15).
  *

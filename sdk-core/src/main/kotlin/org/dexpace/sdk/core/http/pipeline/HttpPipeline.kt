@@ -335,7 +335,7 @@ public class HttpPipeline private constructor(
          * discarded.
          *
          * **Application-only:** plugins cannot widen the trusted set (`PLUG-17`, `TRUST-10`);
-         * calling `trustOrigin` on a plugin install scope always throws [IllegalStateException].
+         * calling `addTrustedOrigin` on a plugin install scope always throws [IllegalStateException].
          *
          * @throws IllegalArgumentException if [origin] is relative, uses a scheme other than
          *   `http`/`https`, contains a wildcard host, or has an authority outside RFC 3986 §3.2.
@@ -389,11 +389,11 @@ public class HttpPipeline private constructor(
             apply {
                 if (installScope != null) {
                     installScope.mutateBuildState("addSecretQueryParameter") {
-                        require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                        require(name.isNotBlank()) { "addSecretQueryParameter name must not be blank" }
                         it.secretQueryParameters.add(name)
                     }
                 } else {
-                    require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                    require(name.isNotBlank()) { "addSecretQueryParameter name must not be blank" }
                     secretQueryParameters.add(name)
                 }
             }

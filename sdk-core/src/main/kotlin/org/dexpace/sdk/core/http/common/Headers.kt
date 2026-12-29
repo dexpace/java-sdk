@@ -155,7 +155,7 @@ public data class Headers private constructor(
          * values on read, so validating them with the outbound grammar would silently drop
          * legitimate response headers. The name is still validated strictly (control and non-ASCII
          * bytes rejected); in the value, only the ASCII restriction is relaxed — control characters
-         * are still rejected. Like OkHttp's `addInbound` this relaxes the value's ASCII
+         * are still rejected. Like OkHttp's `addUnsafeNonAscii` this relaxes the value's ASCII
          * restriction; unlike it (whose `addLenient` validates nothing on the value), the
          * control-character guard is kept here as defence-in-depth.
          *
@@ -297,6 +297,7 @@ public data class Headers private constructor(
     }
 
     public companion object {
+        // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
         /** Empty [Headers] singleton. */
         @JvmField
         public val EMPTY: Headers = Headers(emptyMap())

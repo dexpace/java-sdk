@@ -108,6 +108,10 @@ public object AllocationHistogramRunner {
                 val state = PipelineAllocationBenchmark.EnabledLoggingState().apply { enable() }
                 return { benchmark.logHeaders(state) }
             }
+            "tracingLogHeaders" -> {
+                val state = PipelineAllocationBenchmark.EnabledLoggingState().apply { enable() }
+                return { benchmark.tracingLogHeaders(state) }
+            }
             "logHeadersDisabled" -> {
                 BenchmarkSlf4jProvider.enabled = false
                 benchmark::logHeadersDisabled

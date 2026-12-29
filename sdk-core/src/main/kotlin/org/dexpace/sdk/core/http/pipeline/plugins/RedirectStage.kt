@@ -188,7 +188,7 @@ internal class RedirectStage(
         isCrossOrigin: Boolean,
         call: Call,
     ): Boolean {
-        val predicate = redirect.shouldRedirect
+        val predicate = redirect.redirectPredicate
         if (predicate != null) {
             val context =
                 RedirectContext(

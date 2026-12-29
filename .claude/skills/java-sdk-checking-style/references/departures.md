@@ -49,10 +49,10 @@ during initial adoption" and saying to "Tighten incrementally".
   where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
   initializes under a `ReentrantLock`. #512 will forbid the default.
 - **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
-  `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
+  `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/JdkRequestBodyAdapter.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
 - **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` lists
-  each default-mode `by lazy` in production and benchmark sources; only `BodyPublishers.kt`'s
+  each default-mode `by lazy` in production and benchmark sources; only `JdkRequestBodyAdapter.kt`'s
   remains until #478 lands.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks

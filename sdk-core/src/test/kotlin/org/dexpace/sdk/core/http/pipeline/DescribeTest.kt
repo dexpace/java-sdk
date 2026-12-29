@@ -14,12 +14,17 @@ import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualScheduler
 import java.util.concurrent.CompletableFuture
@@ -100,8 +105,8 @@ class DescribeTest {
               executor: none
               scheduler: none
               plugins:
-                - dexpace.redirect (version=none, requires=[])
-                - dexpace.retry (version=none, requires=[])
+                - dexpace.redirect (version=none, requiredPlugins=[])
+                - dexpace.retry (version=none, requiredPlugins=[])
               interceptors (hold threads): none
               slots: $expectedSlots
               trusted origins: call trust root only
@@ -128,12 +133,12 @@ class DescribeTest {
               executor: configured
               scheduler: configured
               plugins:
-                - dexpace.redirect (version=none, requires=[])
-                - dexpace.retry (version=none, requires=[])
-                - dexpace.idempotency (version=none, requires=[])
-                - dexpace.auth (version=none, requires=[])
-                - acme.metrics (version=2.0.0, requires=[acme.trace])
-                - acme.trace (version=1.2.0, requires=[])
+                - dexpace.redirect (version=none, requiredPlugins=[])
+                - dexpace.retry (version=none, requiredPlugins=[])
+                - dexpace.idempotency (version=none, requiredPlugins=[])
+                - dexpace.auth (version=none, requiredPlugins=[])
+                - acme.metrics (version=2.0.0, requiredPlugins=[acme.trace])
+                - acme.trace (version=1.2.0, requiredPlugins=[])
               CALL.intercept:
                 - acme.metrics (entry order)
               CALL.onRequest:
@@ -202,8 +207,8 @@ class DescribeTest {
               executor: none
               scheduler: none
               plugins:
-                - acme.alpha (version=2.0.0, requires=[])
-                - acme.gamma (version=none, requires=[])
+                - acme.alpha (version=2.0.0, requiredPlugins=[])
+                - acme.gamma (version=none, requiredPlugins=[])
               CALL.onRequest:
                 - acme.alpha (entry order)
                 - acme.gamma (entry order)
@@ -332,5 +337,45 @@ class DescribeTest {
 
         val line = described.lines().first { it.trimStart().startsWith("transport:") }
         assertEquals("  transport: DescribeTest lambda (blocking)", line)
+    }
+
+    @Test
+    fun `Tracing slot appears before Logging in describe and uses deterministic configured marker`() {
+        class LocalNamedTracer : Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): Span = Span.NOOP
+        }
+        val namedTracer = LocalNamedTracer()
+        val anonTracer =
+            object : Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): Span = Span.NOOP
+            }
+
+        assertEquals("Tracing.Builder(tracer=none)", Tracing.builder().toString())
+        assertEquals("Tracing.Builder(tracer=configured)", Tracing.builder().tracer(namedTracer).toString())
+        assertEquals("Tracing.Builder(tracer=configured)", Tracing.builder().tracer(anonTracer).toString())
+        assertEquals("Tracing(tracer=configured)", Tracing.create(namedTracer).toString())
+        assertEquals("Tracing(tracer=configured)", Tracing.create(anonTracer).toString())
+
+        for (tracer in listOf(namedTracer, anonTracer)) {
+            val described =
+                HttpPipeline.builder(BlockingFakeTransport())
+                    .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+                    .install(Tracing.create(tracer))
+                    .build()
+                    .describe()
+            val slotsLine = described.lines().first { it.trimStart().startsWith("slots:") }
+            val tracingIdx = slotsLine.indexOf("Tracing: tracer=configured")
+            val loggingIdx = slotsLine.indexOf("Logging: level=HEADERS")
+            assertTrue(tracingIdx >= 0, "expected Tracing slot in:\n$described")
+            assertTrue(loggingIdx >= 0, "expected Logging slot in:\n$described")
+            assertTrue(tracingIdx < loggingIdx, "Tracing must appear before Logging in:\n$slotsLine")
+            assertFalse(described.contains("\$\$Lambda"), "describe() must not leak lambda class suffix:\n$described")
+        }
     }
 }

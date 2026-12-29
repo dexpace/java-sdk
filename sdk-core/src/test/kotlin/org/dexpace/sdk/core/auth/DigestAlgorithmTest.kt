@@ -67,7 +67,7 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `fromString accepts canonical spelling for each algorithm`() {
+    fun `parse accepts canonical spelling for each algorithm`() {
         assertSame(DigestAlgorithm.MD5, DigestAlgorithm.parse("MD5"))
         assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.parse("MD5-sess"))
         assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.parse("SHA-256"))
@@ -75,7 +75,7 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `fromString is case-insensitive`() {
+    fun `parse is case-insensitive`() {
         assertSame(DigestAlgorithm.MD5, DigestAlgorithm.parse("md5"))
         assertSame(DigestAlgorithm.MD5_SESS, DigestAlgorithm.parse("md5-SESS"))
         assertSame(DigestAlgorithm.SHA_256, DigestAlgorithm.parse("sha-256"))
@@ -83,12 +83,12 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `fromString returns null for unsupported algorithm SHA-512-256`() {
+    fun `parse returns null for unsupported algorithm SHA-512-256`() {
         assertNull(DigestAlgorithm.parse("SHA-512-256"))
     }
 
     @Test
-    fun `fromString returns null for unknown garbage input`() {
+    fun `parse returns null for unknown garbage input`() {
         assertNull(DigestAlgorithm.parse("not-an-algorithm"))
         assertNull(DigestAlgorithm.parse(""))
     }

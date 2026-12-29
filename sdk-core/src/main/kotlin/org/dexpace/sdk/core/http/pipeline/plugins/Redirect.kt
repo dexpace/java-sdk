@@ -26,7 +26,7 @@ import java.util.EnumSet
  * REDIR-1..31).
  *
  * Follows HTTP `301`, `302`, `307`, and `308` responses (plus `303` when [Builder.followSeeOther] is
- * enabled or when a custom [Builder.shouldRedirect] predicate opts in) up to [Builder.maxHops]
+ * enabled or when a custom [Builder.redirectPredicate] predicate opts in) up to [Builder.maxHops]
  * hops on both synchronous and asynchronous calls. Each hop is built from the request `Redirect`
  * passed downstream — never from `response.request` — so headers, query parameters, or path
  * rewrites added by `ATTEMPT` handlers or `Auth` do not leak across hops (TRUST-7, REDIR-14).
@@ -62,7 +62,7 @@ public class Redirect private constructor(
     @get:JvmSynthetic
     internal val allowSchemeDowngrade: Boolean,
     @get:JvmSynthetic
-    internal val shouldRedirect: RedirectPredicate?,
+    internal val redirectPredicate: RedirectPredicate?,
     private val logger: ClientLogger?,
 ) : HttpPlugin {
     @get:JvmSynthetic
@@ -80,7 +80,7 @@ public class Redirect private constructor(
     override fun toString(): String =
         "Redirect(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
             "locationHeader=${locationHeader.rawName}, followSeeOther=$followSeeOther, " +
-            "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${shouldRedirect != null})"
+            "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${redirectPredicate != null})"
 
     /**
      * Mutable builder for [Redirect]. Obtain via [Redirect.builder] or [Redirect.newBuilder].
@@ -93,7 +93,7 @@ public class Redirect private constructor(
         private var locationHeader: HttpHeaderName = HttpHeaderName.LOCATION
         private var followSeeOther: Boolean = false
         private var allowSchemeDowngrade: Boolean = false
-        private var shouldRedirect: RedirectPredicate? = null
+        private var redirectPredicate: RedirectPredicate? = null
         private var logger: ClientLogger? = defaultLogger
 
         private constructor(source: Redirect) : this() {
@@ -102,7 +102,7 @@ public class Redirect private constructor(
             locationHeader = source.locationHeader
             followSeeOther = source.followSeeOther
             allowSchemeDowngrade = source.allowSchemeDowngrade
-            shouldRedirect = source.shouldRedirect
+            redirectPredicate = source.redirectPredicate
             logger = source.logger
         }
 
@@ -140,7 +140,7 @@ public class Redirect private constructor(
         /**
          * Enables or disables following `303 See Other` responses (default `false`).
          *
-         * Any followed `303` — whether enabled here or chosen by [shouldRedirect] — is always
+         * Any followed `303` — whether enabled here or chosen by [redirectPredicate] — is always
          * re-issued as a body-less `GET` with all `Content-*` headers removed (REDIR-5).
          */
         public fun followSeeOther(value: Boolean): Builder =
@@ -164,7 +164,7 @@ public class Redirect private constructor(
          */
         public fun redirectPredicate(value: RedirectPredicate?): Builder =
             apply {
-                shouldRedirect = value
+                redirectPredicate = value
             }
 
         @JvmSynthetic
@@ -186,7 +186,7 @@ public class Redirect private constructor(
                 locationHeader = locationHeader,
                 followSeeOther = followSeeOther,
                 allowSchemeDowngrade = allowSchemeDowngrade,
-                shouldRedirect = shouldRedirect,
+                redirectPredicate = redirectPredicate,
                 logger = logger,
             )
         }
@@ -194,7 +194,7 @@ public class Redirect private constructor(
         override fun toString(): String =
             "Redirect.Builder(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
                 "locationHeader=${locationHeader.rawName}, followSeeOther=$followSeeOther, " +
-                "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${shouldRedirect != null})"
+                "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${redirectPredicate != null})"
 
         internal companion object {
             @JvmSynthetic

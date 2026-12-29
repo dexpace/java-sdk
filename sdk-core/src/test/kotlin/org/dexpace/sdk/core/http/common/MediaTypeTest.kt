@@ -346,10 +346,10 @@ class MediaTypeTest {
         assertTrue(a.includes(b))
     }
 
-    // ---- fullType ---------------------------------------------------------------
+    // ---- essence ----------------------------------------------------------------
 
     @Test
-    fun `fullType returns type slash subtype`() {
+    fun `essence returns type slash subtype`() {
         assertEquals("text/plain", MediaType.parse("text/plain").essence)
         assertEquals("application/json", MediaType.parse("application/json; charset=utf-8").essence)
     }

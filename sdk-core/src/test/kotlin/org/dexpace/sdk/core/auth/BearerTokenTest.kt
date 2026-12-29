@@ -58,7 +58,7 @@ class BearerTokenTest {
     }
 
     @Test
-    fun `isExpiredAt with marginBefore considers the token expired ahead of actual expiry`() {
+    fun `isExpiredAt with leeway considers the token expired ahead of actual expiry`() {
         val expiry = Instant.parse("2024-01-01T00:00:00Z")
         val token = BearerToken("tk", expiry)
         // 10s before expiry, with a 10s margin → considered expired (10s + 0 advance > expiry-10s offset).

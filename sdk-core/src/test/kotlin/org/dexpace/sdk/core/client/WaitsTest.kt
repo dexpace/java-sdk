@@ -105,7 +105,7 @@ class WaitsTest {
     }
 
     @Test
-    fun `cross-clock child near Long MAX_VALUE preserves parent deadline in remaining, sleep, and awaitUntil`() {
+    fun `cross-clock child near MAX_VALUE preserves parent deadline in remainingTime, sleep, and awaitCondition`() {
         // CALL-4, CALL-5, CFG-16: evaluating each deadline on its owner clock avoids lossy projection
         // onto a child clock whose monotonic counter is near Long.MAX_VALUE.
         for (childReading in listOf(Long.MAX_VALUE, Long.MAX_VALUE - 1L, Long.MAX_VALUE - 1_000_000L)) {
@@ -712,8 +712,8 @@ class WaitsTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(30)
-    fun `an awaitUntil follows an attempt deadline stopped or re-armed while it waits`() {
-        // CALL-5 and CALL-8: awaitUntil reads the clock each round, so an attempt deadline stopped while
+    fun `awaitCondition follows an attempt deadline stopped or re-armed while it waits`() {
+        // CALL-5 and CALL-8: awaitCondition reads the clock each round, so an attempt deadline stopped while
         // it waits leaves the call deadline to end it, and one re-armed ends it at its new end.
         val options =
             RequestOptions.builder().timeout(
@@ -999,7 +999,7 @@ class WaitsTest {
     }
 
     @Test
-    fun `awaitUntil repeats until true, passes non-negative remaining, and stops at deadline or cancel`() {
+    fun `awaitCondition repeats until true, passes non-negative remainingTime, and stops at deadline or cancel`() {
         val clock = ManualClock()
         val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
 
@@ -1194,7 +1194,7 @@ class WaitsTest {
     }
 
     @Test
-    fun `cross-clock child awaitUntil re-reads owner clock after spurious wake`() {
+    fun `cross-clock child awaitCondition re-reads owner clock after spurious wake`() {
         val nearMax = Long.MAX_VALUE - 1_000_000L
         val parentClock = ManualClock()
         val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), parentClock)

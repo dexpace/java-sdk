@@ -116,7 +116,7 @@ private val clearMdcScope: ContextScope =
         MDC.clear()
     }
 
-/** Separate class so `SpanLoggingExtensions` (which imports `org.slf4j.MDC`) loads only when SLF4J is present. */
+/** Separate class so `SpanExtensions` (which imports `org.slf4j.MDC`) loads only when SLF4J is present. */
 private object Slf4jSpanActivator {
     fun activate(span: Span): TracingScope = span.makeCurrentWithMdc()
 }

@@ -10,15 +10,19 @@ package org.dexpace.sdk.core.client
 import java.time.Duration
 
 /**
- * Blocking wait condition driven by [Call.awaitCondition].
+ * Blocking wait condition polled by [Call.awaitCondition] up to the call's active deadlines.
  *
- * Receives the remaining wait budget and returns `true` once the condition is satisfied, or `false`
- * when [timeout] elapsed without the condition becoming true.
+ * Implementations MUST block up to [timeout] (never negative) waiting for their condition to
+ * become true before returning `false`. Returning `false` immediately without waiting causes
+ * [Call.awaitCondition] to spin until a deadline expires (or indefinitely if no deadline is
+ * active).
  */
 public fun interface TimedCondition {
     /**
-     * Waits up to [timeout] for the condition to become true, returning `true` if it did and
+     * Waits at most [timeout] for the condition to hold, returning `true` once satisfied or
      * `false` if [timeout] elapsed first.
+     *
+     * @throws InterruptedException if the waiting thread is interrupted.
      */
     @Throws(InterruptedException::class)
     public fun await(timeout: Duration): Boolean

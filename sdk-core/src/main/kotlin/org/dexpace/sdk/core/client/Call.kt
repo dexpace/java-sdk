@@ -47,9 +47,9 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
  * hop, retry, and thread of a single pipeline call.
  *
  * Each live call carries a process-unique positive [id], its merged [options], current [hop] and
- * [attempt] counters, cancellation state ([isCancelled]), active deadlines ([remaining]),
- * deadline-aware blocking waits ([sleep], [await], [awaitUntil]), structured concurrent subtasks
- * ([fork]), bound and unbound side requests ([send], [detachedSideSender]), and per-attempt abort hooks
+ * [attempt] counters, cancellation state ([isCancelled]), active deadlines ([remainingTime]),
+ * deadline-aware blocking waits ([sleep], [await], [awaitCondition]), structured concurrent subtasks
+ * ([fork]), bound and unbound side requests ([sendSubrequest], [detachedSideSender]), and per-attempt abort hooks
  * ([onAbort]).
  *
  * Use [NONE] when calling [HttpTransport.execute] directly outside a pipeline.
@@ -104,12 +104,6 @@ public class Call private constructor(
 
     @get:JvmSynthetic
     internal val callSpan: Span? get() = context.callSpan
-
-    /** Attempt span active for the current transport attempt, or `null` when tracing is inactive. */
-    @Volatile
-    @get:JvmSynthetic
-    @set:JvmSynthetic
-    internal var activeAttemptSpan: Span? = null
 
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile

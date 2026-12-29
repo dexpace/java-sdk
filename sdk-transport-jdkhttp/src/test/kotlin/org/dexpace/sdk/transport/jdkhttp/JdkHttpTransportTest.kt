@@ -88,9 +88,9 @@ import kotlin.test.assertTrue
  * idempotent for the same provider so repeated invocations across tests are a no-op.
  *
  * Streaming body coverage exercises both branches of the `JdkRequestBodyAdapter` threshold:
- *  - 1 KB / 32 KB → eager (`JdkRequestBodyAdapter.ofByteArray`)
- *  - 100 KB / 5 MB → piped (`JdkRequestBodyAdapter.ofInputStream`, re-declared through
- *    `JdkRequestBodyAdapter.fromPublisher` when the length is known)
+ *  - 1 KB / 32 KB → eager (`BodyPublishers.ofByteArray`)
+ *  - 100 KB / 5 MB → piped (`BodyPublishers.ofInputStream`, re-declared through
+ *    `BodyPublishers.fromPublisher` when the length is known)
  *
  * The 5 MB streaming case uses pre-allocated byte arrays; the assertion is MD5 round-trip
  * to keep test memory bounded.
@@ -590,7 +590,7 @@ class JdkHttpTransportTest {
     @Test
     fun `requestBodyStreamingEager`() {
         // Eager path: bodies ≤ 64 KiB are copied into memory through an Io.provider sink and
-        // shipped as JdkRequestBodyAdapter.ofByteArray. The 1 KB / 32 KB choices straddle the threshold
+        // shipped as BodyPublishers.ofByteArray. The 1 KB / 32 KB choices straddle the threshold
         // from below.
         val sizes = listOf(1024, 32 * 1024)
         for (size in sizes) {
@@ -629,7 +629,7 @@ class JdkHttpTransportTest {
 
     @Test
     fun `requestBodyStreamingPiped`() {
-        // Streaming path: bodies > 64 KiB use JdkRequestBodyAdapter.ofInputStream with a piped pair
+        // Streaming path: bodies > 64 KiB use BodyPublishers.ofInputStream with a piped pair
         // and a daemon writer thread. The 100 KB / 5 MB choices straddle the threshold from
         // above; 5 MB is large enough that the producer/consumer ordering matters (single
         // chunk would not exercise the pipe buffer cycle).
@@ -1843,7 +1843,7 @@ class JdkHttpTransportTest {
                 .username("u")
                 .password("p")
                 .challengeHandler(NoopChallengeHandler)
-                .isBypassAllHosts(true)
+                .bypassAllHosts(true)
                 .build()
         val proxiedTransport =
             JdkHttpTransport.builder()

@@ -1133,7 +1133,7 @@ class RedirectTest {
     // ----------------- 12. Predicate context & throw cleanup (#282, REDIR-20, 22) -----------------
 
     @Test
-    fun `custom shouldRedirect predicate overrides default, inspects context, and closes on throw`() {
+    fun `custom redirectPredicate overrides default, inspects context, and closes on throw`() {
         forEachDriver { mode ->
             assertPredicateDeclinesRedirect(mode)
             assertPredicateInspectsContext(mode)
@@ -1656,7 +1656,7 @@ class RedirectTest {
         assertEquals(HttpHeaderName.LOCATION, defaults.locationHeader)
         assertFalse(defaults.followSeeOther)
         assertFalse(defaults.allowSchemeDowngrade)
-        assertNull(defaults.shouldRedirect)
+        assertNull(defaults.redirectPredicate)
 
         // Negative maxHops rejected
         assertFailsWith<IllegalArgumentException> {
@@ -1694,7 +1694,7 @@ class RedirectTest {
         assertEquals(customHeader, roundTripped.locationHeader)
         assertTrue(roundTripped.followSeeOther)
         assertTrue(roundTripped.allowSchemeDowngrade)
-        assertEquals(predicate, roundTripped.shouldRedirect)
+        assertEquals(predicate, roundTripped.redirectPredicate)
 
         // Pipeline describe includes Redirect slot when installed
         val pipeline = HttpPipeline.builder(FakeHttpTransport()).install(customized).build()

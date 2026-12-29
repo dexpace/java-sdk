@@ -137,7 +137,7 @@ class CursorPaginationTest {
     }
 
     @Test
-    fun `streamAll yields the same items as iterateAll`() {
+    fun `stream yields the same items as items`() {
         val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=1,2\ncursor=c1")

@@ -194,9 +194,20 @@ class TypedSseStreamTest {
     }
 
     @Test
-    fun `typed extension wraps a stream`() {
+    fun `mapEvents extension decodes lazily and stops and closes on Done`() {
+        val resource = CountingCloseable()
         val deser = RecordingDeserializer()
-        val chunks = stream(event(chunkJson("z"))).map(chunkMapper(deser)).toList()
-        assertTrue(chunks.contains(Chunk("z")))
+        val typed =
+            stream(event(chunkJson("a")) + event("[DONE]") + event(chunkJson("never")), resource)
+                .mapEvents(chunkMapper(deser))
+        val iter = typed.iterator()
+
+        assertEquals(0, deser.decoded.size, "mapEvents must be lazy before iteration starts")
+        assertTrue(iter.hasNext())
+        assertEquals(Chunk("a"), iter.next())
+        assertEquals(1, deser.decoded.size)
+        assertTrue(!iter.hasNext(), "Done sentinel must end iteration")
+        assertEquals(1, deser.decoded.size, "events after Done must not be decoded")
+        assertEquals(1, resource.closeCount.get(), "Done sentinel must close underlying stream")
     }
 }

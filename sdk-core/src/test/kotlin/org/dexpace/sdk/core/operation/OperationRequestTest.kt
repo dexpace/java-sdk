@@ -20,7 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-class OperationParamsTest {
+class OperationRequestTest {
     /** Fully-specified test operation. */
     private class TestOp(
         override val method: Method,

@@ -241,6 +241,56 @@ class LoggingDisabledBackendTest {
         assertEquals(emptyList(), fake.records)
     }
 
+    @Test
+    fun `backend turned off between isActiveFor and execute skips wrapping, clock reads, and logging`() {
+        val delegate = RecordingSlf4jLogger(threshold = Level.INFO)
+        val checks = AtomicInteger(0)
+        // Returns true once for LoggingStage.isActiveFor, then disables INFO and WARN before execute runs.
+        val flippingLogger =
+            object : org.slf4j.Logger by delegate {
+                override fun isEnabledForLevel(level: Level): Boolean =
+                    checks.incrementAndGet() == 1 && (level == Level.INFO || level == Level.WARN)
+            }
+        val clockReads = AtomicInteger(0)
+        val countingClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun nanoTime(): Long {
+                    clockReads.incrementAndGet()
+                    return 0L
+                }
+
+                override fun now(): java.time.Instant = java.time.Instant.EPOCH
+
+                override fun sleep(duration: java.time.Duration) {}
+            }
+        val sentBody = AtomicReference<RequestBody?>()
+        val responseBody = CloseCountingResponseBody.ofText("ok")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                sentBody.set(req.body)
+                respondWith(req, responseBody)
+            }
+        val logging =
+            Logging.builder()
+                .level(HttpLogLevel.BODY_AND_HEADERS)
+                .enableReadAheadPreview(true)
+                .logger(ClientLogger.forTesting(flippingLogger))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).clock(countingClock).install(logging).build()
+        val requestBody = oneShotBody("payload")
+        val request = Request.builder().method(Method.POST).url(items).body(requestBody).build()
+
+        pipeline.send(request).use { response ->
+            assertEquals(Status.OK, response.status)
+            assertSame(responseBody, response.body, "response body must not be wrapped when backend turned off")
+        }
+
+        assertSame(requestBody, sentBody.get(), "request body must not be wrapped when backend turned off")
+        assertEquals(0, clockReads.get(), "clock must not be read when logger becomes disabled before execute")
+        assertEquals(emptyList(), delegate.records)
+        assertEquals(3, checks.get(), "expected 1 check in isActiveFor plus INFO+WARN checks in execute")
+    }
+
     private fun oneShotBody(text: String): RequestBody =
         object : RequestBody() {
             override fun mediaType(): MediaType? = MediaType.parse("text/plain")

@@ -317,7 +317,7 @@ class CoroutinesTest {
                     bodies.add(body)
                     responseWithBody(request, body)
                 }
-            val flow = sender.sseFlow(getRequest())
+            val flow = sender.serverSentEvents(getRequest())
             val first = flow.toList()
             val second = flow.toList()
             assertEquals(2, requestCount.get(), "each collection must send its own call")
@@ -347,7 +347,7 @@ class CoroutinesTest {
                     }
                 val events =
                     withContext(collectorPool.asCoroutineDispatcher()) {
-                        sender.sseFlow(getRequest()).toList()
+                        sender.serverSentEvents(getRequest()).toList()
                     }
                 assertEquals(listOf(listOf("hi")), events.map { it.data })
                 assertEquals("sse-blocking-io", readThread.get())
@@ -379,7 +379,7 @@ class CoroutinesTest {
                             return responseWithBody(request, CloseCountingResponseBody.ofText(text))
                         }
                     }
-                val events = sender.sseFlow(getRequest()).toList()
+                val events = sender.serverSentEvents(getRequest()).toList()
                 assertEquals((1..50).map { listOf("$it") }, events.map { it.data })
                 assertEquals(3, tasks.get(), "the send, the read that brings all 50 events and the read of the end")
             } finally {
@@ -397,7 +397,7 @@ class CoroutinesTest {
                     bodies.add(body)
                     responseWithBody(request, body)
                 }
-            val flow = sender.sseFlow(getRequest())
+            val flow = sender.serverSentEvents(getRequest())
             assertEquals(listOf(listOf("1"), listOf("2")), flow.take(2).toList().map { it.data })
             val seen = AtomicInteger(0)
             launch {
@@ -419,7 +419,7 @@ class CoroutinesTest {
                     closed,
                 )
             val sender = Sender { request, _ -> responseWithBody(request, body) }
-            val taken = sender.sseFlow(getRequest()).take(1).toList()
+            val taken = sender.serverSentEvents(getRequest()).take(1).toList()
             assertEquals(listOf(listOf("one")), taken.map { it.data })
             assertEquals(1, chunkReads.get(), "taking 1 event must read at most 1 chunk")
             assertEquals(1, closed.get(), "cancelling flow after take(1) must close response once")
@@ -434,7 +434,7 @@ class CoroutinesTest {
             val seen = ArrayList<ServerSentEvent>()
             val thrown =
                 assertFailsWith<IOException> {
-                    sender.sseFlow(getRequest()).collect { seen.add(it) }
+                    sender.serverSentEvents(getRequest()).collect { seen.add(it) }
                 }
             assertEquals("stream broken", thrown.message)
             assertEquals(1, seen.size)
@@ -448,7 +448,7 @@ class CoroutinesTest {
             val closeBoom = IOException("close boom")
             val body = SseTestBodies.failingOnOpen(sourceBoom, closeBoom)
             val sender = Sender { request, _ -> responseWithBody(request, body) }
-            val thrown = assertFailsWith<IllegalStateException> { sender.sseFlow(getRequest()).toList() }
+            val thrown = assertFailsWith<IllegalStateException> { sender.serverSentEvents(getRequest()).toList() }
             assertEquals(sourceBoom, thrown)
             assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
         }
@@ -460,7 +460,7 @@ class CoroutinesTest {
             val closeIo = IOException("close io boom")
             val ioThrown =
                 assertFailsWith<RejectedExecutionException> {
-                    nonSuccessRejectingSender(rejectedForIo, closeIo).sseFlow(getRequest()).toList()
+                    nonSuccessRejectingSender(rejectedForIo, closeIo).serverSentEvents(getRequest()).toList()
                 }
             assertEquals(rejectedForIo.message, ioThrown.message)
             assertEquals(listOf<Throwable>(closeIo), ioThrown.suppressed.toList())
@@ -469,7 +469,7 @@ class CoroutinesTest {
             val closeOom = OutOfMemoryError("close oom boom")
             val vmeThrown =
                 assertFailsWith<OutOfMemoryError> {
-                    nonSuccessRejectingSender(rejectedForVme, closeOom).sseFlow(getRequest()).toList()
+                    nonSuccessRejectingSender(rejectedForVme, closeOom).serverSentEvents(getRequest()).toList()
                 }
             assertSame(closeOom, vmeThrown)
             val suppressedRejected = vmeThrown.suppressed.single()
@@ -514,7 +514,7 @@ class CoroutinesTest {
                     val firstSeen = CountDownLatch(1)
                     val job =
                         launch(Dispatchers.Default) {
-                            pipeline.sseFlow(request).collect {
+                            pipeline.serverSentEvents(request).collect {
                                 firstSeen.countDown()
                             }
                         }
@@ -533,7 +533,7 @@ class CoroutinesTest {
     fun `serverSentEvents handles null response body cleanly`() =
         runBlocking {
             val sender = Sender { request, _ -> mockResponse(request, 204) }
-            val events = sender.sseFlow(getRequest()).toList()
+            val events = sender.serverSentEvents(getRequest()).toList()
             assertTrue(events.isEmpty())
         }
 
@@ -550,7 +550,7 @@ class CoroutinesTest {
                         .body(body)
                         .build()
                 }
-            val failure = assertFailsWith<HttpException> { sender.sseFlow(getRequest()).toList() }
+            val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).toList() }
             assertEquals(401, failure.status.code)
             assertTrue(body.closeCount >= 1, "the error response is closed")
         }
@@ -570,7 +570,7 @@ class CoroutinesTest {
             runBlocking {
                 val collecting =
                     launch(collectorThread.asCoroutineDispatcher()) {
-                        pipeline.sseFlow(getRequest()).toList()
+                        pipeline.serverSentEvents(getRequest()).toList()
                     }
                 assertTrue(withContext(Dispatchers.IO) { errorBody.awaitRead() })
                 assertEquals("io", errorBody.readerThread)
@@ -598,7 +598,7 @@ class CoroutinesTest {
                 )
                     .executor { queued.add(it) }
                     .build()
-            val collecting = launch(Dispatchers.IO) { pipeline.sseFlow(getRequest()).toList() }
+            val collecting = launch(Dispatchers.IO) { pipeline.serverSentEvents(getRequest()).toList() }
             val send = withContext(Dispatchers.IO) { queued.poll(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
             checkNotNull(send).run()
             val read = withContext(Dispatchers.IO) { queued.poll(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
@@ -625,7 +625,7 @@ class CoroutinesTest {
                         .body(body)
                         .build()
                 }
-            val failure = assertFailsWith<IOException> { sender.sseFlow(getRequest()).toList() }
+            val failure = assertFailsWith<IOException> { sender.serverSentEvents(getRequest()).toList() }
             assertTrue(failure.message.orEmpty().contains("304"), failure.message)
             assertEquals(1, body.closeCount, "the refused response is closed once")
         }
@@ -649,7 +649,7 @@ class CoroutinesTest {
                     }
                 val job =
                     launch(Dispatchers.Default) {
-                        sender.sseFlow(getRequest()).toList()
+                        sender.serverSentEvents(getRequest()).toList()
                     }
                 assertTrue(enteredRead.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 job.cancel()
@@ -701,7 +701,7 @@ class CoroutinesTest {
                     }
                 val job =
                     launch(Dispatchers.Default) {
-                        sender.sseFlow(getRequest()).toList()
+                        sender.serverSentEvents(getRequest()).toList()
                     }
                 assertTrue(enteredRead.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 job.cancel()

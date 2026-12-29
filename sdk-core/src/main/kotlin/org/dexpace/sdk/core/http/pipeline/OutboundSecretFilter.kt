@@ -91,8 +91,8 @@ internal object OutboundSecretFilter {
      * Enforces SD-52 rule (1) on a side call's first hop: if an untrusted [request] carries any
      * registered secret header, registered secret query parameter, or URL userinfo (including
      * secrets registered on ancestor pipelines), throws [IllegalStateException] naming the
-     * secret(s) and redacted origin (never secret values) and stating either that `trustOrigin(...)`
-     * allows it or, for origin-less URLs, that no setting does.
+     * secret(s) and redacted origin (never secret values) and stating either that
+     * `addTrustedOrigin(...)` allows it or, for origin-less URLs, that no setting does.
      */
     private fun rejectUntrustedSideRequest(
         request: Request,
@@ -118,11 +118,11 @@ internal object OutboundSecretFilter {
             if (validOrigin != null) {
                 val originStr = validOrigin.toOriginString()
                 "Side request carries registered secret ($secretNames) to untrusted origin '$originStr'; " +
-                    "configure trustOrigin(\"$originStr\") on HttpPipeline.Builder to allow it."
+                    "configure addTrustedOrigin(\"$originStr\") on HttpPipeline.Builder to allow it."
             } else {
                 val redacted = Origin.redactedTargetOrigin(url)
                 "Side request carries registered secret ($secretNames) to untrusted URL '$redacted' " +
-                    "which has no valid origin; no trustOrigin setting can allow it."
+                    "which has no valid origin; no addTrustedOrigin setting can allow it."
             }
         error(message)
     }

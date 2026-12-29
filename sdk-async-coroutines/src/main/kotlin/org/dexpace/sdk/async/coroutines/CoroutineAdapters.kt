@@ -75,7 +75,7 @@ public suspend fun Sender.sendAwait(
  * waits in the executor's queue before every read. When other calls keep that executor busy, collect from a
  * pipeline with one of its own (`pipeline.newBuilder().executor(streams).build()`).
  */
-public fun Sender.sseFlow(
+public fun Sender.serverSentEvents(
     request: Request,
     options: RequestOptions = RequestOptions.EMPTY,
 ): Flow<ServerSentEvent> =

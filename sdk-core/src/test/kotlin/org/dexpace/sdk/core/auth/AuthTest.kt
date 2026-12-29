@@ -2726,7 +2726,7 @@ class AuthTest {
                 }
             val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
 
-            // Without trustOrigin("https://idp.example"), sending Basic header to idp.example throws!
+            // Without addTrustedOrigin("https://idp.example"), sending Basic header to idp.example throws!
             val untrustedPipeline =
                 HttpPipeline.builder(transport)
                     .install(
@@ -2737,9 +2737,9 @@ class AuthTest {
                     )
                     .build()
             val ex = assertFailsWith<IllegalStateException> { execute(driver, untrustedPipeline, getRequest()) }
-            assertTrue(ex.message.orEmpty().contains("trustOrigin"), "message=${ex.message}")
+            assertTrue(ex.message.orEmpty().contains("addTrustedOrigin"), "message=${ex.message}")
 
-            // With trustOrigin("https://idp.example"), the token fetch succeeds and stamps the API request!
+            // With addTrustedOrigin("https://idp.example"), the token fetch succeeds and stamps the API request!
             val trustedPipeline =
                 HttpPipeline.builder(transport)
                     .addTrustedOrigin("https://idp.example")

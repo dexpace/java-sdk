@@ -22,7 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @Timeout(30)
-class TeeOutputStreamTest {
+class AsyncTeeOutputStreamTest {
     @Test
     fun `a write returns while the original stream blocks, and drain waits for every byte and line`() {
         // A pinned virtual thread printing its trace must not wait on the test runner's stream,

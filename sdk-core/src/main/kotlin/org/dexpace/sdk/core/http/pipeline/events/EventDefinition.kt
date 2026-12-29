@@ -93,7 +93,7 @@ public enum class CallPhase {
     /** Awaiting response headers from the underlying transport. */
     TRANSPORT,
 
-    /** Inside a backoff wait, `Call.sleep`, `Call.await`, `Call.awaitUntil`, or an awaited fork. */
+    /** Inside a backoff wait, `Call.sleep`, `Call.await`, `Call.awaitCondition`, or an awaited fork. */
     WAIT,
 }
 

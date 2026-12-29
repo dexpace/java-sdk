@@ -31,7 +31,7 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":sdk-core")))
 
-    // SLF4J is `compileOnly` for the main source set; test fixtures (FakeSlf4jLogger) and tests
+    // SLF4J is `compileOnly` for the main source set; test fixtures (RecordingSlf4jLogger) and tests
     // that reference SLF4J types (ClientLoggerTest) need it on their compile classpaths, and the
     // test runtime needs an implementation so LoggerFactory can resolve a binding. Keeping SLF4J
     // `compileOnly` on testFixtures keeps SLF4J API off the transitive test runtime classpath of
@@ -104,7 +104,7 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OriginTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.QueuedDeadlineTest")
-        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SecretCheckTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OutboundSecretFilterTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SegmentFailureTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")

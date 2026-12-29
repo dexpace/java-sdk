@@ -16,7 +16,7 @@ import java.util.concurrent.TimeoutException
  * [org.dexpace.sdk.core.http.response.exception.RetryClassifiable.isRetryable] flag at construction
  * time) and [org.dexpace.sdk.core.http.pipeline.plugins.Retry].
  *
- * RetryClassifiable conditions:
+ * Retryable conditions:
  * - **Status codes**: 408 (Request Timeout), 429 (Too Many Requests), all 5xx except
  *   501 (Not Implemented) and 505 (HTTP Version Not Supported).
  * - **Throwables**: any [IOException] or [TimeoutException] anywhere in the cause chain.
@@ -38,7 +38,7 @@ internal object RetryClassifier {
     /**
      * Returns `true` if the given HTTP [statusCode] is retryable.
      *
-     * RetryClassifiable: 408, 429, and the 5xx range except for 501 and 505.
+     * Retryable: 408, 429, and the 5xx range except for 501 and 505.
      */
     @JvmStatic
     public fun isRetryable(statusCode: Int): Boolean =

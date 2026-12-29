@@ -226,8 +226,8 @@ private class PrefixThenTailSource(
  *
  * The error body is buffered in memory (up to 1 MiB; bytes beyond that limit are dropped)
  * so it is readable from the thrown exception after the original transport connection is
- * released. The buffered copy is replayable: [HttpException.bodyAs], `body.string()`, and
- * `peekBody()` each read the full buffered bytes independently.
+ * released. The buffered copy is replayable: [HttpException.deserializeBodyOrNull], `body.string()`,
+ * and `peekBody()` each read the full buffered bytes independently.
  *
  * @throws HttpException for any 4xx or 5xx response.
  */
@@ -242,9 +242,9 @@ public fun Response.throwOnError(): Response {
  * Returns a copy of [response] whose body has been drained (up to [MAX_BUFFERED_ERROR_BODY_BYTES];
  * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
  * reads the full buffered bytes again — so the body survives the original transport connection
- * being released and can be read more than once (e.g. decode via [HttpException.bodyAs], then log a
- * snapshot). Returns [response] unchanged (after closing it to release any attached abort handle)
- * when it has no body.
+ * being released and can be read more than once (e.g. decode via
+ * [HttpException.deserializeBodyOrNull], then log a snapshot). Returns [response] unchanged (after
+ * closing it to release any attached abort handle) when it has no body.
  *
  * The in-memory buffer is acquired inside the error-closing block (closing [response] via
  * [closeSuppressing] on failure), so a failure to resolve an [Io] provider still closes the
@@ -298,9 +298,9 @@ public fun <T> HttpException.deserializeBodyOrNull(
         deserializer.deserialize(b.source().inputStream(), type)
     } catch (e: Exception) {
         logger.atDebug()
-            .event("bodyAs.deserialize.failure")
+            .event("deserializeBodyOrNull.failure")
             .cause(e)
-            .log("HttpException.bodyAs: deserializer threw; returning null")
+            .log("HttpException.deserializeBodyOrNull: deserializer threw; returning null")
         null
     } finally {
         b.close()

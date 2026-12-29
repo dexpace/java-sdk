@@ -31,7 +31,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class JsonResponseHandlerTest {
+class JsonResponseHandlersTest {
     data class Dto(val name: String, val score: Int)
 
     @BeforeTest

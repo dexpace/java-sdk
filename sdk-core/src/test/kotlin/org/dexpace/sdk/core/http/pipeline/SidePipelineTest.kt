@@ -195,6 +195,53 @@ class SidePipelineTest {
     }
 
     @Test
+    fun `side calls through sendSubrequest and detachedSideSender open attempt spans with expected parents`() {
+        val tracer = org.dexpace.sdk.core.testing.RecordingTracer()
+        val boundSideReq = Request.builder().method(Method.POST).url(URL("https://api.example/bound-side")).build()
+        val detachedSideReq = Request.builder().method(Method.GET).url(URL("https://api.example/detached-side")).build()
+        val unboundSenderRef = AtomicReference<Sender>()
+        val pipeline =
+            HttpPipeline.builder(okTransport())
+                .install(org.dexpace.sdk.core.http.pipeline.plugins.Tracing.create(tracer))
+                .onRequest(Position.CALL) { req, call ->
+                    call.sendSubrequest(boundSideReq).close()
+                    unboundSenderRef.set(call.detachedSideSender)
+                    req
+                }
+                .build()
+
+        pipeline.send(apiReq, RequestOptions.builder().operationName("mainOp").build()).close()
+        unboundSenderRef.get()
+            .send(detachedSideReq, RequestOptions.builder().operationName("detachedSide").build())
+            .close()
+
+        val mainCallSpan = tracer.spans.single { it.name == "mainOp" }
+        val boundCallSpan = tracer.spans.single { it.name == "HTTP POST" }
+        val detachedCallSpan = tracer.spans.single { it.name == "detachedSide" }
+        val mainAttempt =
+            tracer.spans.single { it.attributes["url.full"] == "https://api.example/v1/items" }
+        val boundAttempt =
+            tracer.spans.single { it.attributes["url.full"] == "https://api.example/bound-side" }
+        val detachedAttempt =
+            tracer.spans.single { it.attributes["url.full"] == "https://api.example/detached-side" }
+
+        assertEquals(6, tracer.spans.size, "expected 3 call spans and 3 attempt spans")
+        assertSame(mainCallSpan, boundCallSpan.parentAtStart, "bound side call span must nest under main call span")
+        assertSame(boundCallSpan, boundAttempt.parentAtStart, "bound side attempt span must nest under its call span")
+        assertSame(mainCallSpan, mainAttempt.parentAtStart, "main attempt span must nest under main call span")
+        assertSame(
+            detachedCallSpan,
+            detachedAttempt.parentAtStart,
+            "detached side attempt span must nest under its own call span",
+        )
+        assertEquals("POST", boundAttempt.name)
+        assertEquals(200, boundAttempt.attributes["http.response.status_code"])
+        assertEquals("GET", detachedAttempt.name)
+        assertEquals(200, detachedAttempt.attributes["http.response.status_code"])
+        assertTrue(tracer.spans.all { it.isEnded && it.endCount == 1 }, "every span must end once")
+    }
+
+    @Test
     fun `SD-52 rule 1 rejects first-hop untrusted secret headers, query params, userinfo, and origin-less URLs`() {
         val pool = Executors.newFixedThreadPool(2)
         try {
@@ -300,7 +347,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `copied response request after Auth stamp is rejected on untrusted host and allowed with trustOrigin`() {
+    fun `copied response request after Auth stamp is rejected on untrusted host and allowed with addTrustedOrigin`() {
         val secretVal = "STAMPED_BEARER_5151"
         val authSlot =
             object : SlotStage {
@@ -320,7 +367,7 @@ class SidePipelineTest {
                 }
             }
 
-        // Without trustOrigin("https://login.example"): copying response.request to login.example throws
+        // Without addTrustedOrigin("https://login.example"): copying response.request to login.example throws
         val transport1 = okTransport()
         val pipe1 =
             HttpPipeline.builder(transport1)
@@ -335,7 +382,8 @@ class SidePipelineTest {
         pipe1.send(apiReq).close()
         assertEquals(1, transport1.requestCount, "evil copied request must never reach transport")
 
-        // With trustOrigin("https://login.example"): token POST with Authorization succeeds via send & detachedSideSender
+        // With addTrustedOrigin("https://login.example"): token POST with Authorization succeeds
+        // via both sendSubrequest and detachedSideSender.
         val transport2 = okTransport()
         val pipe2 =
             HttpPipeline.builder(transport2)
@@ -1113,7 +1161,7 @@ class SidePipelineTest {
     ) {
         assertTrue(message.contains(expectedSecretName), "expected secret name '$expectedSecretName' in: $message")
         assertTrue(message.contains(expectedOrigin), "expected origin '$expectedOrigin' in: $message")
-        assertTrue(message.contains("trustOrigin"), "expected trustOrigin guidance in: $message")
+        assertTrue(message.contains("addTrustedOrigin"), "expected addTrustedOrigin guidance in: $message")
         assertFalse(message.contains(secretValue), "secret value must never leak into exception message: $message")
     }
 
@@ -1124,7 +1172,7 @@ class SidePipelineTest {
     ) {
         assertTrue(message.contains(expectedSecretName), "expected secret name '$expectedSecretName' in: $message")
         assertTrue(
-            message.contains("no valid origin") && message.contains("no trustOrigin setting"),
+            message.contains("no valid origin") && message.contains("no addTrustedOrigin setting"),
             "expected no-setting message for origin-less URL: $message",
         )
         assertFalse(message.contains(secretValue), "secret value must never leak into exception message: $message")

@@ -30,7 +30,7 @@ import kotlin.concurrent.withLock
  * ## Body consumption
  *
  * The handler owns the body. Calling [value] runs the handler, which typically consumes and
- * closes the body (the built-in [ResponseHandler.string] / [ResponseHandler.empty] and adapter
+ * closes the body (the built-in [ResponseHandler.string] / [ResponseHandler.discarding] and adapter
  * JSON handlers do). **Read any raw headers / status before the first [value] call**, since the
  * body is gone afterwards. [close] is available for the path where the typed value is never
  * needed and the body must still be released.

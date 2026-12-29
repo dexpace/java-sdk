@@ -39,8 +39,8 @@ internal class AncestorSideOverrides(
  *
  * The side pipeline is compiled on first use from the main pipeline's [CallPlan] without running
  * any `install()` pass: it shares the transport, clock, executor, scheduler, propagators, event
- * sinks, redaction settings, trusted origins, secret registry, and Redirect/Retry/Logging slots,
- * with no Auth slot and no CALL/ATTEMPT handlers.
+ * sinks, redaction settings, trusted origins, secret registry, and Redirect/Retry/Tracing/Logging
+ * slots, with no Auth slot and no CALL/ATTEMPT handlers.
  */
 internal object SidePipeline {
     /**
@@ -66,7 +66,7 @@ internal object SidePipeline {
                         SlotKind.RETRY, SlotKind.TRACING, SlotKind.LOGGING -> sideStages.add(stage)
                     }
                 }
-                Stage.SecretCheckStage, Stage.TransportStage -> sideStages.add(stage)
+                Stage.OutboundSecretFilterStage, Stage.TransportStage -> sideStages.add(stage)
                 is Stage.PositionStage -> {
                     // Side pipelines carry no CALL or ATTEMPT handlers (SD-52).
                 }
@@ -81,7 +81,7 @@ internal object SidePipeline {
             stages = sideStages.toTypedArray(),
             callSpanLifecycle = mainPlan.callSpanLifecycle,
             propagators = mainPlan.propagators,
-            // Side calls are never their own trust root and must always pass SecretCheckStage.
+            // Side calls are never their own trust root and must always pass OutboundSecretFilterStage.
             canUseFastPath = false,
             describeText = mainPlan.describeText,
             snapshot = mainPlan.snapshot,
@@ -341,5 +341,5 @@ private class SideSender(
 
     override fun executor(): Executor? = mainPlan.executor
 
-    override fun toString(): String = "SideSender(transport=${mainPlan.transport.javaClass.simpleName})"
+    override fun toString(): String = "SideSender(transport=${describeTransportClass(mainPlan.transport.javaClass)})"
 }

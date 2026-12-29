@@ -121,16 +121,16 @@ internal class RegisteredHandler(
 
 /**
  * Compiles [HttpPipeline.Builder] entries into an immutable [CallPlan]: validates plugins
- * (reserved ids, `minSdkVersion`, missing `requires`, `requires` cycles), executes `install()` in
- * Kahn `requires`-topological order with isolated scopes, resolves handler ordering per
- * `(position, event)`, collects all problems sorted, and formats [HttpPipeline.describe]
- * (SD-35, SD-36, SD-38, SD-39).
+ * (reserved ids, `minSdkVersion`, missing `requiredPlugins`, `requiredPlugins` cycles), executes
+ * `install()` in Kahn `requiredPlugins`-topological order with isolated scopes, resolves handler
+ * ordering per `(position, event)`, collects all problems sorted, and formats
+ * [HttpPipeline.describe] (SD-35, SD-36, SD-38, SD-39).
  */
 internal object PipelineCompiler {
     private class IndexedPlugin(
         val entryIndex: Int,
         val plugin: HttpPlugin,
-        val requires: Set<String>,
+        val requiredPlugins: Set<String>,
     )
 
     private class ResolvedPosition(
@@ -339,8 +339,8 @@ internal object PipelineCompiler {
 
         val pluginNodes =
             indexedPlugins.map { indexed ->
-                val validRequires =
-                    indexed.requires.filterTo(LinkedHashSet()) { reqId ->
+                val validRequiredPlugins =
+                    indexed.requiredPlugins.filterTo(LinkedHashSet()) { reqId ->
                         reqId in installedIds && reqId != indexed.plugin.id
                     }
                 OrderResolver.Node(
@@ -350,18 +350,18 @@ internal object PipelineCompiler {
                     entryIndex = indexed.entryIndex,
                     regSeq = 0,
                     beforeIds = emptySet(),
-                    afterIds = validRequires,
+                    afterIds = validRequiredPlugins,
                 )
             }
         val resolution = OrderResolver.resolve(pluginNodes)
         if (resolution.cycleMembers.isNotEmpty()) {
-            problems.add("Plugin requires cycle: " + resolution.cycleMembers.joinToString(", "))
+            problems.add("Plugin requiredPlugins cycle: " + resolution.cycleMembers.joinToString(", "))
         }
 
         for (resolved in resolution.ordered) {
             val indexed = resolved.item
             val pid = indexed.plugin.id
-            if (pid in disqualified || indexed.requires.any { it in disqualified }) {
+            if (pid in disqualified || indexed.requiredPlugins.any { it in disqualified }) {
                 disqualified.add(pid)
                 continue
             }
@@ -392,12 +392,12 @@ internal object PipelineCompiler {
             disqualified.add(plugin.id)
         }
 
-        validateRequiresSdk(plugin, runningSdkVersion, logger, problems, disqualified)
+        validateMinSdkVersion(plugin, runningSdkVersion, logger, problems, disqualified)
 
-        for (reqId in indexed.requires) {
+        for (reqId in indexed.requiredPlugins) {
             val problem =
                 when (reqId) {
-                    plugin.id -> "Plugin requires cycle: ${plugin.id}"
+                    plugin.id -> "Plugin requiredPlugins cycle: ${plugin.id}"
                     !in installedIds -> "Missing required plugin '$reqId' (required by '${plugin.id}')"
                     else -> continue
                 }
@@ -406,7 +406,7 @@ internal object PipelineCompiler {
         }
     }
 
-    private fun validateRequiresSdk(
+    private fun validateMinSdkVersion(
         plugin: HttpPlugin,
         runningSdkVersion: String,
         logger: ClientLogger?,
@@ -423,9 +423,9 @@ internal object PipelineCompiler {
         val running = if (runningSdkVersion == SdkInfo.UNKNOWN) null else SemVer.parseOrNull(runningSdkVersion)
         if (running == null) {
             logger?.atWarn()
-                ?.event("http.pipeline.requires_sdk_skipped")
+                ?.event("http.pipeline.min_sdk_version_skipped")
                 ?.field("plugin.id", plugin.id)
-                ?.field("requires.sdk", minSdk)
+                ?.field("min.sdk.version", minSdk)
                 ?.log(
                     "Skipping minSdkVersion check for plugin '${plugin.id}' (requires SDK $minSdk): " +
                         "running SDK version is $runningSdkVersion",
@@ -550,7 +550,7 @@ internal object PipelineCompiler {
                 add(attemptStage)
             }
             slots.authSlot?.let { add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
-            add(Stage.SecretCheckStage)
+            add(Stage.OutboundSecretFilterStage)
             slots.tracingSlot?.let { add(Stage.SlotDescriptor(SlotKind.TRACING, it)) }
             slots.loggingSlot?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
             add(Stage.TransportStage)
@@ -609,8 +609,8 @@ internal object PipelineCompiler {
         for (indexed in indexedPlugins) {
             val plugin = indexed.plugin
             val versionText = plugin.version ?: "none"
-            val requiresText = indexed.requires.sorted().joinToString(", ", "[", "]")
-            appendLine("    - ${plugin.id} (version=$versionText, requires=$requiresText)")
+            val requiredPluginsText = indexed.requiredPlugins.sorted().joinToString(", ", "[", "]")
+            appendLine("    - ${plugin.id} (version=$versionText, requiredPlugins=$requiredPluginsText)")
         }
     }
 
@@ -679,10 +679,18 @@ internal object PipelineCompiler {
 /**
  * Names a transport's class for `describe()`. A lambda's class name carries a per-run suffix (a
  * hidden class's address, `$$Lambda/0x…`, or a JDK 8 sequence and hash), so it is cut back to the
- * class that wrote the lambda, keeping the description deterministic (PIPE-50).
+ * class that wrote the lambda, keeping the description deterministic (PIPE-50). Guards against
+ * JDK 8's `Class.getSimpleName()` throwing `InternalError: Malformed class name` on deeply nested
+ * `$`-encoded class names (such as Scala objects).
  */
 internal fun describeTransportClass(transportClass: Class<*>): String {
-    val name = transportClass.simpleName.ifEmpty { transportClass.name }
+    val simple =
+        try {
+            transportClass.simpleName
+        } catch (_: InternalError) {
+            ""
+        }
+    val name = simple.ifEmpty { transportClass.name }
     val lambda = name.indexOf(LAMBDA_CLASS_MARKER)
     return if (lambda >= 0) name.substring(0, lambda) + " lambda" else name
 }

@@ -242,8 +242,8 @@ public final class org/dexpace/sdk/core/client/ProxyOptions$Builder : org/dexpac
 	public final fun address (Ljava/net/InetSocketAddress;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/core/client/ProxyOptions;
+	public final fun bypassAllHosts (Z)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun challengeHandler (Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
-	public final fun isBypassAllHosts (Z)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun nonProxyHosts (Ljava/util/List;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun password (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun type (Lorg/dexpace/sdk/core/client/ProxyOptions$Type;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
@@ -1991,7 +1991,7 @@ public final class org/dexpace/sdk/core/http/sse/ServerSentEventReader {
 }
 
 public final class org/dexpace/sdk/core/http/sse/ServerSentEvents {
-	public static final fun map (Lorg/dexpace/sdk/core/http/sse/SseStream;Lorg/dexpace/sdk/core/http/sse/SseMapper;)Lorg/dexpace/sdk/core/http/sse/TypedSseStream;
+	public static final fun mapEvents (Lorg/dexpace/sdk/core/http/sse/SseStream;Lorg/dexpace/sdk/core/http/sse/SseMapper;)Lorg/dexpace/sdk/core/http/sse/TypedSseStream;
 	public static final synthetic fun readServerSentEvents (Lorg/dexpace/sdk/core/io/BufferedSource;)Lkotlin/sequences/Sequence;
 	public static final fun readServerSentEventsAsIterable (Lorg/dexpace/sdk/core/io/BufferedSource;)Ljava/lang/Iterable;
 	public static final fun sseStream (Lorg/dexpace/sdk/core/http/response/Response;)Lorg/dexpace/sdk/core/http/sse/SseStream;

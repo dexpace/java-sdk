@@ -27,7 +27,7 @@ import java.util.IdentityHashMap
  *
  * Retries failed exchanges iteratively on both blocking (`send`) and asynchronous (`sendAsync`)
  * paths when BOTH axes hold:
- * 1. **RetryClassifiable condition** — judged by [shouldRetry] (by default [defaultPredicate]: statuses `408`,
+ * 1. **Retryable condition** — judged by [retryPredicate] (by default [defaultPredicate]: statuses `408`,
  *    `429`, and `500..599` except `501` and `505`; `IOException`s honoring [RetryClassifiable] on the
  *    error or its cause chain, falling back to `IOException`/`TimeoutException`). Cancelled calls,
  *    expired call deadlines, and interrupted threads are always terminal and never retried. Only an
@@ -43,13 +43,13 @@ import java.util.IdentityHashMap
  * tracked in #566:
  * - A non-idempotent request (such as `POST` or `PATCH`) with a **replayable** body is considered
  *   re-sendable even without [idempotencyHeader]. Callers that require strict RFC 9110 §9.2.2
- *   idempotency should install an idempotency-key plugin or supply a custom [shouldRetry] predicate
+ *   idempotency should install an idempotency-key plugin or supply a custom [retryPredicate]
  *   that rejects non-idempotent methods without a key.
  * - The default retry budget (`maxRetries = 2`, three total sends) may retry a failed automatic
  *   retry; callers wanting at most one retry can configure `maxRetries(1)`.
  *
  * ## Delay precedence and give-up
- * Delays resolve in order: non-null [delay] override → parsed pacing header from
+ * Delays resolve in order: non-null [delayStrategy] override → parsed pacing header from
  * [retryAfterHeaders] (response path only) → [fixedDelay] → exponential backoff
  * (`baseDelay * 2^(attempt - 1)` capped at [maxDelay] with fixed ±10% symmetric jitter). Every
  * chosen delay is clamped to 365 days; if it exceeds [maxWait] or is not strictly shorter than
@@ -80,10 +80,10 @@ public class Retry private constructor(
     retryAfterHeaders: List<HttpHeaderName>,
     /** Predicate deciding whether a response or `IOException` is retryable. */
     @get:JvmSynthetic
-    internal val shouldRetry: RetryPredicate,
+    internal val retryPredicate: RetryPredicate,
     /** Optional caller delay override consulted before pacing headers and backoff. */
     @get:JvmSynthetic
-    internal val delay: RetryDelayStrategy?,
+    internal val delayStrategy: RetryDelayStrategy?,
     /** Request header whose presence makes a body-less non-idempotent request re-sendable. */
     @get:JvmSynthetic
     internal val idempotencyHeader: HttpHeaderName,
@@ -129,8 +129,8 @@ public class Retry private constructor(
         private var maxWait: Duration = defaultMaxWait
         private var fixedDelay: Duration? = null
         private var retryAfterHeaders: List<HttpHeaderName> = defaultRetryAfterHeaders
-        private var shouldRetry: RetryPredicate = DefaultRetryPredicate
-        private var delay: RetryDelayStrategy? = null
+        private var retryPredicate: RetryPredicate = DefaultRetryPredicate
+        private var delayStrategy: RetryDelayStrategy? = null
         private var idempotencyHeader: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
         private var attemptHeader: HttpHeaderName? = null
 
@@ -141,8 +141,8 @@ public class Retry private constructor(
             maxWait = source.maxWait
             fixedDelay = source.fixedDelay
             retryAfterHeaders = ArrayList(source.retryAfterHeaders)
-            shouldRetry = source.shouldRetry
-            delay = source.delay
+            retryPredicate = source.retryPredicate
+            delayStrategy = source.delayStrategy
             idempotencyHeader = source.idempotencyHeader
             attemptHeader = source.attemptHeader
         }
@@ -187,7 +187,7 @@ public class Retry private constructor(
 
         /**
          * Sets an optional flat delay replacing exponential backoff (default `null`). Server pacing
-         * hints and [delay] still take precedence over [fixedDelay]. Passing `Duration.ZERO`
+         * hints and [delayStrategy] still take precedence over [fixedDelay]. Passing `Duration.ZERO`
          * re-sends immediately; negative durations are rejected by [build].
          */
         public fun fixedDelay(value: Duration?): Builder =
@@ -215,7 +215,7 @@ public class Retry private constructor(
          */
         public fun retryPredicate(value: RetryPredicate): Builder =
             apply {
-                shouldRetry = value
+                retryPredicate = value
             }
 
         /**
@@ -227,7 +227,7 @@ public class Retry private constructor(
          */
         public fun delayStrategy(value: RetryDelayStrategy?): Builder =
             apply {
-                delay = value
+                delayStrategy = value
             }
 
         /**
@@ -267,8 +267,8 @@ public class Retry private constructor(
                 maxWait = maxWait,
                 fixedDelay = fixed,
                 retryAfterHeaders = retryAfterHeaders,
-                shouldRetry = shouldRetry,
-                delay = delay,
+                retryPredicate = retryPredicate,
+                delayStrategy = delayStrategy,
                 idempotencyHeader = idempotencyHeader,
                 attemptHeader = attemptHeader,
             )

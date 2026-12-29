@@ -33,7 +33,7 @@ class StatusTest {
     }
 
     @Test
-    fun `fromCode returns a total Status with null statusName for an unknown code`() {
+    fun `fromCode returns a total Status with null name for an unknown code`() {
         // 999 is not in the canonical set: fromCode no longer throws, it surfaces the code.
         val unknown = Status.fromCode(999)
         assertEquals(999, unknown.code)
@@ -65,7 +65,7 @@ class StatusTest {
     }
 
     @Test
-    fun `isSuccess is true for every 2xx status`() {
+    fun `isSuccessful is true for every 2xx status`() {
         for (s in Status.CANONICAL) {
             if (s.code in 200..299) {
                 assertTrue(s.isSuccessful, "$s should be considered successful")
@@ -79,7 +79,7 @@ class StatusTest {
     }
 
     @Test
-    fun `isSuccess is false for non-2xx statuses`() {
+    fun `isSuccessful is false for non-2xx statuses`() {
         assertFalse(Status.CONTINUE.isSuccessful)
         assertFalse(Status.SWITCHING_PROTOCOLS.isSuccessful)
         assertFalse(Status.MOVED_PERMANENTLY.isSuccessful)
@@ -92,7 +92,7 @@ class StatusTest {
     }
 
     @Test
-    fun `isSuccess honours the 2xx range for unknown codes too`() {
+    fun `isSuccessful honours the 2xx range for unknown codes too`() {
         assertTrue(Status.fromCode(299).isSuccessful)
         assertFalse(Status.fromCode(300).isSuccessful)
         assertFalse(Status.fromCode(199).isSuccessful)
@@ -130,7 +130,7 @@ class StatusTest {
     }
 
     @Test
-    fun `canonical constants expose a statusName`() {
+    fun `canonical constants expose a name`() {
         assertEquals("OK", Status.OK.name)
         assertEquals("INTERNAL_SERVER_ERROR", Status.INTERNAL_SERVER_ERROR.name)
     }
@@ -188,7 +188,7 @@ class StatusTest {
     }
 
     @Test
-    fun `200 isSuccess and not isError`() {
+    fun `200 isSuccessful and not isError`() {
         val s = Status.fromCode(200)
         assertTrue(s.isSuccessful)
         assertFalse(s.isError)

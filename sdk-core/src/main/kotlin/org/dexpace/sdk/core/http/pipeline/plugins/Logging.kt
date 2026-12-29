@@ -126,8 +126,9 @@ public class Logging private constructor(
             }
 
         /**
-         * Sets the query parameter names allowed to appear unredacted in logged URLs and
-         * URL-valued headers (unless registered as secrets). Defaults to [UrlRedactor.DEFAULT_ALLOWED].
+         * Sets the query parameter names allowed to appear unredacted in logged URLs, URL-valued
+         * headers, pipeline event payloads (`EVT-6`), and [Tracing] span `url.full` attributes
+         * (`OBS-44`), unless registered as secrets. Defaults to [UrlRedactor.DEFAULT_ALLOWED].
          *
          * Copies [value] defensively so later caller mutations never affect the built plugin.
          */

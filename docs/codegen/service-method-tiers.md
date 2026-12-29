@@ -29,11 +29,11 @@ The seams both tiers dispatch against all ship on `main`:
   body owns consuming and closing it. The built-in `ResponseHandler.discarding()` drains and closes the
   body, and `ResponseHandler.string()` reads it as text. Neither looks at the status.
 - **`ParsedResponse<out T>`** (same package). Pairs a raw `Response` with a `ResponseHandler<T>`
-  and parses lazily, at most once (HTTP-44). `status`, `headers`, `message`, `protocol`, and
+  and parses lazily, at most once (HTTP-44). `status`, `headers`, `reasonPhrase`, `protocol`, and
   `request` read the underlying response without touching the body. `value()` runs the handler on
   first call and memoizes the outcome, success or failure, behind a `ReentrantLock` (HTTP-45). It
   is `Closeable`, so a metadata-only caller can release the body without parsing. Build one with
-  `Response.parsedWith(handler)` or `ParsedResponse.of(response, handler)`.
+  `Response.parseWith(handler)` or `ParsedResponse.of(response, handler)`.
 - **`Response.throwOnError()`** (`ResponseExtensions.kt` in `sdk-core`). For a 4xx/5xx it throws
   the mapped `HttpException`, carrying a buffered copy of the error body (capped at 1 MiB). Every
   other status, including a 1xx and a 3xx that the `Redirect` plugin did not follow, comes back
@@ -48,7 +48,7 @@ The seams both tiers dispatch against all ship on `main`:
   `TypeRef` overloads to do so, and a format-agnostic deserializer throws `SerdeException` for a
   genuinely parametric `TypeRef`.
 - **`jsonSuccessHandler(serde, type)`** (`org.dexpace.sdk.serde.jackson`, file
-  `JsonResponseHandler.kt`). The Jackson module's status-aware JSON handler and the reference
+  `JsonResponseHandlers.kt`). The Jackson module's status-aware JSON handler and the reference
   behaviour for SERDE-27 and SERDE-28. It decodes only a 2xx and maps a 4xx/5xx through
   `throwOnError()`. On any other status it closes the response and throws a `SerdeException` that
   leads with the status and keeps the `ETag`/`Location` context. Generated code does not call it
@@ -148,7 +148,7 @@ internal class ModelServiceImpl(
             options: RequestOptions,
         ): ParsedResponse<Model> {
             val callOptions = withOperationName(options, params.operationName)
-            return sender.send(params.toRequest(baseUrl), callOptions).parsedWith(retrieveHandler)
+            return sender.send(params.toRequest(baseUrl), callOptions).parseWith(retrieveHandler)
         }
     }
 }
@@ -177,7 +177,7 @@ internal fun <T> successOnly(decode: ResponseHandler<T>): ResponseHandler<T> =
         // A 4xx/5xx throws the mapped HttpException, carrying a buffered copy of the error body.
         response.throwOnError()
         val status = response.status
-        if (!status.isSuccess) {
+        if (!status.isSuccessful) {
             // A 1xx, or a 3xx the Redirect plugin did not follow: a status condition, not a decode
             // failure. Capture the context before close() discards the response.
             val message =
@@ -295,7 +295,7 @@ val decoded: Model =
   `HttpException` is a buffered copy, so it stays readable after the response closes. A caller that
   wants a typed error envelope decodes it with
   `HttpException.deserializeBodyOrNull(serde.deserializer, ApiError::class.java)`. Per-operation typed error
-  subclasses (the `HttpException.value` slot described in `docs/http.md`) are out of scope here.
+  subclasses (the `HttpException.payload` slot described in `docs/http.md`) are out of scope here.
 
 - **The JSON rows are codec-neutral; they do not call `jsonSuccessHandler`.** That handler lives in
   `sdk-serde-jackson`, and its parametric overload takes a `JacksonSerde` and a Jackson
@@ -350,12 +350,12 @@ val decoded: Model =
   SDK's "override nothing" value. The pipeline merges defaults with per-call options once at call
   entry (`CALL-1`, `PIPE-48`) and makes them immutable on the `Call` object handed to every hook,
   interceptor, authenticator, and transport (`Retry` honours `maxRetries`, the engine enforces
-  `timeout` and `attemptTimeout`, `Auth` reads `security`, and `Logging`/events read
+  `timeout` and `attemptTimeout`, `Auth` reads `security`, and `Tracing`/events read
   `operationName`).
 
 - **The injected `Sender` is the client's `HttpPipeline`.** Generated services hold a `Sender`,
   and the root client hands them its configured pipeline. Whatever plugins that pipeline is built
-  with (`Redirect`, `Retry`, `Auth`, `Logging`, `Tracing`, `Monitor`, …) apply to every generated call, and
+  with (`Redirect`, `Retry`, `Auth`, `Tracing`, `Logging`, `Monitor`, …) apply to every generated call, and
   the generated code never touches the raw transport.
 
 - **Requests come from `OperationRequest.toRequest(baseUrl)`.** The params class implements
@@ -390,9 +390,9 @@ val decoded: Model =
 ## Runtime references
 
 - `org.dexpace.sdk.core.http.response.ResponseHandler`: the `Response -> T` seam, with the built-in
-  `empty()` and `string()` handlers.
+  `discarding()` and `string()` handlers.
 - `org.dexpace.sdk.core.http.response.ParsedResponse`: lazy, memoized, `Closeable`;
-  `ParsedResponse.of(...)` and `Response.parsedWith(...)` build it.
+  `ParsedResponse.of(...)` and `Response.parseWith(...)` build it.
 - `org.dexpace.sdk.core.http.response.throwOnError`, `deserialize`, and `HttpException.deserializeBodyOrNull`
   (`ResponseExtensions.kt`): error mapping, codec-neutral decoding, and typed error-body decoding.
 - `org.dexpace.sdk.core.serde.Serde` and `TypeRef`: the codec-neutral decoding seam and the

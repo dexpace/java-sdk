@@ -333,7 +333,7 @@ public object ShrinkSurvivalApp {
 
         check(restored.id == JsonField.known(9007199254740993L)) { "Known JsonField did not survive: ${restored.id}" }
         check(restored.label.isRaw) { "Raw JsonField did not survive: ${restored.label}" }
-        check(restored.note.isAbsent) { "Missing JsonField did not survive: ${restored.note}" }
+        check(restored.note.isAbsent) { "Absent JsonField did not survive: ${restored.note}" }
         check(restored.extra["price"] == JsonValue.JsonNumber.of("1e400")) {
             "JsonValue member did not survive: ${restored.extra}"
         }

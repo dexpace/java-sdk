@@ -14,23 +14,23 @@ import java.util.concurrent.ConcurrentHashMap
  * An interned, case-insensitive HTTP header name.
  *
  * Two [HttpHeaderName] instances are considered equal when their [canonicalName]
- * forms match. The original case supplied to [fromString] is preserved in
+ * forms match. The original case supplied to [of] is preserved in
  * [rawName] so it can be used on the wire or in logs, but identity, hashing
  * and equality are driven entirely by the lower-cased form.
  *
- * All instances returned by [fromString] (and by the well-known constants below) are
+ * All instances returned by [of] (and by the well-known constants below) are
  * interned through a process-wide [java.util.concurrent.ConcurrentHashMap], so repeated
  * lookups of the same name return the same instance. The case-preserving form of the
  * first caller to intern a given name "wins"; subsequent lookups with different casing
  * yield the same shared instance.
  *
  * Whitespace is trimmed from the input before interning, and the name is validated: a blank name,
- * or one carrying an interior control character or a non-ASCII byte, is rejected (see [fromString]).
+ * or one carrying an interior control character or a non-ASCII byte, is rejected (see [of]).
  *
  * Designed for Java 8 bytecode compatibility — no APIs newer than Java 8 are used.
  */
 public class HttpHeaderName private constructor(
-    /** The original, case-preserved form of the name as supplied to [fromString]. */
+    /** The original, case-preserved form of the name as supplied to [of]. */
     public val rawName: String,
     /** The lower-cased (US locale) form used for hashing and equality. */
     public val canonicalName: String,
@@ -45,7 +45,7 @@ public class HttpHeaderName private constructor(
 
     public companion object {
         // The intern map MUST be declared (and initialised) before the well-known
-        // constants below, because every constant's initialiser calls `fromString`
+        // constants below, because every constant's initialiser calls `of`
         // which reads `INTERN`. Kotlin emits companion-object initialisers in
         // textual order; placing `INTERN` later would cause an NPE during class
         // init and surface as `ExceptionInInitializerError` / `NoClassDefFoundError`

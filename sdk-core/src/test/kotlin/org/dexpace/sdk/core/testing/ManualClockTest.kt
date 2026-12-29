@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class FixedClockTest {
+class ManualClockTest {
     @Test
     fun `now returns the constructor-supplied instant`() {
         val origin = Instant.parse("2024-01-01T00:00:00Z")

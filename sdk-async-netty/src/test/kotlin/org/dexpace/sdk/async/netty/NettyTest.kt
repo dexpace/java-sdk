@@ -72,7 +72,7 @@ class NettyTest {
     }
 
     @Test
-    fun `sendNettyFuture bridges Sender sendAsync onto Netty promise on promiseExecutor`() {
+    fun `sendNettyFuture bridges Sender sendAsync onto Netty promise on eventExecutor`() {
         val seenWorker = AtomicReference<String?>()
         val sender =
             Sender { request, _ ->

@@ -1389,7 +1389,7 @@ class EngineTest {
     }
 
     @Test
-    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretFilter, Logging, transport on both drivers`() {
+    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretFilter, Tracing, Logging, transport`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
             val withRedirect = runFixedShapeProbe(async, direct, removeRedirect = false)
@@ -1398,15 +1398,19 @@ class EngineTest {
                     "CALL.onRequest",
                     "ATTEMPT.onRequest:hop=0:attempt=1",
                     "Auth:hop=0",
+                    "Tracing.startAttempt:hop=0:attempt=1",
                     "Logging.http.request",
                     "Transport:hop=0",
                     "Logging.http.response",
+                    "Tracing.endAttempt:hop=0:attempt=1",
                     "ATTEMPT.onResponse:hop=0:attempt=1",
                     "ATTEMPT.onRequest:hop=1:attempt=1",
                     "SecretStripped",
+                    "Tracing.startAttempt:hop=1:attempt=1",
                     "Logging.http.request",
                     "Transport:hop=1",
                     "Logging.http.response",
+                    "Tracing.endAttempt:hop=1:attempt=1",
                     "ATTEMPT.onResponse:hop=1:attempt=1",
                     "CALL.onResponse",
                 ),
@@ -1420,14 +1424,57 @@ class EngineTest {
                     "CALL.onRequest",
                     "ATTEMPT.onRequest:hop=0:attempt=1",
                     "Auth:hop=0",
+                    "Tracing.startAttempt:hop=0:attempt=1",
                     "Logging.http.request",
                     "Transport:hop=0",
                     "Logging.http.response",
+                    "Tracing.endAttempt:hop=0:attempt=1",
                     "ATTEMPT.onResponse:hop=0:attempt=1",
                     "CALL.onResponse",
                 ),
                 withoutRedirect,
                 "async=$async fixed shape order with Redirect removed",
+            )
+        }
+    }
+
+    @Test
+    fun `cross-origin redirect strips registered secret query param before Tracing opens attempt span`() {
+        val direct = Executor { it.run() }
+        for (async in listOf(false, true)) {
+            val tracer = RecordingTracer()
+            val transport =
+                FakeHttpTransport(nonBlocking = async)
+                    .enqueueSync { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.FOUND)
+                            .protocol(Protocol.HTTP_1_1)
+                            .headers(
+                                Headers.builder()
+                                    .add(HttpHeaderName.LOCATION, "https://b.example/y?api_key=TOP_SECRET")
+                                    .build(),
+                            )
+                            .build()
+                    }
+                    .enqueueSync { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(direct)
+                    .addSecretQueryParameter("api_key")
+                    .install(Tracing.create(tracer))
+                    .build()
+            val req = Request.builder().method(Method.GET).url(URL("https://a.example/x")).build()
+
+            sendViaDriver(pipeline, req, async).use { assertEquals(Status.OK, it.status) }
+
+            val attemptSpans = tracer.spans.filter { it.initialAttributes.containsKey("http.request.method") }
+            assertEquals(2, attemptSpans.size, "async=$async expected two attempt spans")
+            assertEquals("https://a.example/x", attemptSpans[0].attributes["url.full"])
+            assertEquals(
+                "https://b.example/y",
+                attemptSpans[1].attributes["url.full"],
+                "async=$async secret query param must be stripped by OutboundSecretFilter before Tracing runs",
             )
         }
     }
@@ -1555,6 +1602,7 @@ class EngineTest {
                         .defaultSecurity(SecurityRequirement.of("rec"))
                         .build(),
                 )
+                .install(Tracing.create(timelineTracer(timeline)))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
@@ -1566,6 +1614,43 @@ class EngineTest {
         }
         return builder.build()
     }
+
+    private fun timelineTracer(timeline: MutableList<String>): Tracer =
+        object : Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): org.dexpace.sdk.core.instrumentation.Span {
+                if (!attributes.containsKey("http.request.method")) {
+                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                }
+                val label = "hop=${attributes["hop"]}:attempt=${attributes["attempt"]}"
+                timeline.add("Tracing.startAttempt:$label")
+                return object : org.dexpace.sdk.core.instrumentation.Span {
+                    override val isRecording: Boolean = true
+                    override val traceId: String = "00000000000000000000000000000000"
+                    override val spanId: String = "0000000000000000"
+
+                    override fun setAttribute(
+                        key: String,
+                        value: Any,
+                    ): org.dexpace.sdk.core.instrumentation.Span = this
+
+                    override fun setError(errorType: String): org.dexpace.sdk.core.instrumentation.Span = this
+
+                    override fun makeCurrent(): org.dexpace.sdk.core.instrumentation.TracingScope =
+                        org.dexpace.sdk.core.instrumentation.TracingScope {}
+
+                    override fun end() {
+                        timeline.add("Tracing.endAttempt:$label")
+                    }
+
+                    override fun end(throwable: Throwable) {
+                        timeline.add("Tracing.endAttempt:$label")
+                    }
+                }
+            }
+        }
 
     private fun recordingAuth(timeline: MutableList<String>): Authenticator =
         object : Authenticator {

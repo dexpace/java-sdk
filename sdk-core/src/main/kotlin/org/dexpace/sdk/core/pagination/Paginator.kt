@@ -17,8 +17,8 @@ import java.util.stream.Stream
  * Generic, strategy-driven paginator over a [Sender].
  *
  * A `Paginator` executes [initialRequest] through [sender], delegates response parsing to
- * [strategy], and exposes the result two ways: as a stream of items — [iterateAll] (a lazy
- * `Iterable<T>`) / [streamAll] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
+ * [strategy], and exposes the result two ways: as a stream of items — [items] (a lazy
+ * `Iterable<T>`) / [stream] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
  * [byPage] (an auto-closing [CloseablePages] view), where each [Page] holds the live transport
  * [Response] plus its materialized items and per-page status/headers/request. Pagination state —
  * cursor, page number, link URL — is derived from each response by the strategy; the paginator
@@ -64,7 +64,7 @@ import java.util.stream.Stream
  * via [byPage]. Strategies MUST still read the body synchronously inside `parse(...)` (the body
  * is single-use, so they typically drain it to materialize the page's items) and MUST NOT retain
  * the response or its body past the call. The SDK closes each page's response for you: the item
- * views ([iterateAll]/[streamAll]) eager-close each page after copying its items, and [byPage]
+ * views ([items]/[stream]) eager-close each page after copying its items, and [byPage]
  * returns an auto-closing [CloseablePages] view. The materialized items outlive the response. A
  * response is closed immediately if `parse(...)` throws or returns `null`, so a failing strategy
  * never strands a connection.
@@ -72,7 +72,7 @@ import java.util.stream.Stream
  * ## Thread-safety
  *
  * `Paginator` itself is safe to share — it holds only immutable fields. Each call to
- * [iterateAll] or [streamAll] returns an independent iterator with its own state.
+ * [items] or [stream] returns an independent iterator with its own state.
  * Concurrent iteration on a single iterator is unsafe; the iterator is intended for use
  * by one thread at a time.
  *

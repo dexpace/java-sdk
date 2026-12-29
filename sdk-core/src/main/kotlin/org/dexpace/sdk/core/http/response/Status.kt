@@ -15,13 +15,13 @@ package org.dexpace.sdk.core.http.response
  * without throwing or losing the wire value.
  *
  * Canonical codes recognized by the SDK are exposed as named constants in the companion object
- * (e.g. [OK], [NOT_FOUND]); each carries a human-readable [statusName]. Any other code is
- * represented by a [Status] with that [code] and a `null` [statusName].
+ * (e.g. [OK], [NOT_FOUND]); each carries a human-readable [name]. Any other code is
+ * represented by a [Status] with that [code] and a `null` [name].
  *
  * Two [Status] values are equal when their [code]s are equal, so `Status.fromCode(200) == Status.OK`.
  *
  * @property code Numeric status code as it appears on the wire.
- * @property statusName Human-readable name for canonical codes, or `null` for unrecognized codes.
+ * @property name Human-readable name for canonical codes, or `null` for unrecognized codes.
  */
 @Suppress("unused")
 public class Status private constructor(
@@ -185,6 +185,7 @@ public class Status private constructor(
         // Non-standard status codes (e.g., Apache)
         @JvmField public val THIS_IS_FINE: Status = Status(218, "THIS_IS_FINE") // Used by some Apache modules
 
+        // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
         /**
          * The canonical [Status] constants recognized by the SDK, in declaration order.
          * Unrecognized codes produced by [fromCode] are **not** in this list.
@@ -215,7 +216,7 @@ public class Status private constructor(
         /**
          * Returns a [Status] for [code]. This function is **total**: it returns the canonical
          * constant when [code] is recognized, otherwise a new [Status] carrying [code] with a
-         * `null` [statusName]. It never throws, so transports can faithfully surface
+         * `null` [name]. It never throws, so transports can faithfully surface
          * vendor-specific codes.
          */
         @JvmStatic

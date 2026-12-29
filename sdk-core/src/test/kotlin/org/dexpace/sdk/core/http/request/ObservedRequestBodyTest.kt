@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  * Unit and concurrency tests for [ObservedRequestBody] (SD-63, BODY-17, BODY-18..21, XCUT-11,
  * #254, #341).
  */
-class LoggableRequestBodyTest {
+class ObservedRequestBodyTest {
     @BeforeTest
     fun installProvider() {
         Io.installProvider(OkioIoProvider)

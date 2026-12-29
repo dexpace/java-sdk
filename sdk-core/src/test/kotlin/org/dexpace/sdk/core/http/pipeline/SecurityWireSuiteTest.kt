@@ -730,10 +730,10 @@ class SecurityWireSuiteTest {
             }
         }
 
-    // ---- trustOrigin keeps Cookie & Proxy-Authorization while Redirect strips Authorization ---
+    // ---- addTrustedOrigin keeps Cookie & Proxy-Authorization while Redirect strips Authorization ---
 
     @Test
-    fun `trustOrigin keeps Cookie and Proxy-Authorization on wire while Redirect strips caller Authorization`() {
+    fun `addTrustedOrigin keeps Cookie and Proxy-Authorization on wire while Redirect strips caller Authorization`() {
         runBothDrivers { async ->
             startHttpsServer().use { serverA ->
                 startHttpsServer().use { serverB ->
@@ -1035,7 +1035,7 @@ class SecurityWireSuiteTest {
     }
 
     @Test
-    fun `plugin calling trustOrigin during install fails build and late call on retained scope fails`() {
+    fun `plugin calling addTrustedOrigin during install fails build and late call on retained scope fails`() {
         val captured = AtomicReference<HttpPipeline.Builder?>()
         val failingPlugin =
             object : HttpPlugin {

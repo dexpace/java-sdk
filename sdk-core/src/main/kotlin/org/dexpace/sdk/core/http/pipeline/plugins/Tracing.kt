@@ -15,10 +15,18 @@ import org.dexpace.sdk.core.instrumentation.Tracer
 /**
  * Built-in distributed tracing plugin for [HttpPipeline] (SD-62, OBS-20, OBS-30, OBS-34, OBS-44).
  *
- * Opens one call span around the whole call (on the thread that calls `send` or `sendAsync`, so
- * the span current there is its parent) and one child span per transport attempt, recording
+ * Opens one call span around the whole call and one child span per transport attempt, recording
  * semantic HTTP attributes with URL redaction governed by the pipeline's secret registry and
- * allow-list.
+ * [Logging.Builder.allowedQueryParameterNames] (defaulting to
+ * [org.dexpace.sdk.core.instrumentation.UrlRedactor.DEFAULT_ALLOWED] when [Logging] is absent).
+ *
+ * The call span starts on the thread that calls `send` or `sendAsync`, so the span current there
+ * is its parent, and it ends once on every exit. A call cancelled in its executor's queue ends its
+ * span when the executor reaches it; an executor that drops the call instead, as `shutdownNow`
+ * does, leaves the span open.
+ *
+ * In hooks, and on the thread that runs the transport, the current span is the call span, not the
+ * attempt span, so a `traceparent` injected there names the call span.
  *
  * When [Logging] is also installed, `Tracing` wraps it so structured request, response, and failure
  * log events correlate with the active attempt span's MDC context (`trace.id`, `span.id`).
@@ -44,7 +52,7 @@ public class Tracing private constructor(
      */
     public fun newBuilder(): Builder = Builder.from(this)
 
-    override fun toString(): String = "Tracing(tracer=${tracer.javaClass.simpleName})"
+    override fun toString(): String = "Tracing(tracer=configured)"
 
     /**
      * Mutable builder for [Tracing]. Obtain via [Tracing.builder] or [Tracing.newBuilder].
@@ -57,6 +65,14 @@ public class Tracing private constructor(
         /**
          * Sets the [Tracer] used to open one call span per call and one child span per transport
          * attempt.
+         *
+         * The call span starts on the thread that calls `send` or `sendAsync`, so the span current
+         * there is its parent, and it ends once on every exit. A call cancelled in its executor's
+         * queue ends its span when the executor reaches it; an executor that drops the call instead,
+         * as `shutdownNow` does, leaves the span open.
+         *
+         * In hooks, and on the thread that runs the transport, the current span is the call span,
+         * not the attempt span, so a `traceparent` injected there names the call span.
          */
         public fun tracer(value: Tracer): Builder = apply { tracer = value }
 
@@ -75,7 +91,7 @@ public class Tracing private constructor(
             return Tracing(configured)
         }
 
-        override fun toString(): String = "Tracing.Builder(tracer=${tracer?.javaClass?.simpleName ?: "none"})"
+        override fun toString(): String = "Tracing.Builder(tracer=${if (tracer != null) "configured" else "none"})"
 
         internal companion object {
             @JvmSynthetic

@@ -26,7 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-class SecretCheckTest {
+class OutboundSecretFilterTest {
     private val xApiKey = HttpHeaderName.of("X-Api-Key")
 
     @Test

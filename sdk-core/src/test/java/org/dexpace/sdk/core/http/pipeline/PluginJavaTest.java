@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,16 +17,19 @@ import java.util.Collections;
 import java.util.Set;
 import org.dexpace.sdk.core.client.HttpTransport;
 import org.dexpace.sdk.core.http.common.Protocol;
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing;
 import org.dexpace.sdk.core.http.request.Method;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 import org.dexpace.sdk.core.http.response.Status;
+import org.dexpace.sdk.core.instrumentation.Span;
+import org.dexpace.sdk.core.instrumentation.Tracer;
 import org.junit.jupiter.api.Test;
 
 /**
  * Verifies Java 8 ergonomics for {@link HttpPlugin} (PLUG-13, PLUG-14): a minimal Java implementer
  * overrides only {@link HttpPlugin#getId()} and {@link HttpPlugin#install(HttpPipeline.Builder)},
- * inheriting Java 8 default methods for {@code version}, {@code requires}, and {@code minSdkVersion}.
+ * inheriting Java 8 default methods for {@code version}, {@code requiredPlugins}, and {@code minSdkVersion}.
  */
 final class PluginJavaTest {
     private static final String X_TRACE = "X-Trace";
@@ -110,5 +114,27 @@ final class PluginJavaTest {
         assertThrows(
                 IllegalStateException.class,
                 () -> HttpPipeline.builder(transport).install(new DependentJavaPlugin()).build());
+    }
+
+    @Test
+    void tracingWithJavaLambdaProducesDeterministicToStringAndDescribe() {
+        Tracer lambdaTracer = (name, attrs) -> Span.NOOP;
+        assertTrue(lambdaTracer.getClass().getName().contains("$$Lambda"), lambdaTracer.getClass().getName());
+
+        Tracing.Builder builder = Tracing.builder().tracer(lambdaTracer);
+        Tracing tracing = builder.build();
+        assertEquals("Tracing.Builder(tracer=configured)", builder.toString());
+        assertEquals("Tracing(tracer=configured)", tracing.toString());
+
+        HttpTransport transport =
+                (req, call) ->
+                        Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .build();
+        String described = HttpPipeline.builder(transport).install(tracing).build().describe();
+        assertTrue(described.contains("Tracing: tracer=configured"), described);
+        assertFalse(described.contains("$$Lambda"), described);
     }
 }

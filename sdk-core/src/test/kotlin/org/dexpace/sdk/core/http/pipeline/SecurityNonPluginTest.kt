@@ -353,7 +353,7 @@ class SecurityNonPluginTest {
     }
 
     @Test
-    fun `install scope blocks trustOrigin during install and blocks all calls from another thread after close`() {
+    fun `install scope blocks addTrustedOrigin during install and blocks all calls from another thread after close`() {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val capturedScope = AtomicReference<HttpPipeline.Builder?>()
         val duringInstallError = AtomicReference<Throwable?>()

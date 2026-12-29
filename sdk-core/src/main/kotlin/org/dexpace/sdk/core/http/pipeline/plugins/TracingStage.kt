@@ -10,10 +10,15 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
+import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.CallSpanLifecycle
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
+import org.dexpace.sdk.core.http.pipeline.Stage
+import org.dexpace.sdk.core.http.pipeline.asNullable
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.Span
@@ -40,9 +45,9 @@ internal class TracingCallSpanLifecycle(
     override fun start(
         call: Call,
         request: Request,
-    ): Span {
+    ): Span? {
         val name = call.options.operationName ?: "HTTP ${request.method.name}"
-        return tracer.startSpan(name, emptyMap())
+        return asNullable(tracer.startSpan(name, emptyMap()))
     }
 
     override fun finish(
@@ -66,12 +71,12 @@ internal class TracingCallSpanLifecycle(
  * Runtime slot stage installed by [Tracing] (SD-62, OBS-20, OBS-30, OBS-34, OBS-44).
  *
  * Wraps the inner [Logging] slot (when installed) and the transport so each attempt has a child
- * span that downstream structured logging can correlate via [Call.activeAttemptSpan].
+ * span that downstream structured logging can correlate via [ATTEMPT_TRACE_CONTEXT_KEY].
  */
 internal class TracingStage(
     private val tracer: Tracer,
 ) : SlotStage {
-    override val description: String = "tracer=${tracer.javaClass.simpleName}"
+    override val description: String = "tracer=configured"
 
     override fun isActiveFor(
         call: Call,
@@ -87,26 +92,40 @@ internal class TracingStage(
     ): Response {
         val plan = call.requirePlan()
         val secretQueryParams = call.effectiveSecretQueryParamNames()
-        val redactedUrl =
-            UrlRedactor.redactPreNormalized(request.url, plan.allowedQueryParameterNames, secretQueryParams)
-        val span = startAttemptSpan(tracer, request, call, redactedUrl)
+        val redactedUrl = EventRedactor.redactUrl(call, request.url, secretQueryParams)
+        // A Java tracer may return null where Span is declared non-null: such a call has no attempt span.
+        val span =
+            asNullable(startAttemptSpan(tracer, request, call, redactedUrl))
+                ?: return call.descend(nextStage, request, chainAttributes)
+        val nextAttributes =
+            if (hasLoggingDownstream(plan, nextStage)) {
+                ChainAttributes(
+                    ATTEMPT_TRACE_CONTEXT_KEY,
+                    AttemptTraceContext(
+                        span = span,
+                        redactedUrl = redactedUrl,
+                        allowedQueryParameterNames = plan.allowedQueryParameterNames,
+                        secretQueryParamNames = secretQueryParams,
+                    ),
+                    chainAttributes,
+                )
+            } else {
+                chainAttributes
+            }
         var spanEnded = false
         var received: Response? = null
-        call.activeAttemptSpan = span
         try {
-            val response = call.descend(nextStage, request, chainAttributes)
+            val response = call.descend(nextStage, request, nextAttributes)
             received = response
-            span.setAttribute("http.response.status_code", response.status.code)
             val statusCode = response.status.code
+            span.setAttribute("http.response.status_code", statusCode)
             if (statusCode >= HTTP_ERROR_STATUS_THRESHOLD) {
                 span.setError(statusCode.toString())
             }
-            call.activeAttemptSpan = null
             spanEnded = true
             span.end()
             return response
         } catch (t: Throwable) {
-            call.activeAttemptSpan = null
             val toThrow = closeSuppressing(received, t)
             if (!spanEnded) {
                 span.setError(errorTypeOf(toThrow))
@@ -115,6 +134,14 @@ internal class TracingStage(
             throw toThrow
         }
     }
+}
+
+private fun hasLoggingDownstream(
+    plan: CallPlan,
+    nextStage: Int,
+): Boolean {
+    val stage = plan.stages.getOrNull(nextStage)
+    return stage is Stage.SlotDescriptor && stage.kind == SlotKind.LOGGING
 }
 
 private fun startAttemptSpan(

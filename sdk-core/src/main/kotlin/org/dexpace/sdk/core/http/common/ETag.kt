@@ -15,7 +15,7 @@ package org.dexpace.sdk.core.http.common
  * - **Weak**: `W/"opaque"` — produced by [weak]; matches semantically-equivalent entities.
  * - **Any**: `*` — the [ANY] singleton; matches any entity.
  *
- * The opaque value is exposed unquoted via [opaque]; the raw header form is exposed via
+ * The opaque value is exposed unquoted via [opaqueTag]; the raw header form is exposed via
  * [toHeaderValue]. Round-trips with [parse] preserve the textual form exactly.
  *
  * A plain immutable final class (not a `value class`): the factories and accessors are

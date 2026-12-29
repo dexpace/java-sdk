@@ -227,13 +227,13 @@ class JacksonSerdeTest {
         val tracker = TrackingInputStream(java.io.ByteArrayInputStream(json.toByteArray()))
         val dto: Inner = serde.deserializer.deserialize(tracker, Inner::class.java)
         assertEquals(Inner("s", 5), dto)
-        assertEquals(0, tracker.closeCount, "from(plain mapper) must not close the caller InputStream")
+        assertEquals(0, tracker.closeCount, "create(plain mapper) must not close the caller InputStream")
     }
 
     @Test
-    fun `deserializeAs InputStream TypeReference leaves the caller stream open on a from-mapper serde`() {
+    fun `deserialize InputStream TypeReference leaves the caller stream open on a create-mapper serde`() {
         // The deserialize(InputStream, TypeReference) overload drives a per-call parser with
-        // AUTO_CLOSE_SOURCE disabled, so even a from(plain mapper) serde (whose copy inherits
+        // AUTO_CLOSE_SOURCE disabled, so even a create(plain mapper) serde (whose copy inherits
         // AUTO_CLOSE_SOURCE=true) must read to EOF and leave the caller's stream open.
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val json = """{"tag":"s","score":5}"""
@@ -433,7 +433,7 @@ class JacksonSerdeTest {
     }
 
     @Test
-    fun `deserializeAs with malformed JSON surfaces SerdeException across all overloads`() {
+    fun `deserialize with malformed JSON surfaces SerdeException across all overloads`() {
         val serde = JacksonSerde.withDefaults()
         val ref = object : TypeReference<Inner>() {}
         assertFailsWith<DeserializationException> { serde.deserialize("""{bad""", ref) }

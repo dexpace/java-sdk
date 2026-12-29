@@ -48,7 +48,7 @@ import java.io.IOException
  * non-consuming preview suitable for log lines. The snapshot uses
  * [org.dexpace.sdk.core.io.BufferedSource.peek] so the primary read path is undisturbed.
  *
- * [value] is a slot for a deserialized error payload (e.g. a parsed JSON error object). It is
+ * [payload] is a slot for a deserialized error payload (e.g. a parsed JSON error object). It is
  * `null` here; the generated service layer is expected to populate it on a per-operation typed
  * subclass once it has deserialized [body].
  *
@@ -62,7 +62,7 @@ import java.io.IOException
  * @property status Parsed HTTP status from the originating response.
  * @property headers Response headers as received on the wire.
  * @property body Lazy response body, or `null` when the response carries no payload.
- * @property value Optional deserialized payload describing the error, or `null` when none was
+ * @property payload Optional deserialized payload describing the error, or `null` when none was
  *   parsed. Reserved for the generated layer to stamp a typed error object.
  * @property isRetryable Whether the exception represents a retryable condition. Derived once at
  *   construction from [RetryClassifier.isRetryable] over [status]'s code, so it always mirrors the

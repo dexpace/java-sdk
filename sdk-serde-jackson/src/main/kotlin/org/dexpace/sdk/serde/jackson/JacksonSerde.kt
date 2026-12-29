@@ -29,7 +29,7 @@ import java.io.OutputStream
  * delegate to a single [ObjectMapper], so the SDK's request and response pipelines can pull
  * one injection point and round-trip values without library types leaking past the seam.
  *
- * The mapper itself is constructed via [JacksonObjectMappers.defaultObjectMapper] (which sets
+ * The mapper itself is constructed via [JacksonObjectMappers.createDefault] (which sets
  * the SDK-correct defaults — see that file's KDoc) when callers use [withDefaults]; consumers
  * with bespoke serialization needs can pass their own pre-configured [ObjectMapper] instead.
  *
@@ -39,7 +39,7 @@ import java.io.OutputStream
  * (`List<MyDto>`, `Map<String, OtherDto>`, ...). The [Deserializer.deserialize] overloads inherited
  * from `sdk-core` carry an explicit `Class<T>` token (and a reified extension that forwards it), so
  * **non-parametric** targets materialize as their real type with no unchecked cast. For
- * **parametric** targets a raw `Class` is insufficient — use the [deserializeAs] family below
+ * **parametric** targets a raw `Class` is insufficient — use the [deserialize] family below
  * (which accepts a [TypeReference]).
  *
  * ## Thread-safety

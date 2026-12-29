@@ -29,7 +29,7 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `atWarning returns enabled event when WARN is enabled and NOOP otherwise`() {
+    fun `atWarn returns enabled event when WARN is enabled and NOOP otherwise`() {
         val fake = RecordingSlf4jLogger(threshold = Level.WARN)
         val logger = ClientLogger.forTesting(fake)
         assertNotSame(LoggingEvent.NOOP, logger.atWarn())
@@ -49,7 +49,7 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `atVerbose returns enabled event when DEBUG is enabled and NOOP otherwise`() {
+    fun `atDebug returns enabled event when DEBUG is enabled and NOOP otherwise`() {
         val fake = RecordingSlf4jLogger(threshold = Level.DEBUG)
         val logger = ClientLogger.forTesting(fake)
         assertNotSame(LoggingEvent.NOOP, logger.atDebug())
@@ -59,7 +59,7 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `canLog reflects underlying SLF4J threshold for each level`() {
+    fun `isEnabled reflects underlying SLF4J threshold for each level`() {
         val fake = RecordingSlf4jLogger(threshold = Level.INFO)
         val logger = ClientLogger.forTesting(fake)
 

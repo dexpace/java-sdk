@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.recordAbortPhaseIfUnset
 import org.dexpace.sdk.core.client.resolveAbortPhase
+import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
 import org.dexpace.sdk.core.http.pipeline.events.CallCancelled
@@ -152,7 +153,7 @@ internal fun emitAttemptFinished(
                 if (response != null) {
                     EventRedactor.redactHeaders(call, response.headers)
                 } else {
-                    EventRedactor.emptyHeaders
+                    Headers.EMPTY
                 },
             errorType = error?.javaClass?.name,
             timeToHeadersNanos = timeToHeadersNanos,

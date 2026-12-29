@@ -405,6 +405,39 @@ class HttpExceptionFactoryTest {
         val expectedRetryable: Boolean,
     )
 
+    @Test
+    fun `all HttpException subclasses accept named payload parameter`() {
+        val r400 = response(Status.BAD_REQUEST)
+        val r500 = response(Status.INTERNAL_SERVER_ERROR)
+        val samples: List<HttpException> =
+            listOf(
+                BadRequestException(r400, payload = "bad"),
+                UnauthorizedException(response(Status.UNAUTHORIZED), payload = "unauth"),
+                ForbiddenException(response(Status.FORBIDDEN), payload = "forbid"),
+                NotFoundException(response(Status.NOT_FOUND), payload = "missing"),
+                MethodNotAllowedException(response(Status.METHOD_NOT_ALLOWED), payload = "method"),
+                RequestTimeoutException(response(Status.REQUEST_TIMEOUT), payload = "timeout"),
+                ConflictException(response(Status.CONFLICT), payload = "conflict"),
+                GoneException(response(Status.GONE), payload = "gone"),
+                PayloadTooLargeException(response(Status.PAYLOAD_TOO_LARGE), payload = "large"),
+                UnsupportedMediaTypeException(response(Status.UNSUPPORTED_MEDIA_TYPE), payload = "media"),
+                UnprocessableEntityException(response(Status.UNPROCESSABLE_ENTITY), payload = "entity"),
+                TooManyRequestsException(response(Status.TOO_MANY_REQUESTS), payload = "rate"),
+                ClientErrorException(response(Status.IM_A_TEAPOT), payload = "client"),
+                InternalServerErrorException(r500, payload = "ise"),
+                BadGatewayException(response(Status.BAD_GATEWAY), payload = "gw"),
+                ServiceUnavailableException(response(Status.SERVICE_UNAVAILABLE), payload = "unavail"),
+                GatewayTimeoutException(response(Status.GATEWAY_TIMEOUT), payload = "gwto"),
+                ServerErrorException(response(Status.NOT_IMPLEMENTED), payload = "server"),
+            )
+        assertEquals(18, samples.size)
+        for (ex in samples) {
+            assertNotNull(ex.payload, "${ex.javaClass.simpleName}.payload must carry named payload argument")
+        }
+        assertEquals("bad", samples.first().payload)
+        assertEquals("server", samples.last().payload)
+    }
+
     private val canonicalStatusCases: List<DispatchCase> =
         listOf(
             DispatchCase(Status.BAD_REQUEST, BadRequestException::class.java, false),

@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 class HttpHeaderNameTest {
     @Test
-    fun `fromString returns the same interned instance regardless of casing`() {
+    fun `of returns the same interned instance regardless of casing`() {
         val a = HttpHeaderName.of("Set-Cookie")
         val b = HttpHeaderName.of("set-cookie")
         val c = HttpHeaderName.of("SET-COOKIE")
@@ -73,7 +73,7 @@ class HttpHeaderNameTest {
     }
 
     @Test
-    fun `well-known constants are identity-equal to fromString lookups`() {
+    fun `well-known constants are identity-equal to of lookups`() {
         assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.of("Authorization"))
         assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.of("authorization"))
         assertSame(HttpHeaderName.CONTENT_TYPE, HttpHeaderName.of("Content-Type"))
@@ -89,14 +89,14 @@ class HttpHeaderNameTest {
     }
 
     @Test
-    fun `fromString rejects a blank name`() {
+    fun `of rejects a blank name`() {
         // An empty or all-whitespace name has no canonical form and is not a valid field-name.
         assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("") }
         assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("   ") }
     }
 
     @Test
-    fun `fromString rejects a name with an interior control character`() {
+    fun `of rejects a name with an interior control character`() {
         // The typed API shares Headers.Builder's name validation, so a control-character name
         // cannot be interned and reach a transport as a header-splitting vector. Surrounding
         // whitespace is trimmed (see the trimming test); only interior control bytes are rejected.
@@ -111,7 +111,7 @@ class HttpHeaderNameTest {
     }
 
     @Test
-    fun `fromString rejects a name with a non-ASCII byte`() {
+    fun `of rejects a name with a non-ASCII byte`() {
         // The typed API shares Headers.Builder's tightened validation: RFC 7230 field-names are
         // ASCII and no reference transport can encode a non-ASCII name, so it is refused at
         // construction rather than accepted at the model layer and dropped mid-dispatch.
@@ -120,7 +120,7 @@ class HttpHeaderNameTest {
     }
 
     @Test
-    fun `concurrent fromString calls converge on a single interned instance`() {
+    fun `concurrent of calls converge on a single interned instance`() {
         // Pick a name not used by any well-known constant or other test so this race
         // is genuinely the first interning of the key.
         val name = "X-Concurrent-Intern-Race-Probe-${System.nanoTime()}"

@@ -120,14 +120,14 @@ class InstallScopeTest {
     }
 
     @Test
-    fun `secretQueryParameter rejects a blank name inside install as on the application builder`() {
-        // PLUG-17: the install scope's secretQueryParameter works as the application builder's,
+    fun `addSecretQueryParameter rejects a blank name inside install as on the application builder`() {
+        // PLUG-17: the install scope's addSecretQueryParameter works as the application builder's,
         // so the blank name it rejects there fails the build when a plugin registers it.
         val appFailure =
             assertFailsWith<IllegalArgumentException> {
                 HttpPipeline.builder(FakeHttpTransport()).addSecretQueryParameter(" ")
             }
-        assertEquals("secretQueryParameter name must not be blank", appFailure.message)
+        assertEquals("addSecretQueryParameter name must not be blank", appFailure.message)
 
         val plugin =
             object : HttpPlugin {
@@ -141,7 +141,7 @@ class InstallScopeTest {
             assertFailsWith<IllegalArgumentException> {
                 HttpPipeline.builder(FakeHttpTransport()).install(plugin).build()
             }
-        assertEquals("secretQueryParameter name must not be blank", scopeFailure.message)
+        assertEquals("addSecretQueryParameter name must not be blank", scopeFailure.message)
     }
 
     @Test

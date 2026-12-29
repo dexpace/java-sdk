@@ -155,7 +155,7 @@ internal suspend fun Call.descend(
                     return stage.stage.execute(this, req, chainAttributes, idx + 1)
                 }
             }
-            Stage.SecretCheckStage -> {
+            Stage.OutboundSecretFilterStage -> {
                 req = OutboundSecretFilter.check(req, this, activePlan)
                 idx += 1
             }

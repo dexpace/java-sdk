@@ -31,8 +31,8 @@ private const val DROPPED_HEADER_SENDS: Int = 2
  * [factories] against [server]: attaches a recording SLF4J logger named [loggerName], sends two
  * requests carrying a model-valid non-token header that native clients reject and drop, confirms
  * the dropped header is absent on the wire while a valid pass-through header is preserved, and
- * asserts the recorded SLF4J levels for [eventName] match each mode's contract (`PER_OCCURRENCE`
- * -> WARN/WARN, `ONCE_PER_HEADER` -> WARN/DEBUG, `VERBOSE_ONLY` -> DEBUG/DEBUG).
+ * asserts the recorded SLF4J levels for [eventName] match each mode's contract (`WARN_ALWAYS`
+ * -> WARN/WARN, `WARN_ONCE_PER_HEADER` -> WARN/DEBUG, `DEBUG_ONLY` -> DEBUG/DEBUG).
  */
 public fun assertDroppedHeaderLoggingModes(
     server: MockWebServer,

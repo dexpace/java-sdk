@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
  * attempts are not preempted. Every behavioural assertion runs through both the blocking (`send`)
  * and asynchronous (`sendAsync`) drivers.
  */
-class ThrowOnHttpErrorTest {
+class HttpErrorMappingTest {
     @BeforeTest
     fun installIo() {
         Io.installProvider(OkioIoProvider)

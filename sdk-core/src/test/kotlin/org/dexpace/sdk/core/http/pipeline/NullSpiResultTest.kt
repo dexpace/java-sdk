@@ -206,4 +206,59 @@ class NullSpiResultTest {
         )
         assertEquals(0, sends.get())
     }
+
+    private fun nullReturningTracer(): org.dexpace.sdk.core.instrumentation.Tracer =
+        object : org.dexpace.sdk.core.instrumentation.Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): org.dexpace.sdk.core.instrumentation.Span = javaNull()
+        }
+
+    @Test
+    fun `a Java tracer returning null completes a 200 call without NPE`() {
+        val sends = AtomicInteger()
+        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { TestExecutors.okResponse(req) } }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(org.dexpace.sdk.core.http.pipeline.plugins.Tracing.create(nullReturningTracer()))
+                .install(
+                    org.dexpace.sdk.core.http.pipeline.plugins.Logging.builder()
+                        .level(org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel.HEADERS)
+                        .logger(
+                            org.dexpace.sdk.core.instrumentation.ClientLogger.forTesting(
+                                org.dexpace.sdk.core.testing.RecordingSlf4jLogger(),
+                            ),
+                        )
+                        .build(),
+                )
+                .executor(direct)
+                .build()
+
+        pipeline.send(get).use { assertEquals(200, it.status.code) }
+        pipeline.sendAsync(get).get(5, TimeUnit.SECONDS).use { assertEquals(200, it.status.code) }
+        assertEquals(2, sends.get(), "one send each for sync and async")
+    }
+
+    @Test
+    fun `a Java tracer returning null preserves retries when attempt 1 fails and attempt 2 returns 200`() {
+        val sends = AtomicInteger()
+        val transport =
+            HttpTransport { req, _ ->
+                if (sends.incrementAndGet() % 2 == 1) {
+                    throw IOException("transient failure")
+                }
+                TestExecutors.okResponse(req)
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(noWaitRetry(1))
+                .install(org.dexpace.sdk.core.http.pipeline.plugins.Tracing.create(nullReturningTracer()))
+                .executor(direct)
+                .build()
+
+        pipeline.send(get).use { assertEquals(200, it.status.code) }
+        pipeline.sendAsync(get).get(5, TimeUnit.SECONDS).use { assertEquals(200, it.status.code) }
+        assertEquals(4, sends.get(), "two sends each for sync and async (fail once then 200)")
+    }
 }

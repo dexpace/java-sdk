@@ -485,9 +485,18 @@ class RedactedToStringTest {
             org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder()
                 .headerName(HttpHeaderName.of("X-Api-Key"))
                 .addToken(PLANTED_API_KEY)
+        val secretTracer =
+            object : org.dexpace.sdk.core.instrumentation.Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.Span.NOOP
+
+                override fun toString(): String = "SecretTracer($PLANTED_API_KEY)"
+            }
         val tracingBuilder =
             org.dexpace.sdk.core.http.pipeline.plugins.Tracing.builder()
-                .tracer(org.dexpace.sdk.core.instrumentation.NoopTracer)
+                .tracer(secretTracer)
         assertTrue(
             idempotencyBuilder.toString().startsWith("Idempotency.Builder("),
             "Idempotency.Builder must override toString(): $idempotencyBuilder",

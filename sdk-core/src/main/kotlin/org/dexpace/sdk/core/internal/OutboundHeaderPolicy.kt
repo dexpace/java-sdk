@@ -43,7 +43,7 @@ public class OutboundHeaderPolicy(
     private val restrictedNamesLower: Set<String> =
         restrictedNames.mapTo(HashSet(restrictedNames.size)) { it.lowercase(Locale.US) }
 
-    // Header names already WARN-logged under ONCE_PER_HEADER, keyed by lower-cased name so a re-set
+    // Header names already WARN-logged under WARN_ONCE_PER_HEADER, keyed by lower-cased name so a re-set
     // of the same header (any casing) warns at most once per transport. Thread-safe: an async
     // transport adapts requests on many threads. Capacity is reserved atomically via
     // `warnedDroppedHeaderCount` so concurrent bursts never overshoot MAX_WARNED_DROPPED_HEADERS
@@ -118,7 +118,7 @@ public class OutboundHeaderPolicy(
                 try {
                     addHeader(rawName, value)
                 } catch (e: IllegalArgumentException) {
-                    // Ask only when WARN can log: under ONCE_PER_HEADER the answer spends the name's
+                    // Ask only when WARN can log: under WARN_ONCE_PER_HEADER the answer spends the name's
                     // one warning, which a disabled WARN would waste.
                     val warn = logger.isEnabled(LogLevel.WARN) && shouldWarnForDroppedHeader(rawName)
                     val event = if (warn) logger.atWarn() else logger.atDebug()

@@ -1181,13 +1181,13 @@ class ProxyOptionsTest {
                 .username("alice")
                 .password("secret")
                 .challengeHandler(handler)
-                .isBypassAllHosts(false)
+                .bypassAllHosts(false)
                 .build()
 
         val derived =
             original.newBuilder()
                 .type(ProxyOptions.Type.HTTP)
-                .isBypassAllHosts(true)
+                .bypassAllHosts(true)
                 .build()
 
         assertEquals(ProxyOptions.Type.SOCKS5, original.type)
@@ -1214,7 +1214,7 @@ class ProxyOptionsTest {
                 .username("alice")
                 .password("secret")
                 .challengeHandler(handler)
-                .isBypassAllHosts(true)
+                .bypassAllHosts(true)
                 .build()
 
         val derived = original.newBuilder().build()
@@ -1302,7 +1302,7 @@ class ProxyOptionsTest {
             .username(username)
             .password(password)
             .challengeHandler(challengeHandler)
-            .isBypassAllHosts(isBypassAllHosts)
+            .bypassAllHosts(isBypassAllHosts)
             .build()
 
     // ----- Stub ChallengeHandler for tests -----

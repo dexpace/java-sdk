@@ -41,7 +41,7 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * `contentLength()`:
  *
  *  - **Eager path (`0 ≤ contentLength ≤ 64 KiB`)** — drain the body, before dispatch, into an
- *    in-memory copy of exactly its declared length and hand that to `JdkRequestBodyAdapter.ofByteArray`,
+ *    in-memory copy of exactly its declared length and hand that to `BodyPublishers.ofByteArray`,
  *    which replays the copy on every subscription. The JDK reads the array deterministically; no
  *    extra threads, no piped-stream coordination. A body that writes more or fewer bytes than it
  *    declared fails here with an [IOException], so the copy never exceeds 64 KiB and a mis-framed
@@ -52,13 +52,13 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *    publisher anyway and small bodies do not benefit from streaming.
  *
  *  - **Streaming path (`contentLength > 64 KiB` or `-1L` (unknown))** — return a
- *    `JdkRequestBodyAdapter.ofInputStream` whose supplier creates a [PipedOutputStream] /
+ *    `BodyPublishers.ofInputStream` whose supplier creates a [PipedOutputStream] /
  *    [PipedInputStream] pair and a writer task for the subscription: a daemon writer thread drains
  *    `body.writeTo(...)` into the OutputStream while the publisher reads from the InputStream, on
  *    another thread of the same pool, so the body is never buffered whole. A replayable body gets a
  *    fresh pipe and writer on every subscription; a one-shot body only on the first (see
  *    "Per-subscription pipes and one-shot bodies" below). A known length is declared to the JDK
- *    (`JdkRequestBodyAdapter.fromPublisher(publisher, length)`) so the request is framed with
+ *    (`BodyPublishers.fromPublisher(publisher, length)`) so the request is framed with
  *    `Content-Length`; only an unknown length is sent chunked (HTTP/1.1).
  *
  * The 64 KiB threshold is this transport's choice of the small fixed bound TRANSPORT-18 allows;
@@ -341,7 +341,7 @@ internal object JdkRequestBodyAdapter {
         (request.bodyPublisher().orElse(null) as? StreamingPublisher)?.lastReadNanos()
 
     /**
-     * `JdkRequestBodyAdapter.ofInputStream` over [open] with a declared [length], whose [release] ends the current
+     * `BodyPublishers.ofInputStream` over [open] with a declared [length], whose [release] ends the current
      * subscription, and one opened afterwards by a client that was still connecting when its exchange was
      * cancelled.
      */

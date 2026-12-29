@@ -12,7 +12,8 @@ import org.slf4j.spi.LoggingEventBuilder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Fluent log-event builder returned by [ClientLogger.atError] / [atWarning] / [atInfo] / [atVerbose].
+ * Fluent log-event builder returned by [ClientLogger.atError] / [ClientLogger.atWarn] / [ClientLogger.atInfo] /
+ * [ClientLogger.atDebug].
  *
  * Two flavours:
  * - **Enabled** — backed by a real [ClientLogger]; collects fields lazily; flushes through SLF4J's
