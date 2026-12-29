@@ -424,9 +424,6 @@ public abstract class HttpTransportContract {
                 request: Request,
                 call: Call,
             ): CompletionStage<Response>? {
-                if (!view.isNonBlocking()) {
-                    return null
-                }
                 onEnter()
                 return view.executeAsync(request, call)
             }
