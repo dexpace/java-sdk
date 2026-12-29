@@ -186,6 +186,7 @@ public class Status private constructor(
         @JvmField public val THIS_IS_FINE: Status = Status(218, "THIS_IS_FINE") // Used by some Apache modules
 
         // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
+
         /**
          * The canonical [Status] constants recognized by the SDK, in declaration order.
          * Unrecognized codes produced by [fromCode] are **not** in this list.

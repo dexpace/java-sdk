@@ -253,6 +253,7 @@ public class QueryParams private constructor(
         public fun builder(): Builder = Builder()
 
         // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
+
         /** Empty [QueryParams] singleton. */
         @JvmField
         public val EMPTY: QueryParams = QueryParams(emptyMap())

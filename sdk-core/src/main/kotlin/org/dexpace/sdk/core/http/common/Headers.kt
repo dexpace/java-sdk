@@ -298,6 +298,7 @@ public data class Headers private constructor(
 
     public companion object {
         // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
+
         /** Empty [Headers] singleton. */
         @JvmField
         public val EMPTY: Headers = Headers(emptyMap())
