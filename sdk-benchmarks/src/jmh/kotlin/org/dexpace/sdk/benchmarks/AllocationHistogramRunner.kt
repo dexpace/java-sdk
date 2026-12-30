@@ -108,6 +108,8 @@ public object AllocationHistogramRunner {
                 val state = PipelineAllocationBenchmark.EnabledLoggingState().apply { enable() }
                 return { benchmark.logHeaders(state) }
             }
+            "tracing" -> benchmark::tracing
+            "tracingLogNone" -> benchmark::tracingLogNone
             "tracingLogHeaders" -> {
                 val state = PipelineAllocationBenchmark.EnabledLoggingState().apply { enable() }
                 return { benchmark.tracingLogHeaders(state) }

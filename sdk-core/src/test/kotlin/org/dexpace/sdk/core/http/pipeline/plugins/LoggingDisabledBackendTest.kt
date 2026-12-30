@@ -25,6 +25,7 @@ import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.IOException
@@ -289,6 +290,39 @@ class LoggingDisabledBackendTest {
         assertEquals(0, clockReads.get(), "clock must not be read when logger becomes disabled before execute")
         assertEquals(emptyList(), delegate.records)
         assertEquals(3, checks.get(), "expected 1 check in isActiveFor plus INFO+WARN checks in execute")
+    }
+
+    @Test
+    fun `a backend that throws when asked its level still ends every span once`() {
+        val failure = IllegalStateException("backend closed")
+        val throwingLogger =
+            object : org.slf4j.Logger by RecordingSlf4jLogger() {
+                override fun isEnabledForLevel(level: Level): Boolean = throw failure
+            }
+        val tracer = RecordingTracer()
+        val transport = FakeHttpTransport().respond { _, _ -> error("the request must not be sent") }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(tracer))
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(throwingLogger))
+                        .build(),
+                )
+                .build()
+
+        val thrown =
+            assertFailsWith<IllegalStateException> {
+                pipeline.send(Request.builder().method(Method.GET).url(items).build())
+            }
+
+        assertSame(failure, thrown)
+        assertEquals(2, tracer.spans.size, "one call span and one attempt span")
+        for (span in tracer.spans) {
+            assertEquals(1, span.endCount, "${span.name} span must end once")
+            assertSame(failure, span.endError, "${span.name} span must end with the failure")
+        }
     }
 
     private fun oneShotBody(text: String): RequestBody =

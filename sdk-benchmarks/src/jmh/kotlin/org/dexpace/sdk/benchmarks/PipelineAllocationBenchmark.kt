@@ -26,8 +26,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.instrumentation.Span
-import org.dexpace.sdk.core.instrumentation.Tracer
+import org.dexpace.sdk.core.instrumentation.NoopTracer
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Level
@@ -82,6 +81,8 @@ public open class PipelineAllocationBenchmark {
     private lateinit var standardPipeline: HttpPipeline
     private lateinit var apiKeyPipeline: HttpPipeline
     private lateinit var logHeadersPipeline: HttpPipeline
+    private lateinit var tracingPipeline: HttpPipeline
+    private lateinit var tracingLogNonePipeline: HttpPipeline
     private lateinit var tracingLogHeadersPipeline: HttpPipeline
     private lateinit var logHeadersDisabledPipeline: HttpPipeline
     private lateinit var transportDoneSender: Sender
@@ -164,16 +165,18 @@ public open class PipelineAllocationBenchmark {
             HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
-        val noopSpanTracer =
-            object : Tracer {
-                override fun startSpan(
-                    name: String,
-                    attributes: Map<String, Any>,
-                ): Span = Span.NOOP
-            }
+        tracingPipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(NoopTracer))
+                .build()
+        tracingLogNonePipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(NoopTracer))
+                .install(Logging.builder().level(HttpLogLevel.NONE).build())
+                .build()
         tracingLogHeadersPipeline =
             HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
-                .install(Tracing.create(noopSpanTracer))
+                .install(Tracing.create(NoopTracer))
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
         logHeadersDisabledPipeline =
@@ -225,6 +228,14 @@ public open class PipelineAllocationBenchmark {
     public open fun logHeaders(
         @Suppress("UNUSED_PARAMETER") loggingState: EnabledLoggingState,
     ): Response = logHeadersPipeline.send(logHeadersRequest)
+
+    /** Executes through the default pipeline with Tracing (NOOP span) and Logging absent. */
+    @Benchmark
+    public open fun tracing(): Response = tracingPipeline.send(request)
+
+    /** Executes the tracing scenario with an idle Logging at NONE (must allocate nothing more). */
+    @Benchmark
+    public open fun tracingLogNone(): Response = tracingLogNonePipeline.send(request)
 
     /** Executes through the default pipeline with Tracing (NOOP span) and Logging at HEADERS. */
     @Benchmark

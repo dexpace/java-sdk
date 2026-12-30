@@ -2335,6 +2335,64 @@ class LoggingTest {
     }
 
     @Test
+    fun `OBS-44 a logger VME after a failed preview leaves the status code on the attempt span`() =
+        runBothDrivers { driver ->
+            val oom = OutOfMemoryError("logger failure OOM")
+            val delegate = RecordingSlf4jLogger()
+            val throwingOnWarn =
+                object : org.slf4j.Logger by delegate {
+                    override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
+                        if (level == Level.WARN) {
+                            throw oom
+                        }
+                        return delegate.atLevel(level)
+                    }
+                }
+            val tracer = RecordingTracer()
+            val failingBody =
+                object : ResponseBody() {
+                    private val src =
+                        OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", IOException("peek failed")))
+
+                    override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                    override fun contentLength(): Long = 6L
+
+                    override fun source(): BufferedSource = src
+
+                    override fun close() = src.close()
+                }
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.OK)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(failingBody)
+                            .build()
+                    },
+                )
+                    .remove(Retry.ID)
+                    .install(Tracing.create(tracer))
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .bodyPreviewMaxBytes(8)
+                            .enableReadAheadPreview(true)
+                            .logger(ClientLogger.forTesting(throwingOnWarn))
+                            .build(),
+                    )
+                    .build()
+
+            val req = Request.builder().get().url("https://api.example/preview-vme").build()
+            assertSame(oom, assertFailsWith<OutOfMemoryError> { execute(driver, pipeline, req) })
+            val attemptSpan = tracer.spans[1]
+            assertEquals(200, attemptSpan.attributes["http.response.status_code"], "[$driver] attempt span status")
+            assertEquals(1, attemptSpan.endCount, "[$driver] attempt span must end once")
+        }
+
+    @Test
     fun `SEAM-30 LoggingStage closes response once when body mediaType or contentLength throws`() {
         val mediaTypeBoom = IllegalStateException("mediaType boom")
         val contentLengthBoom = IllegalStateException("contentLength boom")

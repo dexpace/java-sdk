@@ -64,12 +64,9 @@ private class AttemptLogContext(
     // Whether the request, response and read-ahead body events, all INFO, can be logged.
     val infoEnabled: Boolean = logger != null && logger.isEnabled(LogLevel.INFO)
 
-    private val reusableTrace: AttemptTraceContext? =
-        attemptTrace?.takeIf { it.allowedQueryParameterNames === plugin.allowedQueryParameterLowerNames }
-
     val secretQueryParams: Set<String> =
         when {
-            reusableTrace != null -> reusableTrace.secretQueryParamNames
+            attemptTrace != null -> attemptTrace.secretQueryParamNames
             logger != null -> call.effectiveSecretQueryParamNames()
             else -> plan.secretQueryParamNames
         }
@@ -79,7 +76,7 @@ private class AttemptLogContext(
     val redactedUrl: String =
         when {
             logger == null -> ""
-            reusableTrace != null -> reusableTrace.redactedUrl
+            attemptTrace != null -> attemptTrace.redactedUrl
             else ->
                 UrlRedactor.redactPreNormalized(
                     preparedReq.outgoing.url,
@@ -149,13 +146,7 @@ internal class LoggingStage(
             logSuccessEvents(ctx, responseState)
             return responseState.response
         } catch (t: Throwable) {
-            val toThrow = handleAttemptFailure(ctx, received, downstreamFailed, t)
-            if (rawStatusCode >= 0) {
-                // Record response status on any active attempt span when response handling fails
-                // before TracingStage can observe the returned response (OBS-44).
-                ctx.attemptSpan?.setAttribute("http.response.status_code", rawStatusCode)
-            }
-            throw toThrow
+            throw handleAttemptFailure(ctx, received, rawStatusCode, downstreamFailed, t)
         }
     }
 
@@ -310,10 +301,16 @@ internal class LoggingStage(
     private fun handleAttemptFailure(
         ctx: AttemptLogContext,
         receivedResponse: Response?,
+        rawStatusCode: Int,
         downstreamFailed: Boolean,
         error: Throwable,
     ): Throwable {
         val toThrow = closeSuppressing(receivedResponse, error)
+        if (rawStatusCode >= 0) {
+            // TracingStage sees no response once its handling fails, so the attempt span takes the
+            // status here (OBS-44), before the failure log, whose backend can throw past it.
+            ctx.attemptSpan?.setAttribute("http.response.status_code", rawStatusCode)
+        }
         val logger = ctx.logger
         if (downstreamFailed && logger != null) {
             withOptionalSpanScope(ctx.attemptSpan) {

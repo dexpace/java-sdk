@@ -333,10 +333,13 @@ class DescribeTest {
         val transport = HttpTransport { _, _ -> error("not called") }
         assertTrue(transport.javaClass.name.contains("\$\$Lambda"), transport.javaClass.name)
 
-        val described = HttpPipeline.builder(transport).build().describe()
+        val builder = HttpPipeline.builder(transport)
+        val pipeline = builder.build()
 
-        val line = described.lines().first { it.trimStart().startsWith("transport:") }
+        val line = pipeline.describe().lines().first { it.trimStart().startsWith("transport:") }
         assertEquals("  transport: DescribeTest lambda (blocking)", line)
+        assertEquals("HttpPipeline(transport=DescribeTest lambda)", pipeline.toString())
+        assertEquals("HttpPipeline.Builder(transport=DescribeTest lambda)", builder.toString())
     }
 
     @Test

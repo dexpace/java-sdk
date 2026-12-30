@@ -97,24 +97,20 @@ internal class TracingStage(
         val span =
             asNullable(startAttemptSpan(tracer, request, call, redactedUrl))
                 ?: return call.descend(nextStage, request, chainAttributes)
-        val nextAttributes =
-            if (hasLoggingDownstream(plan, nextStage)) {
-                ChainAttributes(
-                    ATTEMPT_TRACE_CONTEXT_KEY,
-                    AttemptTraceContext(
-                        span = span,
-                        redactedUrl = redactedUrl,
-                        allowedQueryParameterNames = plan.allowedQueryParameterNames,
-                        secretQueryParamNames = secretQueryParams,
-                    ),
-                    chainAttributes,
-                )
-            } else {
-                chainAttributes
-            }
         var spanEnded = false
         var received: Response? = null
         try {
+            // Asks the logging backend its level, foreign code that can throw, so the span must be guarded.
+            val nextAttributes =
+                if (hasActiveLoggingDownstream(call, chainAttributes, plan, nextStage)) {
+                    ChainAttributes(
+                        ATTEMPT_TRACE_CONTEXT_KEY,
+                        AttemptTraceContext(span, redactedUrl, secretQueryParams),
+                        chainAttributes,
+                    )
+                } else {
+                    chainAttributes
+                }
             val response = call.descend(nextStage, request, nextAttributes)
             received = response
             val statusCode = response.status.code
@@ -136,12 +132,17 @@ internal class TracingStage(
     }
 }
 
-private fun hasLoggingDownstream(
+/** An idle Logging slot is skipped, so handing it the trace would cost the call for nothing (OBS-45). */
+private fun hasActiveLoggingDownstream(
+    call: Call,
+    chainAttributes: ChainAttributes?,
     plan: CallPlan,
     nextStage: Int,
 ): Boolean {
     val stage = plan.stages.getOrNull(nextStage)
-    return stage is Stage.SlotDescriptor && stage.kind == SlotKind.LOGGING
+    return stage is Stage.SlotDescriptor &&
+        stage.kind == SlotKind.LOGGING &&
+        stage.stage.isActiveFor(call, chainAttributes)
 }
 
 private fun startAttemptSpan(

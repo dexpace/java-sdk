@@ -16,12 +16,12 @@ import org.dexpace.sdk.core.instrumentation.Span
  *
  * Carrying the span and pre-redacted URL in chain attributes keeps untraced calls free of extra
  * fields on [org.dexpace.sdk.core.client.Call] (`PIPE-56`) and avoids redacting the same request
- * URL twice when both [Tracing] and [Logging] are installed.
+ * URL twice when both [Tracing] and [Logging] are installed. The URL needs no second allow-list:
+ * [Logging.install] gives the plan the list its own stage reads, so both redact alike.
  */
 internal class AttemptTraceContext(
     val span: Span,
     val redactedUrl: String,
-    val allowedQueryParameterNames: Set<String>,
     val secretQueryParamNames: Set<String>,
 )
 

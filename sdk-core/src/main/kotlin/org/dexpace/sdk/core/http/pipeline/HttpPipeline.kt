@@ -167,7 +167,7 @@ public class HttpPipeline private constructor(
      */
     public fun describe(): String = plan.describeText
 
-    override fun toString(): String = "HttpPipeline(transport=${plan.transport.javaClass.simpleName})"
+    override fun toString(): String = "HttpPipeline(transport=${describeTransportClass(plan.transport.javaClass)})"
 
     @JvmSynthetic
     @Throws(IOException::class)
@@ -573,7 +573,8 @@ public class HttpPipeline private constructor(
             return buildWithVersion(SdkInfo.sdkVersion)
         }
 
-        override fun toString(): String = "HttpPipeline.Builder(transport=${transport.javaClass.simpleName})"
+        override fun toString(): String =
+            "HttpPipeline.Builder(transport=${describeTransportClass(transport.javaClass)})"
 
         @JvmSynthetic
         internal fun buildWithVersion(

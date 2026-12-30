@@ -126,7 +126,7 @@ internal class FetchBoundSender private constructor(
     }
 
     override fun toString(): String =
-        "FetchBoundSender(transport=${mainPlan?.transport?.javaClass?.simpleName ?: "none"})"
+        "FetchBoundSender(transport=${mainPlan?.let { describeTransportClass(it.transport.javaClass) } ?: "none"})"
 
     private fun createSideCall(
         effectivePlan: CallPlan,

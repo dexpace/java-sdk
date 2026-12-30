@@ -197,6 +197,7 @@ class InstallScopeTest {
                 "configureRedirectSlot" to { b -> b.configureRedirectSlot(null) },
                 "configureRetrySlot" to { b -> b.configureRetrySlot(null) },
                 "configureAuthSlot" to { b -> b.configureAuthSlot(null) },
+                "configureTracingSlot" to { b -> b.configureTracingSlot(null) },
                 "configureLoggingSlot" to { b -> b.configureLoggingSlot(null) },
                 "configureCallSpan" to { b -> b.configureCallSpan(null) },
                 "defaults" to { b -> b.defaults(RequestOptions.EMPTY) },
