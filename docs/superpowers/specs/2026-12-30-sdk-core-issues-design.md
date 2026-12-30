@@ -18,6 +18,7 @@ The maintainer confirmed on 2026-12-30:
 
 - everything lands in **one pull request**, a departure from `CLAUDE.md`'s one-logical-change rule;
 - SLF4J becomes a declared dependency (CD-2), and `sdk-core` ships a built-in I/O provider (CD-3);
+- `sdk-io-okio3` and the option to install another provider stay (CD-3);
 - callers see one unchecked exception root, which changes `XCUT-4` (CD-9);
 - Digest stays, as an authenticator, and the unused layer around it goes (CD-23);
 - Jackson moves to 2.21 and JUnit to 5.14 in this change (CD-34).
@@ -219,6 +220,10 @@ pipeline in reach, so two providers could be active in one call. And #474's opti
 seam, which its comment calls the likely direction: `peek` and the logging preview look ahead in a body without
 consuming it, which `InputStream` offers only through mark and reset, the mechanism behind #240. The maintainer chose
 option B on 2026-12-30.
+
+*Also rejected:* dropping the seam now that a provider is built in, `IoProvider`, `installProvider` and `sdk-io-okio3`
+with it. That would leave less to maintain, but an application could no longer supply its own stream implementation. The
+maintainer kept it on 2026-12-30, so `IoProviderContract` holds both providers to one behaviour.
 
 **CD-4 — The I/O contracts keep only what is called (#421, #453).** Deleted: `BufferedSource.slice`,
 `BufferedSource.readUtf8Line`, `BufferedSource.buffer`, `BufferedSink.buffer`, `BufferedSink.emit`,
