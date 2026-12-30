@@ -1,7 +1,7 @@
 # sdk-core open issues — low-level design for one pull request
 
 **Date:** 2026-12-30 · **Checked against:** `d5a55e4`, and again at `a3e09f0` · **Status:** confirmed by the maintainer
-2026-12-30, details corrected the same day by M17 to M60 and three independent reviews · **Plan:**
+2026-12-30, details corrected the same day by M17 to M67 and the reviews below · **Plan:**
 `docs/superpowers/plans/2026-12-30-sdk-core-issues-implementation-plan.md`
 
 This document turns the 137 issues labelled `sdk-core` and open at `d5a55e4` into one design that a builder can
