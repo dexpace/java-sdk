@@ -120,7 +120,7 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `VERBOSE maps to SLF4J DEBUG`() {
+    fun `DEBUG maps to SLF4J DEBUG`() {
         val fake = RecordingSlf4jLogger(threshold = Level.TRACE)
         val logger = ClientLogger.forTesting(fake)
 

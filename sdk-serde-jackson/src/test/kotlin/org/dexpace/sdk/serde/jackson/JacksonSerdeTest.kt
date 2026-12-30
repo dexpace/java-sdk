@@ -273,7 +273,7 @@ class JacksonSerdeTest {
     // ----- T10: from(mapper) must register TristateModule (silent-corruption fix) -----
 
     @Test
-    fun `from bare ObjectMapper round-trips Tristate present`() {
+    fun `create from a bare ObjectMapper round-trips Tristate present`() {
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "x", description = Tristate.Present("patch-value"))
         val json = serde.serializer.serialize(dto)
@@ -282,7 +282,7 @@ class JacksonSerdeTest {
     }
 
     @Test
-    fun `from bare ObjectMapper serializes Tristate absent by omitting the field`() {
+    fun `create from a bare ObjectMapper serializes Tristate absent by omitting the field`() {
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "y", description = Tristate.Absent)
         val json = serde.serializer.serialize(dto)
@@ -290,7 +290,7 @@ class JacksonSerdeTest {
     }
 
     @Test
-    fun `from bare ObjectMapper serializes Tristate null as JSON null`() {
+    fun `create from a bare ObjectMapper serializes Tristate null as JSON null`() {
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
         val dto = PatchDto(name = "z", description = Tristate.Null)
         val json = serde.serializer.serialize(dto)
@@ -311,7 +311,7 @@ class JacksonSerdeTest {
     }
 
     @Test
-    fun `from with registerTristateModule false skips auto-registration`() {
+    fun `create with registerTristateModule false skips auto-registration`() {
         // Callers who already registered TristateModule manually should opt out to avoid
         // a double registration. The copy of their mapper already has the module.
         val pre = ObjectMapper().registerKotlinModule().also { it.registerModule(TristateModule()) }
@@ -469,7 +469,7 @@ class JacksonSerdeTest {
             serde.deserializer.deserialize(ByteArrayInputStream(nullJson.toByteArray()), ref)
         }
 
-        // deserializeAs (TypeReference) overloads
+        // deserialize (TypeReference) overloads
         assertFailsWith<DeserializationException> { serde.deserialize(nullJson, typeRef) }
         assertFailsWith<DeserializationException> { serde.deserialize(nullJson.toByteArray(), typeRef) }
         assertFailsWith<DeserializationException> {

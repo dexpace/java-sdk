@@ -333,7 +333,7 @@ class OkioIoProviderTest {
     }
 
     @Test
-    fun `FileRequestBody respects position and count slicing`() {
+    fun `FileRequestBody respects offset and length slicing`() {
         val tmp = Files.createTempFile("dexpace-file-slice-", ".bin")
         try {
             val bytes = ByteArray(1024) { it.toByte() }
@@ -376,7 +376,7 @@ class OkioIoProviderTest {
     }
 
     @Test
-    fun `FileRequestBody rejects position beyond file size`() {
+    fun `FileRequestBody rejects offset beyond file size`() {
         val tmp = Files.createTempFile("dexpace-oob-pos-", ".bin")
         try {
             Files.write(tmp, ByteArray(100))
@@ -387,7 +387,7 @@ class OkioIoProviderTest {
     }
 
     @Test
-    fun `FileRequestBody rejects position plus count beyond file size`() {
+    fun `FileRequestBody rejects offset plus length beyond file size`() {
         val tmp = Files.createTempFile("dexpace-oob-end-", ".bin")
         try {
             Files.write(tmp, ByteArray(100))

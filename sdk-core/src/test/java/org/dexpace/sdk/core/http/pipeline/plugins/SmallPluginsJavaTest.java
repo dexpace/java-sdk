@@ -69,8 +69,8 @@ final class SmallPluginsJavaTest {
     }
 
     @Test
-    void setDateAndThrowOnHttpErrorAreErgonomicFromJava() throws Exception {
-        DateHeader setDate = DateHeader.INSTANCE;
+    void dateHeaderAndHttpErrorMappingAreErgonomicFromJava() throws Exception {
+        DateHeader dateHeader = DateHeader.INSTANCE;
         HttpErrorMapping throwOnError = HttpErrorMapping.INSTANCE;
 
         HttpTransport transport =
@@ -83,7 +83,7 @@ final class SmallPluginsJavaTest {
                                 .build();
 
         HttpPipeline pipeline =
-                HttpPipeline.builder(transport).install(setDate).install(throwOnError).build();
+                HttpPipeline.builder(transport).install(dateHeader).install(throwOnError).build();
 
         Request get =
                 Request.builder().method(Method.GET).url(new URL("https://api.example/date")).build();

@@ -43,7 +43,7 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `javaName matches the JCA algorithm name`() {
+    fun `jcaAlgorithm matches the JCA algorithm name`() {
         assertEquals("MD5", DigestAlgorithm.MD5.jcaAlgorithm)
         assertEquals("MD5", DigestAlgorithm.MD5_SESS.jcaAlgorithm)
         assertEquals("SHA-256", DigestAlgorithm.SHA_256.jcaAlgorithm)
@@ -51,7 +51,7 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `headerName matches the RFC 7616 spelling`() {
+    fun `wireName matches the RFC 7616 spelling`() {
         assertEquals("MD5", DigestAlgorithm.MD5.wireName)
         assertEquals("MD5-sess", DigestAlgorithm.MD5_SESS.wireName)
         assertEquals("SHA-256", DigestAlgorithm.SHA_256.wireName)
@@ -59,7 +59,7 @@ class DigestAlgorithmTest {
     }
 
     @Test
-    fun `sessionVariant flag is set for sess variants only`() {
+    fun `isSessionVariant flag is set for sess variants only`() {
         assertFalse(DigestAlgorithm.MD5.isSessionVariant)
         assertTrue(DigestAlgorithm.MD5_SESS.isSessionVariant)
         assertFalse(DigestAlgorithm.SHA_256.isSessionVariant)

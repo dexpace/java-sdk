@@ -34,7 +34,7 @@ class ClockTest {
     }
 
     @Test
-    fun `monotonic is non-decreasing between consecutive calls`() {
+    fun `nanoTime is non-decreasing between consecutive calls`() {
         val a = Clock.SYSTEM.nanoTime()
         val b = Clock.SYSTEM.nanoTime()
         val c = Clock.SYSTEM.nanoTime()

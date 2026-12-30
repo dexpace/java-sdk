@@ -58,7 +58,7 @@ public class HttpPipeline private constructor(
      * **No re-entrant sends (`PIPE-61`):** a handler (`RequestHook`, `ResponseHook`, `FailureHook`,
      * or `Interceptor`) MUST NOT call its own pipeline's `send` or `sendAsync`; re-entering runs
      * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
-     * [Call.send], [Call.detachedSideSender], or [Call.fork] for side work instead.
+     * [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
      * @throws IOException on transport, deadline, cancellation, or hook failure.
      */
@@ -75,7 +75,7 @@ public class HttpPipeline private constructor(
      * CALL-10, PIPE-42).
      *
      * **No re-entrant sends (`PIPE-61`):** a handler MUST NOT call its own pipeline's `send` or
-     * `sendAsync`; use [Call.send], [Call.detachedSideSender], or [Call.fork] for side work instead.
+     * `sendAsync`; use [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
      * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
      * completed the stage or ran the scheduled task while still passing through [Executor.execute].
@@ -559,7 +559,7 @@ public class HttpPipeline private constructor(
 
         /**
          * Validates plugin metadata, dependencies, SDK version constraints, and handler ordering,
-         * runs each plugin's [HttpPlugin.install] in `requires`-topological order with an isolated
+         * runs each plugin's [HttpPlugin.install] in `requiredPlugins`-topological order with an isolated
          * scope, compiles the immutable [CallPlan], and returns the built [HttpPipeline]
          * (SD-35, SD-36, SD-38, SD-39, PLUG-7..9, PLUG-15, PLUG-17).
          *

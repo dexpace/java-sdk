@@ -292,7 +292,7 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Response buffered and throwOnError suppress close IOException and promote close VME`() {
+    fun `Response buffer and throwOnError suppress close IOException and promote close VME`() {
         val readBoomIo = IOException("buffered read boom (io)")
         val closeIo = IOException("buffered close io")
         val bufIo =
@@ -409,7 +409,7 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Response buffered and throwOnError close once and suppress or promote close errors when mediaType throws`() {
+    fun `Response buffer and throwOnError close once and suppress or promote close errors when mediaType throws`() {
         val bufMetaIo = IllegalStateException("buffered mediaType boom (io)")
         val bufCloseIo = IOException("buffered mediaType close io")
         val bufIoCloses = AtomicInteger(0)

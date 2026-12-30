@@ -167,8 +167,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   `Io.provider.bufferedSource` reads a wrapped `0` as `-1`.
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
   drain spun until #80 (#14); `bufferErrorBody`'s and `ResponseHandler`'s loops spun until
-  `readNonZero` replaced them (#476).
-- **Probe.** `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
+  `readNonZero`, now `readStrict`, replaced them (#476).
+- **Probe.** `git grep -n 'readStrict' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
   and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists any remaining raw `read(`
   call to inspect for zero-read handling.
 
@@ -321,7 +321,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Rule.** Pass URLs, headers, credentials and proxy settings to log fields, exceptions or
   `toString` only through `UrlRedactor` or a masking `toString`; override `data class` `toString`,
   and keep folded MDC allow-listed (XCUT-19, TRANSPORT-30 in `docs/product-spec.md`). Unresolvable
-  `Location` values (`REDIR-28`) also use `UrlRedactor.redactUrlValue` — no raw carve-out.
+  `Location` values (`REDIR-28`) also use `UrlRedactor.redact` — no raw carve-out.
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` (#231); `Headers`, `Request` and
   `AuthorizationHeader` printed `Authorization`/`Cookie` (#303); `BearerToken.toString()` printed
   the token until #8.

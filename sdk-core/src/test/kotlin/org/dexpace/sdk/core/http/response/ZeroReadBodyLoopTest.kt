@@ -42,7 +42,7 @@ class ZeroReadBodyLoopTest {
     }
 
     @Test
-    fun `Response buffered fails fast when source returns zero bytes`() {
+    fun `Response buffer fails fast when source returns zero bytes`() {
         val closes = AtomicInteger(0)
         val resp = responseWithZeroReadBody(closes)
         val ex = assertFailsWith<IOException> { resp.buffer(64L) }

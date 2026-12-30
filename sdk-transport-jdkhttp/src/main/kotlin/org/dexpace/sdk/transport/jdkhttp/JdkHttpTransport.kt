@@ -698,7 +698,7 @@ public class JdkHttpTransport private constructor(
          * How the transport logs a model-valid header the JDK client cannot encode and therefore
          * drops (e.g. a name with an interior space). Defaults to
          * [DroppedHeaderLogging.WARN_ONCE_PER_HEADER] — one `WARN` the first time each such header is
-         * seen, the rest at verbose.
+         * seen, the rest at DEBUG.
          */
         public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 

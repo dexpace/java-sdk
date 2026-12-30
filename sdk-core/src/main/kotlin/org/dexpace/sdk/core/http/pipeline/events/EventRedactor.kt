@@ -24,7 +24,7 @@ import java.net.URL
  * Mirrors Logging's allow-lists (falling back to Logging's defaults when Logging is absent) while
  * unconditionally redacting any registered secret header or secret query parameter (including those
  * registered on ancestor pipelines of a nested or bound side call) and passing allow-listed
- * URL-valued headers (`Location`, `Content-Location`) through [UrlRedactor.redactUrlValue].
+ * URL-valued headers (`Location`, `Content-Location`) through [UrlRedactor.redact].
  */
 internal object EventRedactor {
     internal const val REDACTED_VALUE: String = "REDACTED"

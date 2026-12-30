@@ -28,6 +28,9 @@ import org.dexpace.sdk.core.instrumentation.Tracer
  * In hooks, and on the thread that runs the transport, the current span is the call span, not the
  * attempt span, so a `traceparent` injected there names the call span.
  *
+ * Fills a slot of its own (PIPE-46), so spans open whatever the level of [Logging], and with no
+ * [Logging] installed. SD-62 made the tracer an option of [Logging]; this plugin supersedes that part.
+ *
  * When [Logging] is also installed, `Tracing` wraps it so structured request, response, and failure
  * log events correlate with the active attempt span's MDC context (`trace.id`, `span.id`).
  *

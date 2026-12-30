@@ -186,7 +186,7 @@ internal fun <T> successOnly(decode: ResponseHandler<T>): ResponseHandler<T> =
                     response.headers.get(HttpHeaderName.ETAG)?.let { append("; ETag=").append(it) }
                     // Location can carry userinfo or a token: quote it redacted (XCUT-19).
                     response.headers.get(HttpHeaderName.LOCATION)?.let {
-                        append("; Location=").append(UrlRedactor.redactUrlValue(it))
+                        append("; Location=").append(UrlRedactor.redact(it))
                     }
                 }
             response.close()

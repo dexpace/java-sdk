@@ -45,7 +45,7 @@ internal class BodyObservation(
  * before recording a source-open error, invoking [onComplete], or closing [original], so
  * [sourceLock] and [previewLock] are never nested. [previewLock] (a non-pinning [ReentrantLock])
  * guards [previewBuffer] while bytes are still being retained and when taking the final snapshot
- * in [emitOnce]; once [previewBuffer] reaches [maxPreviewBytes] (or when [maxPreviewBytes] is `0`),
+ * in [notifyOnce]; once [previewBuffer] reaches [maxPreviewBytes] (or when [maxPreviewBytes] is `0`),
  * subsequent chunks update [totalBytesRead] atomically without acquiring [previewLock]. An atomic
  * [emitted] once-guard ensures [onComplete] runs exactly once across EOF, read errors, and
  * concurrent [close] calls.

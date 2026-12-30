@@ -29,7 +29,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  *     [org.dexpace.sdk.transport.okhttp.OkHttpTransport.canSend]. Any [IllegalArgumentException]
  *     from OkHttp is rethrown with only [UrlRedactor.redact] and no native cause (TRANSPORT-38,
  *     XCUT-19).
- *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
+ *  2. Headers: copied via [OutboundHeaderPolicy], dropping [RESTRICTED_HEADERS] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: an SDK body is wrapped in [SdkRequestBodyAdapter]. Body-less POST/PUT/PATCH
  *     requests receive an empty zero-length body per

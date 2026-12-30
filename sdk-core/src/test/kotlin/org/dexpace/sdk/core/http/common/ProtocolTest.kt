@@ -39,7 +39,7 @@ class ProtocolTest {
     }
 
     @Test
-    fun `get accepts HTTP-2 alternative spelling`() {
+    fun `parse accepts HTTP-2 alternative spelling`() {
         // The canonical wire form is `http/2`, but `HTTP/2` and `HTTP/2.0` also map.
         assertSame(Protocol.HTTP_2, Protocol.parse("HTTP/2"))
         assertSame(Protocol.HTTP_2, Protocol.parse("HTTP/2.0"))

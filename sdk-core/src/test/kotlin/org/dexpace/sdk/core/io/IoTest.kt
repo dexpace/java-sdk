@@ -260,8 +260,8 @@ class IoTest {
             val handedOut = Io.provider
             assertNotNull(handedOut)
             // A late explicit install of a genuinely DIFFERENT provider still wins, but warns.
-            // `underlying` is overridden to itself so it is not treated as the same implementation
-            // as the auto-resolved provider (whose `underlying` is the Okio singleton).
+            // `canonicalProvider` is overridden to itself so it is not treated as the same implementation
+            // as the auto-resolved provider (whose `canonicalProvider` is the Okio singleton).
             val explicit =
                 object : IoProvider by OkioIoProvider {
                     override val canonicalProvider: IoProvider get() = this
@@ -311,9 +311,9 @@ class IoTest {
         // The auto-resolved provider is the OkioIoServiceProvider shim (registered in
         // META-INF/services), which delegates to OkioIoProvider. A later explicit
         // installProvider(OkioIoProvider) is a DIFFERENT instance than the shim, but they share the
-        // same `underlying` implementation — so no mixed-provider state can arise and no WARN must
+        // same `canonicalProvider` implementation — so no mixed-provider state can arise and no WARN must
         // fire (contrast the "replacing a resolved-and-handed-out provider" test, whose provider
-        // overrides `underlying` to itself precisely to force the warning).
+        // overrides `canonicalProvider` to itself precisely to force the warning).
         val fake = RecordingSlf4jLogger("io.test")
         val savedLogger = Io.logger
         val savedInstalled = Io.swapProvider(null)

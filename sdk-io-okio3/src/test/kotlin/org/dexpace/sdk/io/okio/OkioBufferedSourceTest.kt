@@ -128,7 +128,7 @@ class OkioBufferedSourceTest {
     // ----- typed forwarders -----
 
     @Test
-    fun `exhausted reflects underlying state`() {
+    fun `isExhausted reflects underlying state`() {
         val src = streamSource("a")
         assertFalse(src.isExhausted())
         src.readByte()

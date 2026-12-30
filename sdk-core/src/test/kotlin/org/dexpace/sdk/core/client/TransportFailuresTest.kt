@@ -152,7 +152,7 @@ class TransportFailuresTest {
     }
 
     @Test
-    fun `interrupted restores thread interrupt flag and returns InterruptedIOException with cause`() {
+    fun `classifyInterrupted restores thread interrupt flag and returns InterruptedIOException with cause`() {
         val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val cause = InterruptedException("wait interrupted")
         assertFalse(Thread.currentThread().isInterrupted)

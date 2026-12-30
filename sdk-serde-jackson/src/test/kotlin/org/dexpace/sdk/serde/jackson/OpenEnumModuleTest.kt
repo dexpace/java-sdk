@@ -201,7 +201,7 @@ class OpenEnumModuleTest {
         }
     }
 
-    /** A mapper subclass that does not override `copy()`, forcing `JacksonSerde.from`'s fallback. */
+    /** A mapper subclass that does not override `copy()`, forcing `JacksonSerde.create`'s fallback. */
     class UncopyableMapper : ObjectMapper()
 
     /** A caller-side serializer for [Tier], to observe which handler Jackson picks. */

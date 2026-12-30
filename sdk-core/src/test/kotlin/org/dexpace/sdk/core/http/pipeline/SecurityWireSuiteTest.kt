@@ -672,7 +672,7 @@ class SecurityWireSuiteTest {
         assertNull(serverBHttp.takeRequest(100, TimeUnit.MILLISECONDS), "B must receive only one request")
     }
 
-    // ---- Named row #246: 303 after POST with custom shouldRedirect & 307 one-shot body --------
+    // ---- Named row #246: 303 after POST with custom redirectPredicate & 307 one-shot body --------
 
     @Test
     fun `issue 246 303 with custom redirectPredicate and followSeeOther false sends GET and 307 one-shot fails`() {
@@ -1083,7 +1083,7 @@ class SecurityWireSuiteTest {
             }
         t.start()
         assertTrue(done.await(5, TimeUnit.SECONDS))
-        assertTrue(lateError.get() is IllegalStateException, "retained scope trustOrigin must throw ISE")
+        assertTrue(lateError.get() is IllegalStateException, "retained scope addTrustedOrigin must throw ISE")
         appBuilder.build().send(Request.builder().get().url("https://a.example/v1").build()).close()
         assertNull(appTransport.requests.single().headers.get(xApiKey), "next build must not trust evil.example")
     }

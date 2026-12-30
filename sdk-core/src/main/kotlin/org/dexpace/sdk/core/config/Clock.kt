@@ -22,7 +22,7 @@ import java.time.Instant
 public interface Clock {
     /**
      * Returns the current wall-clock instant. May go backwards if the OS clock is adjusted.
-     * For elapsed-time measurement, use [monotonic] instead.
+     * For elapsed-time measurement, use [nanoTime] instead.
      */
     public fun now(): Instant
 

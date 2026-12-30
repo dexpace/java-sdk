@@ -230,7 +230,7 @@ public object UrlRedactor {
     }
 
     /**
-     * Variant of [redactUrlValue] for callers whose [allowedLower] and [secretLower] sets are
+     * Variant of [redact] for callers whose [allowedLower] and [secretLower] sets are
      * already normalized via [UrlSyntax.normalizeLiteralQueryParamNames], avoiding per-value set
      * copying and lower-casing on hot paths.
      */

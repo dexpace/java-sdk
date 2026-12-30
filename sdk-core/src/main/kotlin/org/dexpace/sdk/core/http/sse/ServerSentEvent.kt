@@ -32,7 +32,7 @@ import java.util.Objects
  * @property id Last `id:` field seen in this event block, or `null` if absent. Per WHATWG
  *   SSE §9.2.6, an `id:` field whose value contains a U+0000 NULL byte is ignored entirely,
  *   so it never appears here and never updates the last event ID.
- * @property event Last `event:` field seen in this event block, or `null` if absent.
+ * @property type Last `event:` field seen in this event block, or `null` if absent.
  * @property data All `data:` field values seen in this event block, in order. This is a
  *   defensive copy taken at construction: the caller's list (and any later mutation of it)
  *   cannot reach inside the event. It is exposed through Kotlin's read-only [List] type and

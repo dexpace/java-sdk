@@ -134,7 +134,7 @@ class HttpHeaderNameTest {
             for (i in 0 until threadCount) {
                 pool.submit {
                     try {
-                        // All threads block on `start` so they hit `fromString` as
+                        // All threads block on `start` so they hit `of` as
                         // close to simultaneously as the scheduler allows.
                         start.await()
                         results.set(i, HttpHeaderName.of(name))

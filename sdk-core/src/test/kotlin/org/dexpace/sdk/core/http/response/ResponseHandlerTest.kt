@@ -113,7 +113,7 @@ class ResponseHandlerTest {
     // ---- ResponseHandler.discarding() ----
 
     @Test
-    fun `empty handler drains and closes the body returning Unit`() {
+    fun `discarding handler drains and closes the body returning Unit`() {
         val body = CountingBody("ignored payload")
         val resp = response(body = body)
         val result: Unit = ResponseHandler.discarding().handle(resp)
@@ -122,7 +122,7 @@ class ResponseHandlerTest {
     }
 
     @Test
-    fun `empty handler tolerates a bodyless response`() {
+    fun `discarding handler tolerates a bodyless response`() {
         ResponseHandler.discarding().handle(response(body = null))
     }
 

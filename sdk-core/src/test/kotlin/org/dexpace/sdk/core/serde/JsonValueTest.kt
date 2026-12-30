@@ -18,10 +18,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class JsonValueTest {
-    // ----- Obj -----
+    // ----- JsonObject -----
 
     @Test
-    fun `Obj preserves insertion order and exposes member lookups`() {
+    fun `JsonObject preserves insertion order and exposes member lookups`() {
         val obj =
             JsonValue.JsonObject.of(
                 linkedMapOf("b" to JsonValue.JsonString("1"), "a" to JsonValue.JsonString("2")),
@@ -36,14 +36,14 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Obj of an empty map returns the EMPTY singleton`() {
+    fun `JsonObject of an empty map returns the EMPTY singleton`() {
         assertSame(JsonValue.JsonObject.EMPTY, JsonValue.JsonObject.of(emptyMap()))
         assertTrue(JsonValue.JsonObject.EMPTY.isEmpty())
         assertEquals("{}", JsonValue.JsonObject.EMPTY.toString())
     }
 
     @Test
-    fun `Obj defensively copies its input`() {
+    fun `JsonObject defensively copies its input`() {
         val mutable = linkedMapOf<String, JsonValue>("k" to JsonValue.JsonBoolean.TRUE)
         val obj = JsonValue.JsonObject.of(mutable)
         mutable["k"] = JsonValue.JsonBoolean.FALSE
@@ -53,7 +53,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Obj equality is structural and ignores member order`() {
+    fun `JsonObject equality is structural and ignores member order`() {
         val a =
             JsonValue.JsonObject.of(
                 linkedMapOf("x" to JsonValue.JsonNumber.of(1), "y" to JsonValue.JsonNumber.of(2)),
@@ -68,10 +68,10 @@ class JsonValueTest {
         assertNotEquals<Any>(a, "not json")
     }
 
-    // ----- Arr -----
+    // ----- JsonArray -----
 
     @Test
-    fun `Arr exposes ordered elements`() {
+    fun `JsonArray exposes ordered elements`() {
         val arr = JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(1), JsonValue.JsonNumber.of(2)))
         assertEquals(2, arr.size)
         assertFalse(arr.isEmpty())
@@ -81,14 +81,14 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Arr of an empty list returns the EMPTY singleton`() {
+    fun `JsonArray of an empty list returns the EMPTY singleton`() {
         assertSame(JsonValue.JsonArray.EMPTY, JsonValue.JsonArray.of(emptyList()))
         assertTrue(JsonValue.JsonArray.EMPTY.isEmpty())
         assertEquals("[]", JsonValue.JsonArray.EMPTY.toString())
     }
 
     @Test
-    fun `Arr defensively copies its input and compares structurally`() {
+    fun `JsonArray defensively copies its input and compares structurally`() {
         val mutable = mutableListOf<JsonValue>(JsonValue.JsonString("x"))
         val arr = JsonValue.JsonArray.of(mutable)
         mutable.add(JsonValue.JsonString("y"))
@@ -98,10 +98,10 @@ class JsonValueTest {
         assertNotEquals<Any>(arr, JsonValue.JsonString("x"))
     }
 
-    // ----- Num: grammar -----
+    // ----- JsonNumber: grammar -----
 
     @Test
-    fun `Num of accepts every RFC 8259 number form verbatim`() {
+    fun `JsonNumber of accepts every RFC 8259 number form verbatim`() {
         val valid =
             listOf(
                 "0", "-0", "7", "-7", "10", "1234567890", "0.0", "-0.0", "1.10", "100.000",
@@ -114,7 +114,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Num of rejects text outside the RFC 8259 number grammar`() {
+    fun `JsonNumber of rejects text outside the RFC 8259 number grammar`() {
         val invalid =
             listOf(
                 "", "-", "+1", "01", "-01", "00", ".5", "1.", "1.e5", "1e", "1e+", "1E-",
@@ -129,17 +129,17 @@ class JsonValueTest {
         }
     }
 
-    // ----- Num: typed views -----
+    // ----- JsonNumber: typed views -----
 
     @Test
-    fun `Num keeps a large long id exact`() {
+    fun `JsonNumber keeps a large long id exact`() {
         val num = JsonValue.JsonNumber.of("9007199254740993") // 2^53 + 1, not representable as a Double
         assertEquals(9007199254740993L, num.toLongOrNull())
         assertEquals(BigDecimal("9007199254740993"), num.toBigDecimal())
     }
 
     @Test
-    fun `Num integer views return null for fractions exponents and out-of-range values`() {
+    fun `JsonNumber integer views return null for fractions exponents and out-of-range values`() {
         assertNull(JsonValue.JsonNumber.of("1.5").toLongOrNull())
         assertNull(JsonValue.JsonNumber.of("1.5").toIntOrNull())
         assertNull(JsonValue.JsonNumber.of("1e2").toLongOrNull())
@@ -149,7 +149,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Num toDouble is lossy but never throws for a valid literal`() {
+    fun `JsonNumber toDouble is lossy but never throws for a valid literal`() {
         assertEquals(1.5, JsonValue.JsonNumber.of("1.5").toDouble())
         assertEquals(1.0, JsonValue.JsonNumber.of("1.000000000000000001").toDouble())
         assertEquals(Double.POSITIVE_INFINITY, JsonValue.JsonNumber.of("1e400").toDouble())
@@ -158,7 +158,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Num toBigDecimal is exact and fails only when the scale leaves the Int range`() {
+    fun `JsonNumber toBigDecimal is exact and fails only when the scale leaves the Int range`() {
         assertEquals(BigDecimal("1.000000000000000001"), JsonValue.JsonNumber.of("1.000000000000000001").toBigDecimal())
         assertEquals(BigDecimal("1E+400"), JsonValue.JsonNumber.of("1e400").toBigDecimal())
         // Scale = fraction digits - exponent; the edges of the Int range still parse.
@@ -170,7 +170,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Num equality is lexical`() {
+    fun `JsonNumber equality is lexical`() {
         assertEquals(JsonValue.JsonNumber.of("1.0"), JsonValue.JsonNumber.of("1.0"))
         assertEquals(JsonValue.JsonNumber.of("1.0").hashCode(), JsonValue.JsonNumber.of("1.0").hashCode())
         assertNotEquals(JsonValue.JsonNumber.of("1.0"), JsonValue.JsonNumber.of("1.00"))
@@ -182,7 +182,7 @@ class JsonValueTest {
     }
 
     @Test
-    fun `Num factories render valid literals`() {
+    fun `JsonNumber factories render valid literals`() {
         assertEquals("42", JsonValue.JsonNumber.of(42).literal)
         assertEquals("-42", JsonValue.JsonNumber.of(-42L).literal)
         assertEquals("1.50", JsonValue.JsonNumber.of(BigDecimal("1.50")).literal)
@@ -192,10 +192,10 @@ class JsonValueTest {
         assertEquals(JsonValue.JsonNumber.of("1E+400"), JsonValue.JsonNumber.of(BigDecimal("1e400")))
     }
 
-    // ----- Str / Bool / Null -----
+    // ----- JsonString / JsonBoolean / JsonNull -----
 
     @Test
-    fun `Bool of returns the matching singleton`() {
+    fun `JsonBoolean of returns the matching singleton`() {
         assertSame(JsonValue.JsonBoolean.TRUE, JsonValue.JsonBoolean.of(true))
         assertSame(JsonValue.JsonBoolean.FALSE, JsonValue.JsonBoolean.of(false))
         assertEquals("false", JsonValue.JsonBoolean.FALSE.toString())

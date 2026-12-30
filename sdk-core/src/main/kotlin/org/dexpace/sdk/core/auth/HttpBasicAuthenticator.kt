@@ -18,18 +18,18 @@ import org.dexpace.sdk.core.http.request.Request
  * `Authorization` header on every authenticated request without per-call encoding allocation.
  *
  * ## Validation
- * [user] must be non-empty (whitespace-only is allowed) and must not contain `:`, which RFC 7617
+ * [username] must be non-empty (whitespace-only is allowed) and must not contain `:`, which RFC 7617
  * section 2 makes invalid (AUTH-14); [scheme] must be non-blank. [password] may be empty, as for an
  * API that takes its key as the user name.
  *
  * ## Thread-safety and redaction
  * Immutable after construction. [toString] names [scheme] and the `Authorization` header placement
- * and never prints [user], [password], or the encoded value.
+ * and never prints [username], [password], or the encoded value.
  *
  * @property scheme security scheme name matched against [SecurityRequirement] alternatives.
- * @param user username for Basic authentication; must not be empty or contain `:`.
+ * @param username user name for Basic authentication; must not be empty or contain `:`.
  * @param password password for Basic authentication; may be empty.
- * @throws IllegalArgumentException if [scheme] is blank, or [user] is empty or contains `:`.
+ * @throws IllegalArgumentException if [scheme] is blank, or [username] is empty or contains `:`.
  */
 public class HttpBasicAuthenticator(
     override val scheme: String,

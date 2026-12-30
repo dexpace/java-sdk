@@ -56,7 +56,7 @@ class HttpRangeTest {
     }
 
     @Test
-    fun `from(1000) emits open-ended range`() {
+    fun `bytesFrom(1000) emits open-ended range`() {
         assertEquals("bytes=1000-", HttpRange.bytesFrom(1000).toHeaderValue())
     }
 

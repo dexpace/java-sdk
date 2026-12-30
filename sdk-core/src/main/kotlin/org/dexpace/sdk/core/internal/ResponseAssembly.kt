@@ -35,7 +35,7 @@ public object ResponseAssembly {
     /**
      * Copies one inbound response header into [headersBuilder], preserving non-ASCII obs-text via
      * [Headers.Builder.addInbound] and dropping any header carrying forbidden control bytes
-     * with a verbose log under [droppedEvent].
+     * with a DEBUG log under [droppedEvent].
      */
     public fun addInboundHeader(
         headersBuilder: Headers.Builder,

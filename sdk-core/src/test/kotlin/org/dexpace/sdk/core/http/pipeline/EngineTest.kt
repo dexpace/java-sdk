@@ -454,9 +454,9 @@ class EngineTest {
         assertEquals(listOf("roundtrip-op"), startedEvents, "defaults and eventSink must survive newBuilder()")
         assertEquals(listOf("ctx-42"), propagatedValues, "propagator must survive newBuilder()")
         assertEquals(4, seenRequests.size)
-        assertEquals("S3CR3T", seenRequests[1].headers.get(secretHeader), "trustOrigin must survive newBuilder()")
+        assertEquals("S3CR3T", seenRequests[1].headers.get(secretHeader), "addTrustedOrigin must survive newBuilder()")
         assertNull(seenRequests[2].headers.get(secretHeader), "secretHeader must survive newBuilder()")
-        assertNull(seenRequests[2].url.query, "secretQueryParameter must survive newBuilder()")
+        assertNull(seenRequests[2].url.query, "addSecretQueryParameter must survive newBuilder()")
     }
 
     private fun buildNewBuilderRoundTripTransport(

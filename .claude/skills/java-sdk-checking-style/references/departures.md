@@ -144,11 +144,11 @@ during initial adoption" and saying to "Tighten incrementally".
   applies Dokka and the compiler ignores KDoc, so each `[Name]` a change writes, and each left
   naming a declaration it renames or removes, is resolved in review: `git grep -n -w '<Name>'`
   finds the declaration the code uses. #509 will fail the build on an unresolved one.
-- **Why.** After the pagination unification, KDoc still linked `[Page]` where `parse` returns
-  `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` links
-  `[lockDownScalarCoercion]`, which nothing declares (#438).
+- **Why.** After the pagination unification, KDoc still linked `[Page]` where `parse` returned
+  `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` linked
+  `[lockDownScalarCoercion]`, which nothing declared (#438).
 - **Probe.** `git grep -n -i dokka -- '*.kts' '*.toml'` prints nothing, and
-  `git grep -n -w lockDownScalarCoercion -- '*.kt'` prints only the KDoc line in
+  `git grep -n -w lockDownScalarCoercion 941cb74 -- '*.kt'` prints only the KDoc line in
   `sdk-serde-jackson/src/main/kotlin/org/dexpace/sdk/serde/jackson/JacksonObjectMappers.kt`.
 
 ## Hold a backticked name outside tests to rule 2.4 in review

@@ -255,7 +255,7 @@ class OkioBufferTest {
     }
 
     @Test
-    fun `exhausted returns true on an empty buffer and false otherwise`() {
+    fun `isExhausted returns true on an empty buffer and false otherwise`() {
         assertTrue(freshBuffer().isExhausted())
         val b = bufferWith(byteArrayOf(1))
         assertFalse(b.isExhausted())
@@ -404,7 +404,7 @@ class OkioBufferTest {
         val slice = b.slice(0, 7)
         b.close()
         // Closing an in-memory okio Buffer is a no-op for the buffer itself, but TeeSink and
-        // buffer slice consumers rely on slice.parentClosed propagation; verify a slice over
+        // buffer slice consumers rely on slice.rootClosed propagation; verify a slice over
         // a closed buffer surfaces the close via IllegalStateException on read.
         assertFailsWith<IllegalStateException> { slice.readByte() }
     }

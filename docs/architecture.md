@@ -159,7 +159,7 @@ provider via `ServiceLoader`. Zero or multiple providers with no explicit instal
 | `Buffer` | public | In-memory queue (`Source` + `Sink` + `snapshot()` for body previews) |
 | `IoProvider` | public | Single factory the adapter implements |
 | `Io` | public | `provider` getter + `installProvider(...)` |
-| `Sources` | internal | `Source.readNonZero` zero-byte-read guard (`IO-1`, `BODY-25`) |
+| `Sources` | internal | `Source.readStrict` zero-byte-read guard (`IO-1`, `BODY-25`) |
 | `TeeSink` | internal | `BufferedSink` that mirrors writes up to `tapLimit` into a `Buffer` or `TeeSink.Tap` |
 
 See [I/O Module](io.md) for full design documentation.
@@ -356,7 +356,7 @@ caller decorators; `Sender.of(transport)` returns an empty pipeline with no plug
 
 `sdk-serde-jackson` ships the Jackson 2.18 adapter: `JacksonSerde`, `JacksonObjectMappers`,
 `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandlers`, and
-`Extensions.kt`. `JacksonObjectMappers.createDefault()` installs `KotlinModule`,
+the internal `JavaTypes.kt` helpers. `JacksonObjectMappers.createDefault()` installs `KotlinModule`,
 `JavaTimeModule`, `Jdk8Module`, `TristateModule`, `OpenEnumModule`, and `JsonFieldModule`,
 disables `FAIL_ON_UNKNOWN_PROPERTIES`, and disables `WRITE_DATES_AS_TIMESTAMPS`.
 
@@ -686,11 +686,11 @@ keys on `Configuration`:
 | `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `ClaimableFutureTask` (internal), `TimedCondition`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal), `CallFailureMessages` (internal) |
 | `config` | `Configuration`, `Clock` |
 | `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation` (internal), `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding` (internal), `QueryParams`, `RequestConditions` |
-| `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver` (internal), `PipelineCompiler` (internal), `CallPlan` (internal), `Engine` (internal), `SyncDriver` (internal), `AsyncDriver` (internal), `Suspensions` (internal), `Origin` (internal), `OutboundSecretFilter` (internal), `SidePipeline` (internal), `SlotStage` (internal), `SingleAttemptStage` (internal), `EventLoopCheck` (internal), `CallEventLifecycle` (internal), `FetchBoundSender` (internal), `SemVer` (internal) |
+| `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver` (internal), `PipelineCompiler` (internal), `CallPlan` (internal), `Engine` (internal), `SyncDriver` (internal), `AsyncDriver` (internal), `Suspensions` (internal), `Origin` (internal), `OutboundSecretFilter` (internal), `SidePipeline` (internal), `SlotStage` (internal), `AttemptDeadlineStage` (internal), `EventLoopCheck` (internal), `CallEventLifecycle` (internal), `FetchBoundSender` (internal), `SemVer` (internal) |
 | `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` (internal) |
 | `http.pipeline.plugins` | `Redirect`, `RedirectStage` (internal), `Retry`, `RetryStage` (internal), `ResponseHeaderRetryPredicate`, `Auth`, `Tracing`, `TracingStage` (internal), `Logging`, `LoggingStage` (internal), `AttemptTraceContext` (internal), `HttpLogLevel`, `Monitor`, `EventHandler`, `Subscription`, `HttpErrorMapping`, `Idempotency`, `IdempotencyKeyGenerator`, `UserAgent`, `DateHeader`, `ObservedResponseBody` (internal), `RequestBodyPreview` (internal), `BodyPreviewFormat` (internal), `RetryAfter` (internal), `RetryBackoff` (internal) |
 | `http.request` | `Request`, `RequestOptions`, `AttributeKey`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `ObservedRequestBody` (internal), `Method` |
-| `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions`, `ForeignExchange` (internal) |
+| `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions`, `CompositeAbortHandle` (internal) |
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `RetryClassifiable` |
 | `http.sse` | `ServerSentEvent`, `ServerSentEventParser` (internal), `ServerSentEventReader`, `ServerSentEventListener`, `SseMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
 | `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `ContextSnapshot`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `UrlHeaderRedactor` (internal), `DroppedHeaderLogging`, `SpanExtensions`, `LeakDetector` (internal) |
@@ -710,7 +710,7 @@ keys on `Configuration`:
 | `sdk-async-netty` | `Sender.sendNettyFuture` (`NettyAdapters.kt`) |
 | `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
 | `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `JdkRequestBodyAdapter`, `DrainOnCloseBodySubscriber`, `IdleTimeoutInputStream`, `InterruptibleInputStream`, `JdkExchange`, `RequestAdapter`, `ResponseAdapter` |
-| `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandlers`, `Extensions` |
+| `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandlers`, `JavaTypes` (internal) |
 | `sdk-instrumentation-otel` | `OpenTelemetryTracer` (public), internal `OpenTelemetrySpan` |
 | `sdk-plugin-testing` | `HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `HttpPluginContractSupport`, `PinnedThreadListener`, `LoopbackTestServers`, `CallDriver` |
 | `sdk-shrink-test` | `ShrinkSurvivalApp` (R8 shrink-survival verification) |

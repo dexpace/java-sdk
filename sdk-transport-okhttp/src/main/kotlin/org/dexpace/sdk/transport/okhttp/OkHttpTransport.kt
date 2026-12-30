@@ -45,7 +45,7 @@ import okhttp3.Call as OkCall
  * Implements blocking [execute] only; [HttpTransport.executeAsync] stays `null` because OkHttp's
  * dispatcher imposes a per-host concurrency cap and spins up a second thread per call. For each
  * attempt, [execute] checks [TransportFailures.checkBeforeSend], registers `okCall.cancel()` on
- * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remaining] is
+ * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remainingTime] is
  * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
  * timeout.
  *
@@ -54,7 +54,7 @@ import okhttp3.Call as OkCall
  * (where the pipeline's check closes the response) or when a timeout or cross-thread `onAbort`
  * cancels the call. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
  * [InterruptedException] with the interrupt flag cleared; this transport catches it and throws
- * [TransportFailures.interrupted], restoring the flag.
+ * [TransportFailures.classifyInterrupted], restoring the flag.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [OkHttpClient]. [close] is a no-op because the
@@ -85,7 +85,7 @@ public class OkHttpTransport private constructor(
 
     /**
      * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
-     * [Call.remaining] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
+     * [Call.remainingTime] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
      * keep OkHttp's read timeout (SD-30).
      */
     @Throws(IOException::class)
@@ -427,7 +427,7 @@ public class OkHttpTransport private constructor(
         /**
          * How the transport logs a model-valid header OkHttp cannot encode and therefore drops
          * (e.g. a name with an interior space). Defaults to [DroppedHeaderLogging.WARN_ONCE_PER_HEADER]
-         * — one `WARN` the first time each such header is seen, the rest at verbose.
+         * — one `WARN` the first time each such header is seen, the rest at DEBUG.
          */
         public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 

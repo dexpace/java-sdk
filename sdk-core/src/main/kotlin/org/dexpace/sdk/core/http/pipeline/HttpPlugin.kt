@@ -28,7 +28,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
  * are reserved for the SDK's own built-in plugin classes (PLUG-15).
  *
  * ## Install scope and lifecycle
- * [install] is invoked during [HttpPipeline.Builder.build] in `requires`-topological order
+ * [install] is invoked during [HttpPipeline.Builder.build] in `requiredPlugins`-topological order
  * (Kahn's algorithm breaking ties by lowest entry position) and receives a dedicated per-install
  * scope [HttpPipeline.Builder], never the application's builder (PLUG-17). Only methods that
  * observe or narrow (such as `onRequest`, `onResponse`, `onFailure`, and `intercept`) are permitted

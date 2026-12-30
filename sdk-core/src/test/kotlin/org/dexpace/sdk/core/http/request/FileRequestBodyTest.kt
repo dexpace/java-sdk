@@ -111,7 +111,7 @@ class FileRequestBodyTest {
     }
 
     @Test
-    fun `writeTo emits only the requested slice when position and count are set`() {
+    fun `writeTo emits only the requested slice when offset and length are set`() {
         val file = tempFile()
         val payload = ByteArray(64) { it.toByte() }
         Files.write(file, payload)
@@ -154,7 +154,7 @@ class FileRequestBodyTest {
     }
 
     @Test
-    fun `constructor rejects negative position`() {
+    fun `constructor rejects negative offset`() {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         assertFailsWith<IllegalArgumentException> {
@@ -172,7 +172,7 @@ class FileRequestBodyTest {
     }
 
     @Test
-    fun `constructor rejects position larger than file size`() {
+    fun `constructor rejects offset larger than file size`() {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
         assertFailsWith<IllegalArgumentException> {
@@ -181,7 +181,7 @@ class FileRequestBodyTest {
     }
 
     @Test
-    fun `constructor rejects position plus count larger than file size`() {
+    fun `constructor rejects offset plus length larger than file size`() {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
         assertFailsWith<IllegalArgumentException> {

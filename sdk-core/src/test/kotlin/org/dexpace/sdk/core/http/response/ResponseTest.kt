@@ -151,7 +151,7 @@ class ResponseTest {
     }
 
     @Test
-    fun `message setter wires the reason phrase`() {
+    fun `reasonPhrase setter wires the reason phrase`() {
         val resp =
             Response.builder()
                 .request(request())

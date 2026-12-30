@@ -124,7 +124,7 @@ class LoggingEventTest {
 
     @Test
     fun `disabled level uses the NOOP singleton and emits no log lines`() {
-        val fake = RecordingSlf4jLogger(threshold = Level.ERROR) // VERBOSE -> DEBUG, disabled
+        val fake = RecordingSlf4jLogger(threshold = Level.ERROR) // DEBUG is disabled
         val logger = ClientLogger.forTesting(fake)
 
         // Run many iterations; with NOOP the chain must not produce events.

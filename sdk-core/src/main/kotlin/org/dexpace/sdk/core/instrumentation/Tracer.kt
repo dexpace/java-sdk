@@ -10,8 +10,8 @@ package org.dexpace.sdk.core.instrumentation
 /**
  * Factory for [Span] instances. The OpenTelemetry adapter lives in the separate
  * `sdk-instrumentation-otel` module (`OpenTelemetryTracer.create(...)`); `sdk-core` ships
- * [NoopTracer] as the default so a tracer can be plugged into
- * [org.dexpace.sdk.core.http.pipeline.plugins.Logging] without pulling a tracing runtime into
+ * only [NoopTracer], so a tracer can be plugged into
+ * [org.dexpace.sdk.core.http.pipeline.plugins.Tracing] without pulling a tracing runtime into
  * the core.
  *
  * Span kind convention (OBS-44, SD-62): this interface takes no span kind parameter. Bridges to

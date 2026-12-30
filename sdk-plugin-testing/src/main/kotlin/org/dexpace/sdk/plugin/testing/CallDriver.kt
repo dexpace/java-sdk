@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
  * (SD-76, SD-78, §6.15).
  *
  * Cancelling the returned [CompletableFuture] MUST cancel the underlying call. Ecosystem adapter
- * suites (coroutines, Reactor, Netty) supply their own [CallDriver] via [HttpPluginContract.routes].
+ * suites (coroutines, Reactor, Netty) supply their own [CallDriver] via [HttpPluginContract.callDrivers].
  */
 public fun interface CallDriver {
     /** Starts a single call for [request] with [options] through [pipeline]. */

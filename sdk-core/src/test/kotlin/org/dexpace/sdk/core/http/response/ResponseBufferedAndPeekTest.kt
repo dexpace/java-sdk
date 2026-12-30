@@ -46,7 +46,7 @@ class ResponseBufferedAndPeekTest {
             .build()
 
     @Test
-    fun `buffered handles lengths below, at, and above maxBytes for known and unknown lengths`() {
+    fun `buffer handles lengths below, at, and above maxBytes for known and unknown lengths`() {
         val cap = 5L
         for (unknownLength in listOf(false, true)) {
             val declared: (ByteArray) -> Long = { bytes -> if (unknownLength) -1L else bytes.size.toLong() }
@@ -77,7 +77,7 @@ class ResponseBufferedAndPeekTest {
     }
 
     @Test
-    fun `buffered and peek reject invalid maxBytes before reading and handle maxBytes 0, empty, and null bodies`() {
+    fun `buffer and peek reject invalid maxBytes before reading and handle maxBytes 0, empty, and null bodies`() {
         val reads = AtomicInteger(0)
         val countingBody =
             object : ResponseBody() {
@@ -197,7 +197,7 @@ class ResponseBufferedAndPeekTest {
     }
 
     @Test
-    fun `source error during buffered or peek closes the original body once and propagates`() {
+    fun `source error during buffer or peek closes the original body once and propagates`() {
         val closeCountBuf = AtomicInteger(0)
         val failingBufBody = failingBody(closeCountBuf)
         val err1 = assertFailsWith<IOException> { responseWith(failingBufBody).buffer(16L) }

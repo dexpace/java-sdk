@@ -47,7 +47,7 @@ public class EventDefinition<T : Any> private constructor(
 }
 
 /**
- * Low-level receiver of pipeline events registered on `HttpPipeline.Builder.eventSink` (SD-70,
+ * Low-level receiver of pipeline events registered on `HttpPipeline.Builder.addEventSink` (SD-70,
  * EVT-2, EVT-3, EVT-14).
  *
  * The runtime asks [observes] before constructing a payload and again before delivering to each

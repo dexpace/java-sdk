@@ -193,7 +193,7 @@ class HttpExceptionFactoryTest {
         assertEquals(true, ex.isRetryable)
     }
 
-    // ---- 4b. RetryClassifiable interface + error-body value slot --------------------------------
+    // ---- 4b. RetryClassifiable interface + error-body payload slot --------------------------------
 
     @Test
     fun `HttpException and NetworkException both implement RetryClassifiable`() {
@@ -208,15 +208,15 @@ class HttpExceptionFactoryTest {
     }
 
     @Test
-    fun `factory-produced exception carries a null value slot by default`() {
+    fun `factory-produced exception carries a null payload slot by default`() {
         // The deserialized error-body slot exists for the generated layer to populate; the
         // factory leaves it null because sdk-core does not parse bodies.
         val ex = HttpExceptionFactory.fromResponse(response(Status.BAD_REQUEST))
-        assertNull(ex.payload, "value slot must default to null")
+        assertNull(ex.payload, "payload slot must default to null")
     }
 
     @Test
-    fun `value slot round-trips a deserialized error payload`() {
+    fun `payload slot round-trips a deserialized error body`() {
         val payload = mapOf("code" to "rate_limited", "message" to "slow down")
         val ex =
             object : HttpException(

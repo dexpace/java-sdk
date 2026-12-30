@@ -23,8 +23,8 @@ import java.util.Collections
  * Pipeline secret check enforcing trusted-origin credential hygiene (SD-41, TRUST-2, TRUST-3,
  * TRUST-4).
  *
- * Runs inline on every attempt (including auth challenge replays) after Auth and before Logging /
- * Transport with zero coroutine frame allocation. Requests bound for a trusted origin are returned
+ * Runs inline on every attempt (including auth challenge replays) after Auth and before Tracing,
+ * Logging and the transport with zero coroutine frame allocation. Requests bound for a trusted origin are returned
  * untouched with zero allocation. Requests bound for an untrusted origin have every registered
  * secret header, every registered secret query parameter (matched after UTF-8 percent-decoding and
  * lower-casing via [UrlSyntax.normalizeQueryParamName], keeping the remaining query byte-exact), and

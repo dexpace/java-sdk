@@ -29,7 +29,7 @@ import java.util.concurrent.CompletionStage
  * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by
  * `call.remainingTime()`, register an abort action via `call.onAbort` where the native client supports
  * cancellation, and classify native failures through [TransportFailures.classify] and
- * [TransportFailures.interrupted].
+ * [TransportFailures.classifyInterrupted].
  *
  * ## Non-blocking execution
  * Override [executeAsync] ONLY when the transport starts the exchange without blocking the

@@ -227,7 +227,7 @@ public class AttemptStarted private constructor(
  *
  * [status] is `null` and [headers] is empty when the attempt failed before receiving headers.
  * Response [headers] are default-deny redacted with URL-valued headers scrubbed through
- * `UrlRedactor.redactUrlValue` (EVT-6).
+ * `UrlRedactor.redact` (EVT-6).
  *
  * @property callId Unique identifier of the call.
  * @property attempt One-based retry attempt number for the current hop.
@@ -354,13 +354,13 @@ public class RetryScheduled private constructor(
 /**
  * Payload for [CoreEvents.REDIRECT_FOLLOWED] (SD-70, EVT-4, REDIR-30).
  *
- * [from] and [to] are redacted URLs; [removedHeaderNames] is an unmodifiable copy (EVT-6).
+ * [fromUrl] and [toUrl] are redacted URLs; [removedHeaderNames] is an unmodifiable copy (EVT-6).
  *
  * @property callId Unique identifier of the call.
- * @property from Redacted source URL that returned the redirect response.
- * @property to Redacted destination URL resolved from the `Location` header.
+ * @property fromUrl Redacted source URL that returned the redirect response.
+ * @property toUrl Redacted destination URL resolved from the `Location` header.
  * @property status Redirect HTTP status code (e.g. `301`, `302`, `307`, `308`).
- * @property isCrossOrigin `true` when [to]'s origin is not in the call's trusted origin set (REDIR-8).
+ * @property isCrossOrigin `true` when [toUrl]'s origin is not in the call's trusted origin set (REDIR-8).
  */
 public class RedirectFollowed private constructor(
     public val callId: Long,

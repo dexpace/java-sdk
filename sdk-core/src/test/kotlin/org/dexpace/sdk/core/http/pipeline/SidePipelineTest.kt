@@ -66,18 +66,18 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Tests [Call.send], [Call.detachedSideSender], and the lazily built side pipeline (SD-52, SD-21, SD-27,
+ * Tests [Call.sendSubrequest], [Call.detachedSideSender], and the lazily built side pipeline (SD-52, SD-21, SD-27,
  * CALL-3, CALL-13, CALL-14, TRUST-8):
  * - lazy lock-free single-init on first use,
  * - no Auth and no handlers on side pipeline,
  * - `isSideCall = true` on `CallStarted` and `CallFinished` events,
  * - trust inheritance and SD-52(1) first-hop `IllegalStateException` (headers, query params,
  *   userinfo, origin-less URLs) vs redirect-hop stripping,
- * - bound deadlines (`call.send`: parent's `attemptTimeout` -> retryable `NetworkException`,
+ * - bound deadlines (`call.sendSubrequest`: parent's `attemptTimeout` -> retryable `NetworkException`,
  *   parent's call deadline cascade & refused registration -> `DeadlineExceededException`, parent
  *   cancel -> side `onAbort` + late response closed),
  * - unbound `call.detachedSideSender` outliving originating call with own options,
- * - `Call.NONE.send` and `Call.NONE.detachedSideSender` rejection, and virtual-thread compatibility.
+ * - `Call.NONE.sendSubrequest` and `Call.NONE.detachedSideSender` rejection, and virtual-thread compatibility.
  */
 class SidePipelineTest {
     private val apiReq = Request.builder().method(Method.GET).url(URL("https://api.example/v1/items")).build()
@@ -190,7 +190,7 @@ class SidePipelineTest {
         assertEquals(3, startedEvents.size)
         assertEquals(3, finishedEvents.size)
         assertEquals(listOf(false, true, true), startedEvents.map { it.isSideCall })
-        // Bound call.send finishes before the enclosing main call finishes; unbound detachedSideSender runs third.
+        // Bound call.sendSubrequest finishes before the enclosing call; unbound detachedSideSender runs third.
         assertEquals(listOf(true, false, true), finishedEvents.map { it.isSideCall })
     }
 
@@ -472,7 +472,7 @@ class SidePipelineTest {
         )
         assertEquals(1, strippedEvents.size)
 
-        // Nested pipeline's detachedSideSender inherits BOTH outer trustRoot + outer trustOrigin + inner trustOrigin
+        // Nested pipeline's detachedSideSender inherits BOTH outer trustRoot + outer + inner addTrustedOrigin
         val nestedTransport = okTransport()
         val capturedNestedSender = AtomicReference<Sender>()
         val inner =
@@ -673,7 +673,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `cancelling parent cancels bound call send while unbound detachedSideSender outlives parent`() {
+    fun `cancelling parent cancels bound call sendSubrequest while unbound detachedSideSender outlives parent`() {
         val sideAborts = AtomicInteger(0)
         val sideEntered = CountDownLatch(1)
         val sideSenderRef = AtomicReference<Sender>()
@@ -731,7 +731,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `Call NONE send and detachedSideSender throw IllegalStateException before any request`() {
+    fun `Call NONE sendSubrequest and detachedSideSender throw IllegalStateException before any request`() {
         val ex1 = assertFailsWith<IllegalStateException> { Call.NONE.sendSubrequest(apiReq) }
         assertTrue(ex1.message!!.contains("NONE"))
         val ex2 = assertFailsWith<IllegalStateException> { Call.NONE.detachedSideSender }
@@ -775,7 +775,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `bound call send inherits non-deadline pipeline defaults`() {
+    fun `bound call sendSubrequest inherits non-deadline pipeline defaults`() {
         val observedMaxRetries = AtomicReference<Int?>()
         val observedOpName = AtomicReference<String?>()
         val transport = okTransport()

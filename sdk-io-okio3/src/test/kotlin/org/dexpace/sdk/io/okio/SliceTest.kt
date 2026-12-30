@@ -151,7 +151,7 @@ class SliceTest {
     }
 
     @Test
-    fun `closing parent invalidates slice on exhausted`() {
+    fun `closing parent invalidates slice on isExhausted`() {
         val parent = source("payload")
         val slice = parent.slice(offset = 0, byteCount = 7)
         parent.close()
@@ -235,7 +235,7 @@ class SliceTest {
     }
 
     @Test
-    fun `slice exhausted returns true when remaining is zero`() {
+    fun `slice isExhausted returns true when remaining is zero`() {
         val parent = source("abcdef")
         val slice = parent.slice(offset = 0, byteCount = 3)
         assertFalse(slice.isExhausted())
@@ -244,7 +244,7 @@ class SliceTest {
     }
 
     @Test
-    fun `slice exhausted returns true when underlying source is exhausted before byteCount`() {
+    fun `slice isExhausted returns true when underlying source is exhausted before byteCount`() {
         val parent = source("abc")
         val slice = parent.slice(offset = 0, byteCount = 100)
         slice.readUtf8()
@@ -723,7 +723,7 @@ class SliceTest {
     fun `slice skip zero when offset exceeds source is no-op`() {
         val parent = source("abc")
         val slice = parent.slice(offset = 100, byteCount = 5)
-        // skip(0) should not throw even when realizeOffset reports EOF.
+        // skip(0) should not throw even when applyPendingOffset reports EOF.
         slice.skip(0)
     }
 

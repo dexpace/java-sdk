@@ -46,7 +46,7 @@ import java.nio.file.StandardOpenOption
  * @param mediaType Optional Content-Type for the body.
  * @param offset Starting byte offset within the file.
  * @param length Number of bytes to send starting at [offset], or `-1` to send the
- *   rest of the file. Stored after resolution in [length].
+ *   rest of the file. The [length] property holds the resolved count, never `-1`.
  */
 public class FileRequestBody
     @JvmOverloads

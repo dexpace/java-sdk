@@ -462,7 +462,7 @@ class SseStreamTest {
     }
 
     @Test
-    fun `fromReader binds an existing reader to a resource`() {
+    fun `of binds an existing reader to a resource`() {
         val resource = CountingCloseable()
         val reader = ServerSentEventReader(source("data: x\n\n"))
         val stream = SseStream.of(reader, resource)

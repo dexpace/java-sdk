@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.http.common
 /**
  * Typed value for the HTTP `Range` request header (RFC 7233).
  *
- * Produced via the [bytes], [suffix], or [from] factories, all of which perform
+ * Produced via the [bytes], [suffix], or [bytesFrom] factories, all of which perform
  * construction-time validation. Multi-range values (e.g. `bytes=0-100,200-300`) are
  * intentionally **not** supported by this type — call [parse] with a single range or
  * compose multiple `Range` headers at the [Headers.Builder] level.

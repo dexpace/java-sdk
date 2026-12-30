@@ -79,7 +79,7 @@ and `CoreEvents`), `auth` (credentials, `Authenticator`s, `SecurityRequirement`,
 view returned by `byPage()`, `PagedIterable`, 3 strategies, internal `PageWalker` driver),
 `operation` (`OperationRequest`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
 `OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`, `UrlHeaderRedactor`, `LeakDetector`,
-`Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readNonZero`),
+`Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readStrict`),
 `config` (`Configuration`, `Clock`), `internal` (shared internal helpers such as `Closeables`, `Futures`,
 `UrlResolver`, `UrlSyntax`, `OutboundHeaderPolicy`, `RetryClassifier`, `HttpDateFormat`). The full package map
 with highlights is in `README.md`.

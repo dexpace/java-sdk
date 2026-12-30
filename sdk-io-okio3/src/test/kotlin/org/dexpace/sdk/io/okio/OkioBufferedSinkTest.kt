@@ -19,7 +19,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 /**
- * Exercises [org.dexpace.sdk.io.okio.internal.OkioBufferedSink] — `closedFlag` propagation,
+ * Exercises [org.dexpace.sdk.io.okio.internal.OkioBufferedSink] — `closed` flag propagation,
  * `close()` idempotency, and every public method.
  */
 class OkioBufferedSinkTest {
@@ -133,7 +133,7 @@ class OkioBufferedSinkTest {
         assertEquals(6L, internal.size)
     }
 
-    // ----- closedFlag behavior -----
+    // ----- closed flag behavior -----
 
     @Test
     fun `close is idempotent`() {

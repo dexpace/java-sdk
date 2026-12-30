@@ -22,9 +22,8 @@ public enum class HttpLogLevel {
     /**
      * No `http.request`, `http.response`, or `http.response.body` log events are emitted.
      *
-     * Tracing spans still start and end when a [org.dexpace.sdk.core.instrumentation.Tracer] is
-     * configured on [Logging] (OBS-34). When neither logging nor tracing is active for a call,
-     * the runtime skips the logging stage without allocating a frame (OBS-45).
+     * The runtime skips the logging stage without allocating a frame (OBS-45). [Tracing] fills a
+     * slot of its own, so its spans still start and end (OBS-34).
      */
     NONE,
 

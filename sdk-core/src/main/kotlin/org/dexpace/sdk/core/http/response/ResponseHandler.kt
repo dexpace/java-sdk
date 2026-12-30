@@ -23,7 +23,7 @@ import java.io.IOException
  * A handler that reads the body **owns consuming and closing it**. [handle] is expected to leave
  * the response closed when it returns (whether it read the body or not), so callers do not need a
  * surrounding `use {}` block once they have delegated to a handler. The built-in [string] and
- * [empty] handlers honor this. Because the body is single-use, a handler must read it at most
+ * [discarding] handlers honor this. Because the body is single-use, a handler must read it at most
  * once; pair a handler with [ParsedResponse] when the typed value must be exposed lazily and
  * memoized so the body is consumed exactly once.
  *

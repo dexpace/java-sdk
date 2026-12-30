@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.client.Call
 
 /**
  * The abort handle of a response [call] delivered but did not send for: an interceptor got it from
- * `call.send`, another sender or a cache, and [exchange] is what aborts the exchange behind it.
+ * `call.sendSubrequest`, another sender or a cache, and [exchange] is what aborts the exchange behind it.
  * [exchange] is never one of these, so a response delivered again and again links no calls together. A
  * response that passed through several senders keeps the last one's hooks and its own exchange; those a
  * sender between the two registered are let go.

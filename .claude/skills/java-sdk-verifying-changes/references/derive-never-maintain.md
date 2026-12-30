@@ -28,7 +28,7 @@ two together both ways.
 - **Why.** A hand-written reference-field list drifted behind the model it mirrored, and an
   announcement predicate restated a writer's construct list without parameters, so new members went
   unchecked with the suite green (dexpace/morphic#119, dexpace/morphic#382).
-  `DigestAlgorithm.fromString` restates each constant in a `when` (#358).
+  `DigestAlgorithm.parse` restates each constant in a `when` (#358).
 - **Probe.** Add a member to the source without touching the list and confirm a test reddens; remove
   one from the list and confirm the same.
 

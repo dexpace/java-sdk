@@ -43,7 +43,7 @@ class LazinessTest {
         // No iteration started yet — no HTTP call should have happened.
         assertEquals(0, client.callCount)
 
-        // Even calling iterateAll() (without iterating) is lazy — the iterable is a thunk.
+        // Even calling items() (without iterating) is lazy — the iterable is a thunk.
         val iterable = paginator.items()
         assertEquals(0, client.callCount)
 

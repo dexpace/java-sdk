@@ -35,7 +35,7 @@ import java.io.IOException
  * @property request Request that produced this response.
  * @property protocol Wire protocol negotiated for the exchange.
  * @property status Parsed HTTP status.
- * @property message Reason phrase from the status line, or `null` if absent.
+ * @property reasonPhrase Reason phrase from the status line, or `null` if absent.
  * @property headers Response headers; may be empty but never `null`.
  * @property body Response body, or `null` for status codes without a payload (e.g. 204).
  */

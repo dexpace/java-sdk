@@ -22,7 +22,7 @@ import java.util.Locale
  * changes is how HA1 is constructed (see [DigestChallengeHandler]).
  *
  * The header `algorithm` parameter emitted on the `Authorization` reply uses the
- * full RFC 7616 spelling (e.g. `SHA-256-sess`) via [headerName].
+ * full RFC 7616 spelling (e.g. `SHA-256-sess`) via [wireName].
  *
  * SHA-512-256 (RFC 7616) is intentionally NOT supported in v1; servers offering
  * only that algorithm will fall through to `canHandle == false`.

@@ -129,13 +129,13 @@ class WaitsTest {
                 assertTrue(isCall, "childClock=$childReading: parent call deadline must stay classified as call")
             }
 
-            // awaitUntil must receive the full 10s remaining and succeed without false deadline failure.
+            // awaitCondition must receive the full 10s remaining and succeed without false deadline failure.
             val seenWaitArgs = ArrayList<Duration>()
             child.awaitCondition { rem ->
                 seenWaitArgs.add(rem)
                 true
             }
-            assertEquals(listOf(Duration.ofSeconds(10)), seenWaitArgs, "childClock=$childReading: awaitUntil budget")
+            assertEquals(listOf(Duration.ofSeconds(10)), seenWaitArgs, "childClock=$childReading: wait budget")
 
             // Sleep within parent budget succeeds and advances parent clock by 3s.
             child.sleep(Duration.ofSeconds(3))
@@ -146,7 +146,7 @@ class WaitsTest {
                 "childClock=$childReading: 7s left after 3s sleep",
             )
 
-            // Exceeding parent budget during awaitUntil throws DeadlineExceededException, never attempt timeout.
+            // Exceeding parent budget during awaitCondition throws DeadlineExceededException, never attempt timeout.
             val expiredInAwait =
                 assertFailsWith<DeadlineExceededException> {
                     child.awaitCondition { rem ->
@@ -1074,7 +1074,7 @@ class WaitsTest {
             org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
                 org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
             }
-        // Normal sleep + await + awaitUntil inside an async pipeline call
+        // Normal sleep + await + awaitCondition inside an async pipeline call
         val clock = ManualClock()
         val pipeline =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
@@ -1507,7 +1507,7 @@ private class TimesOutEarlyStage<T> : CompletableFuture<T>() {
     }
 }
 
-/** A clock whose [monotonic] reading [reads] gives and whose sleep is [sleeps]. */
+/** A clock whose [nanoTime] reading [reads] gives and whose sleep is [sleeps]. */
 private fun fakeClock(
     sleeps: (Duration) -> Unit = Clock.SYSTEM::sleep,
     reads: () -> Long,

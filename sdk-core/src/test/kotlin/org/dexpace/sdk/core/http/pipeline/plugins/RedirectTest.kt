@@ -497,7 +497,7 @@ class RedirectTest {
         assertEquals(listOf(false), observedCrossOrigin)
         val second = transport.requests[1]
         assertNull(second.headers.get(HttpHeaderName.AUTHORIZATION), "REDIR-7 always strips Authorization")
-        assertEquals("sid=abc", second.headers.get(HttpHeaderName.COOKIE), "SD-46 keeps Cookie on trustOrigin")
+        assertEquals("sid=abc", second.headers.get(HttpHeaderName.COOKIE), "SD-46 keeps Cookie on addTrustedOrigin")
         assertEquals("Basic px", second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION))
     }
 

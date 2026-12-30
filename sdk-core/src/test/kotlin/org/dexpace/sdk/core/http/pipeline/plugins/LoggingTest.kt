@@ -259,7 +259,7 @@ class LoggingTest {
             )
         assertFalse(
             disabledBackendStage.isActiveFor(raisedCall, null),
-            "backend with INFO and WARNING off and no tracer must leave stage inactive",
+            "backend with INFO and WARN off must leave stage inactive",
         )
 
         val tracedStage = TracingStage(RecordingTracer())
@@ -2132,7 +2132,7 @@ class LoggingTest {
             }
         assertSame(oom, thrown)
 
-        // Direct emitInstrumentationError must also rethrow VME rather than swallow it (PIPE-57).
+        // Direct logInstrumentationError must also rethrow VME rather than swallow it (PIPE-57).
         val diagThrown =
             assertFailsWith<OutOfMemoryError> {
                 logInstrumentationError(
@@ -2241,7 +2241,7 @@ class LoggingTest {
         }
 
     @Test
-    fun `OBS-20 throwing Clock monotonic during success and failure logging never fails call or leaks span`() {
+    fun `OBS-20 throwing Clock nanoTime during success and failure logging never fails call or leaks span`() {
         val fake = RecordingSlf4jLogger()
         val tracer = RecordingTracer()
         val failMonotonic = AtomicBoolean(false)
@@ -2281,7 +2281,7 @@ class LoggingTest {
                 )
                 .build()
 
-        // 1. Success path: throwing clock in emitResponseEvent logs diagnostic, returns 200, and ends span.
+        // 1. Success path: throwing clock in logResponse logs diagnostic, returns 200, and ends span.
         pipeline.send(Request.builder().get().url("https://api.example/ok").build()).use {
             assertEquals(Status.OK, it.status)
         }
@@ -2289,7 +2289,7 @@ class LoggingTest {
         val diagnostic = eventsNamed(fake, "http.instrumentation.emit_response_failed").single()
         assertEquals("HTTP logging failed (response_event)", diagnostic.message)
 
-        // 2. Failure path: throwing clock in emitFailureEvent logs diagnostic, preserves transport error, ends span.
+        // 2. Failure path: throwing clock in logAttemptFailure logs diagnostic, preserves transport error, ends span.
         failTransport.set(true)
         val thrown =
             assertFailsWith<IOException> {

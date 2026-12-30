@@ -308,7 +308,7 @@ class SecurityNonPluginTest {
         outerViaDelegate.send(Request.builder().get().url("https://a.example/root").build()).close()
         assertNull(leafTransport.requests.last().headers.get(xApiKey))
 
-        // Outer trustOrigin(B) flows into the nested pipeline (SD-45: outer trusted set U inner trustOrigin).
+        // Outer addTrustedOrigin(B) flows into the nested pipeline (SD-45: outer trusted set U inner addTrustedOrigin).
         val outerTrustingB =
             HttpPipeline.builder(innerPipeline.asTransport())
                 .addTrustedOrigin("https://b.example")
@@ -425,7 +425,7 @@ class SecurityNonPluginTest {
 
         assertTrue(
             trustError.get() is IllegalStateException,
-            "expected ISE on late trustOrigin, got ${trustError.get()}",
+            "expected ISE on late addTrustedOrigin, got ${trustError.get()}",
         )
         assertTrue(
             secretError.get() is IllegalStateException,
@@ -433,7 +433,7 @@ class SecurityNonPluginTest {
         )
         assertTrue(
             queryError.get() is IllegalStateException,
-            "expected ISE on late secretQueryParameter, got ${queryError.get()}",
+            "expected ISE on late addSecretQueryParameter, got ${queryError.get()}",
         )
 
         // And the built pipeline MUST NOT trust evil.example, and MUST strip both app & plugin secrets.

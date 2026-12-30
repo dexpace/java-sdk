@@ -21,7 +21,7 @@ import kotlin.concurrent.withLock
  *
  * [org.dexpace.sdk.core.http.response.ResponseBody.create] and
  * [org.dexpace.sdk.core.http.sse.SseStream] call [track] when they are constructed and
- * [Tracker.closed] from inside their idempotent close paths. When a tracked resource becomes
+ * [Tracker.markClosed] from inside their idempotent close paths. When a tracked resource becomes
  * phantom-reachable while still registered, it was dropped without `close()`, and the detector
  * logs one `WARN` (event `resource.leak`) through the SLF4J logger [LOGGER_NAME]. It **never closes
  * anything**: closing a caller-owned resource from a GC callback would run on an arbitrary thread
@@ -58,7 +58,7 @@ import kotlin.concurrent.withLock
  * JDK's own `Cleaner` thread, it is never shut down and nothing it encounters stops it: it
  * swallows interrupts, logger failures and any other error. The live set keeps each [Tracker]
  * strongly reachable until the resource is closed or reported. Removing the tracker from that set
- * decides the outcome: whichever of [Tracker.closed] and the reaper removes it first wins. So a
+ * decides the outcome: whichever of [Tracker.markClosed] and the reaper removes it first wins. So a
  * resource is reported at most once, and never after `close()` has completed.
  *
  * ## Caveats
@@ -110,7 +110,7 @@ internal object LeakDetector {
 
     /**
      * Begins tracking [resource] when detection is enabled; returns `null` (no allocation, one
-     * static read) when it is disabled. The owner calls [Tracker.closed] from its close path.
+     * static read) when it is disabled. The owner calls [Tracker.markClosed] from its close path.
      * The detector holds no strong reference to [resource], so tracking never extends its life.
      *
      * @param description non-blank label naming the resource in the report, e.g. `"ResponseBody"`.

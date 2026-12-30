@@ -469,7 +469,7 @@ class AuthChallengeAndHardeningTest {
     }
 
     @Test
-    fun `throwing Clock monotonic during async waiter failure handling detaches waiter and fails future`() {
+    fun `throwing Clock nanoTime during async waiter failure handling detaches waiter and fails future`() {
         val pool = Executors.newFixedThreadPool(4)
         try {
             val fetchEntered = CountDownLatch(1)
@@ -648,7 +648,7 @@ class AuthChallengeAndHardeningTest {
                 assertEquals("Bearer near-max-tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
             }
             // Second call sees now = Instant.MAX - 1s within refreshAhead=30s (must not overflow),
-            // starts detached refresh which fails and saturates aheadRefreshPausedUntil to Instant.MAX.
+            // starts detached refresh which fails and saturates proactiveRefreshPausedUntil to Instant.MAX.
             pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS).use {
                 assertEquals("Bearer near-max-tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
             }

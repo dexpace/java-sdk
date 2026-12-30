@@ -22,7 +22,7 @@ internal object UrlHeaderRedactor {
      * Allowed headers whose value is a URL: their query/fragment can carry credentials (an OAuth
      * code, a pre-signed signature, an implicit-flow token), so they are redacted through
      * [UrlRedactor] rather than logged verbatim. Kept to the plain-URL-valued headers only —
-     * headers like `Link`/`Refresh` have non-plain-URL syntax [UrlRedactor.redactUrlValue] is not
+     * headers like `Link`/`Refresh` have non-plain-URL syntax [UrlRedactor.redact] is not
      * built for.
      */
     internal val URL_VALUED_HEADERS: Set<HttpHeaderName> =

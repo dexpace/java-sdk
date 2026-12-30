@@ -25,9 +25,9 @@ import java.util.concurrent.atomic.AtomicReference
  * Conformance contract for [HttpPlugin] implementations (SD-76, SD-78, §6.15, §10.2).
  *
  * Plugin authors subclass this abstract JUnit 5 test class, implement [plugin], and optionally
- * customize [request], [script], [routes], and secret declarations. Multi-route cases execute
+ * customize [request], [configureHarness], [callDrivers], and secret declarations. Multi-route cases execute
  * across the built-in `blocking`, `pool`, `direct`, and `virtual-thread` (JDK 21+) routes plus any
- * additional routes supplied by [routes] (such as coroutine, Reactor, or Netty adapter routes).
+ * additional routes supplied by [callDrivers] (such as coroutine, Reactor, or Netty adapter routes).
  */
 public abstract class HttpPluginContract {
     /** Returns the [HttpPlugin] instance under test. */

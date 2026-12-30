@@ -235,7 +235,7 @@ class UrlCorpusTest {
                     }
                 }
 
-                // redactUrlValue gets the spelling as written, scheme-relative, and with scheme wss
+                // UrlRedactor.redact gets the spelling as written, scheme-relative, and with scheme wss
                 val variants = mutableListOf(spelling)
                 val schemeIdx = spelling.indexOf("://")
                 if (schemeIdx > 0) {
@@ -252,7 +252,7 @@ class UrlCorpusTest {
 
         assertTrue(checkedResolved > 200, "expected large resolved corpus, got $checkedResolved")
         assertTrue(checkedSameOrigin > 50, "expected many same-origin rows checked by (a), got $checkedSameOrigin")
-        assertTrue(checkedRedactedValues > 500, "expected large redactUrlValue corpus, got $checkedRedactedValues")
+        assertTrue(checkedRedactedValues > 500, "expected large UrlRedactor.redact corpus, got $checkedRedactedValues")
         assertTrue(checkedPathPreserved > 100, "expected many OkHttp-accepted path rows, got $checkedPathPreserved")
     }
 
@@ -381,7 +381,7 @@ class UrlCorpusTest {
     }
 
     /**
-     * (c) For `redactUrlValue` across raw, scheme-relative, and `wss://` variants.
+     * (c) For `UrlRedactor.redact` across raw, scheme-relative, and `wss://` variants.
      */
     private fun assertAssertionCOnValue(
         root: URL,
@@ -411,7 +411,7 @@ class UrlCorpusTest {
         for (token in exposed) {
             assertFalse(
                 redacted.contains(token),
-                "UrlRedactor.redactUrlValue leaked token=$token in output=$redacted for value=$value",
+                "UrlRedactor.redact leaked token=$token in output=$redacted for value=$value",
             )
         }
     }

@@ -109,7 +109,7 @@ final class JsonFieldJavaModelTest {
     private final Serde serde = JacksonSerde.withDefaults();
 
     @Test
-    void missingCreatorPropertiesDecodeToMissingAndAbsentRawJsonToNull() {
+    void missingCreatorPropertiesDecodeToAbsentAndMissingJsonValueToNull() {
         Account account = serde.getDeserializer().deserialize("{}", Account.class);
 
         assertSame(JsonField.Absent.INSTANCE, account.name());

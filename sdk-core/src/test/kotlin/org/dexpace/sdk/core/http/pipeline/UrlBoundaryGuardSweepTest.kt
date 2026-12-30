@@ -476,8 +476,8 @@ class UrlBoundaryGuardSweepTest {
             assertFalse(redactedUrl.contains("SECRET"), "redact(URL) leaked secret for $raw: $redactedUrl")
 
             val redactedValue = UrlRedactor.redact(raw)
-            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redactUrlValue must reject $raw")
-            assertFalse(redactedValue.contains("SECRET"), "redactUrlValue leaked secret for $raw: $redactedValue")
+            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redact must reject $raw")
+            assertFalse(redactedValue.contains("SECRET"), "redact leaked secret for $raw: $redactedValue")
         }
 
         val singleBackslashValues =
@@ -489,7 +489,7 @@ class UrlBoundaryGuardSweepTest {
             )
         for (raw in singleBackslashValues) {
             val redacted = UrlRedactor.redact(raw)
-            assertEquals(UrlRedactor.MALFORMED, redacted, "redactUrlValue must reject single leading backslash: $raw")
+            assertEquals(UrlRedactor.MALFORMED, redacted, "redact must reject single leading backslash: $raw")
             assertFalse(redacted.contains("SECRET"), "leaked secret for $raw: $redacted")
         }
 
@@ -832,8 +832,8 @@ class UrlBoundaryGuardSweepTest {
             assertTrue(UrlSyntax.hasInvalidAuthorityColon(auth, 0, auth.length), "expected invalid: $auth")
             val raw = "https://$auth/x?token=SECRET_Q"
             val redactedValue = UrlRedactor.redact(raw)
-            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redactUrlValue must reject $raw")
-            assertFalse(redactedValue.contains("SECRET"), "redactUrlValue leaked secret for $raw: $redactedValue")
+            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redact must reject $raw")
+            assertFalse(redactedValue.contains("SECRET"), "redact leaked secret for $raw: $redactedValue")
 
             runCatching { URL(raw) }.getOrNull()?.let { parsed ->
                 assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(parsed), "redact(URL) must reject $raw")
@@ -992,7 +992,7 @@ class UrlBoundaryGuardSweepTest {
         val delWss = "wss://\u007f/user:TOP_SECRET@evil.example/steal"
         val nulWss = "wss://\u0000/user:TOP_SECRET@evil.example/steal"
         for (raw in listOf(spaceValue, tabWss, delWss, nulWss)) {
-            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(raw), "redactUrlValue must reject $raw")
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(raw), "redact must reject $raw")
         }
 
         runCatching { URL(spaceValue) }.getOrNull()?.let { spaceUrl ->
@@ -1068,7 +1068,7 @@ class UrlBoundaryGuardSweepTest {
             val at = UrlSyntax.userinfoEndIndex(host)
             assertTrue(UrlSyntax.hasInvalidAuthorityColon(host, at + 1, host.length), "expected invalid host: $host")
             val redacted = UrlRedactor.redact("https://$host/steal")
-            assertEquals(UrlRedactor.MALFORMED, redacted, "redactUrlValue must reject $host")
+            assertEquals(UrlRedactor.MALFORMED, redacted, "redact must reject $host")
         }
 
         // Userinfo brackets are forbidden by RFC 3986 §3.2.1; 4-arg URL auto-bracketing yields trailing ']'.
@@ -1099,7 +1099,7 @@ class UrlBoundaryGuardSweepTest {
     }
 
     @Test
-    fun `LoggingStage attempt span omits server address and port for malformed and credential-shaped URLs`() {
+    fun `TracingStage attempt span omits server address and port for malformed and credential-shaped URLs`() {
         val badUrls =
             buildList {
                 add(URL("https://[::1%TOP_SECRET]/steal"))

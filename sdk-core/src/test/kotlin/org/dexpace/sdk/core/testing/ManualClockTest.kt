@@ -58,7 +58,7 @@ class ManualClockTest {
     }
 
     @Test
-    fun `monotonic is non-decreasing across advance calls`() {
+    fun `nanoTime is non-decreasing across advance calls`() {
         val clock = ManualClock(Instant.EPOCH)
         val m0 = clock.nanoTime()
         clock.advance(Duration.ofMillis(10))

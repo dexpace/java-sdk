@@ -31,7 +31,7 @@ import kotlin.concurrent.withLock
  * ## Delivery guarantees and re-entrancy
  * Events are delivered synchronously on the raising thread in subscription order with the call's
  * restored diagnostic context present (EVT-9). Any non-fatal exception thrown by a subscriber is
- * caught and logged at `WARNING` so remaining subscribers and the call continue unaffected
+ * caught and logged at `WARN` so remaining subscribers and the call continue unaffected
  * (EVT-9, OBS-20, XCUT-20).
  *
  * Events raised on a thread while this `Monitor` is already delivering on that same thread are
@@ -239,7 +239,7 @@ public class Monitor private constructor(
  * EVT-8, EVT-9).
  *
  * Implementations MUST be safe for concurrent invocation across calls sharing a pipeline (XCUT-11).
- * Any non-fatal exception thrown by [handle] is caught and logged at `WARNING` so the call and
+ * Any non-fatal exception thrown by [handle] is caught and logged at `WARN` so the call and
  * remaining subscribers proceed unaffected.
  *
  * @param T the non-null payload type of the subscribed [EventDefinition].

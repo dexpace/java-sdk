@@ -60,7 +60,7 @@ import java.util.Collections
  *    with [IllegalStateException] before any authenticator runs if the URL scheme is not `https`
  *    (case-insensitive). The same guard applies to challenge replays (AUTH-31).
  * 3. **Registration order (AUTH-40):** authenticators in a multi-scheme selected alternative run
- *    in the order they were registered with [Builder.authenticator], not the requirement map's key
+ *    in the order they were registered with [Builder.addAuthenticator], not the requirement map's key
  *    order, so signers registered last see every header earlier authenticators wrote.
  * 4. **Single replay on 401 (AUTH-30..33):** a `401` with `WWW-Authenticate` on a trusted request
  *    consults selected authenticators' `onChallengeAsync` (falling back to `onChallenge`) in

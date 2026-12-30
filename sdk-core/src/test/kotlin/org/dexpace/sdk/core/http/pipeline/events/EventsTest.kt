@@ -649,7 +649,7 @@ class EventsTest {
     }
 
     @Test
-    fun `URL-valued headers Location and Content-Location pass through UrlRedactor redactUrlValue`() {
+    fun `URL-valued headers Location and Content-Location pass through UrlRedactor redact`() {
         val respHeaders =
             Headers.builder()
                 .add(HttpHeaderName.LOCATION, "https://b.example/cb?code=planted&api-version=2026-01")
@@ -658,7 +658,7 @@ class EventsTest {
                 .build()
         val transport = FakeHttpTransport().respond { req, _ -> response(req, Status.FOUND, respHeaders) }
 
-        // Default allow-list includes Location (redacted via redactUrlValue) and excludes Content-Location (REDACTED).
+        // Default allow-list includes Location (redacted via redact) and excludes Content-Location (REDACTED).
         val defaultSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
             .addEventSink(defaultSink)
@@ -674,7 +674,7 @@ class EventsTest {
         assertEquals("REDACTED", defaultAttempt.headers.get(HttpHeaderName.CONTENT_LOCATION))
         assertFalse(defaultAttempt.headers.toString().contains("planted"))
 
-        // When Content-Location is allow-listed, it also passes through redactUrlValue.
+        // When Content-Location is allow-listed, it also passes through UrlRedactor.redact.
         val customSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
             .configureEventRedaction(

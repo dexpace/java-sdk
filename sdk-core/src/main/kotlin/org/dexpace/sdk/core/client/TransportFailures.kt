@@ -23,7 +23,7 @@ import java.util.concurrent.CancellationException
  * Shared pre-send checks and failure classification for [HttpTransport] implementations.
  *
  * Every transport checks [checkBeforeSend] before writing bytes to the wire and routes native
- * failures through [classify] or [interrupted], reading [Call]'s flags before exception types so
+ * failures through [classify] or [classifyInterrupted], reading [Call]'s flags before exception types so
  * cancellations and deadlines are classified identically across transports. A non-blocking
  * [HttpTransport.executeAsync] calls [checkBeforeSendAsync] and [classifyAsync] instead, which
  * ignore the submitting thread's interrupt flag: that thread is not the call's (TRANSPORT-32).

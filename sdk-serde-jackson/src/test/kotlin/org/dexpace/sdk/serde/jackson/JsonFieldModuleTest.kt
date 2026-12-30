@@ -973,7 +973,7 @@ class JsonFieldModuleTest {
     // ----- creator-bound models -----
 
     @Test
-    fun `a missing creator property decodes to Missing and is omitted on write`() {
+    fun `a missing creator property decodes to Absent and is omitted on write`() {
         val empty: CreatorBound = mapper.readValue("""{}""")
         assertSame(JsonField.Absent, empty.name)
         assertSame(JsonField.Absent, empty.count)
@@ -986,7 +986,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `an explicit JsonCreator parameter decodes a missing key to Missing`() {
+    fun `an explicit JsonCreator parameter decodes a missing key to Absent`() {
         assertSame(JsonField.Absent, mapper.readValue<AnnotatedCreator>("""{}""").value)
         assertEquals(JsonField.Known("v"), mapper.readValue<AnnotatedCreator>("""{"value":"v"}""").value)
     }
@@ -1198,7 +1198,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `Missing degrades to null where there is no key to omit`() {
+    fun `Absent degrades to null where there is no key to omit`() {
         assertEquals("null", mapper.writeValueAsString(JsonField.Absent))
         assertEquals("null", mapper.writeValueAsString(JsonField.Null))
         val list: List<JsonField<String>> = listOf(JsonField.Absent, JsonField.known("x"))
@@ -1210,7 +1210,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `Missing stays omitted inside an unwrapped and renamed property`() {
+    fun `Absent stays omitted inside an unwrapped and renamed property`() {
         val outer = Outer(Duo(a = JsonField.known("x")))
         assertEquals("""{"p_a":"x"}""", mapper.writeValueAsString(outer))
     }
@@ -1238,14 +1238,14 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `Missing map values write null unless content inclusion omits empty values`() {
+    fun `Absent map values write null unless content inclusion omits empty values`() {
         val labels = mapOf("a" to JsonField.Absent, "b" to JsonField.known("x"), "c" to JsonField.Null)
         assertEquals("""{"labels":{"a":null,"b":"x","c":null}}""", mapper.writeValueAsString(Labels(labels)))
         assertEquals("""{"labels":{"b":"x","c":null}}""", mapper.writeValueAsString(SparseLabels(labels)))
     }
 
     @Test
-    fun `nulls AS_EMPTY decodes an explicit null to Missing`() {
+    fun `nulls AS_EMPTY decodes an explicit null to Absent`() {
         assertSame(JsonField.Absent, mapper.readValue<NullsAsEmpty>("""{"x":null}""").x)
         assertEquals(JsonField.Known("v"), mapper.readValue<NullsAsEmpty>("""{"x":"v"}""").x)
     }
@@ -1281,7 +1281,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `a map of JsonValue decodes explicit null as JsonValue Null and round-trips`() {
+    fun `a map of JsonValue decodes explicit null as JsonNull and round-trips`() {
         val json = """{"extra":{"a":1.10,"b":null,"c":[1e400,"t"]}}"""
         val parsed: Bag = mapper.readValue(json)
         assertSame(JsonValue.JsonNull, parsed.extra["b"])
@@ -1289,7 +1289,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `a top-level JsonValue round-trips and a top-level null is JsonValue Null`() {
+    fun `a top-level JsonValue round-trips and a top-level null is JsonNull`() {
         val json = """[1,2.50,{"x":-0,"y":"z"},[],{}]"""
         val parsed: JsonValue = mapper.readValue(json, JsonValue::class.java)
         assertEquals(json, mapper.writeValueAsString(parsed))
@@ -1298,7 +1298,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `an absent JsonValue creator parameter has no value while an explicit null is JsonValue Null`() {
+    fun `an absent JsonValue creator parameter has no value while an explicit null is JsonNull`() {
         assertSame(JsonValue.JsonNull, mapper.readValue<RequiredRaw>("""{"any":null}""").any)
         assertFailsWith<MismatchedInputException> { mapper.readValue<RequiredRaw>("""{}""") }
     }
@@ -1592,7 +1592,7 @@ class JsonFieldModuleTest {
         customised.mapper.registerModule(marking())
         assertEquals("\"custom\"", customised.serializer.serialize(raw))
         assertEquals("""{"x":"custom"}""", customised.serializer.serialize(known))
-        // Missing is still omitted: that is the property writer's job, not the value serializer's.
+        // Absent is still omitted: that is the property writer's job, not the value serializer's.
         assertEquals("""{}""", customised.serializer.serialize(Holder(JsonField.Absent)))
     }
 

@@ -439,7 +439,7 @@ internal class KnownBadPinningPluginContract : HttpPluginContract() {
 }
 
 /**
- * Known-bad sample plugin #6 (§10.2): attempts to call application-only `trustOrigin(...)` on its
+ * Known-bad sample plugin #6 (§10.2): attempts to call application-only `addTrustedOrigin(...)` on its
  * install scope inside `install()`.
  */
 internal class KnownBadTrustOriginPlugin : HttpPlugin {

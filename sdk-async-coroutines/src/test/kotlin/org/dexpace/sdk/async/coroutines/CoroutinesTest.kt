@@ -710,7 +710,7 @@ class CoroutinesTest {
                 closeReleased.set(true)
                 assertTrue(
                     flagAfterRead.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                    "pre-existing interrupt on worker must survive ReadCancelState exit",
+                    "pre-existing interrupt on worker must survive WorkerCancellationState exit",
                 )
             } finally {
                 pool.shutdownNow()

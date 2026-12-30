@@ -14,7 +14,7 @@ import java.util.Locale
 /**
  * Enumeration of HTTP protocol versions the SDK can describe on a [org.dexpace.sdk.core.http.response.Response].
  *
- * The wire form (returned by [toString] and consumed by [get]) is lower-case with a slash
+ * The wire form (returned by [toString] and consumed by [parse]) is lower-case with a slash
  * separator — matching the ALPN identifiers (`http/1.1`, `h2`-like). [H2_PRIOR_KNOWLEDGE]
  * is a Kotlin-side marker (no formal ALPN form) used when an HTTP/2 connection is opened
  * without prior HTTP/1.1 upgrade.

@@ -55,7 +55,7 @@ public class OutboundHeaderPolicy(
     public fun isRestricted(name: String): Boolean = restrictedNamesLower.contains(name.lowercase(Locale.US))
 
     /**
-     * Whether this drop of [rawName] should log at `WARN` (else verbose), per [droppedHeaderLogging].
+     * Whether this drop of [rawName] should log at `WARN` (else `DEBUG`), per [droppedHeaderLogging].
      *
      * Callers MUST gate this behind `logger.isEnabled(LogLevel.WARN)` (see [copyHeaders]): under
      * [DroppedHeaderLogging.WARN_ONCE_PER_HEADER] the call records [rawName], so spending it while `WARN`
@@ -93,7 +93,7 @@ public class OutboundHeaderPolicy(
     /**
      * Copies outbound headers from [headers] to a native request builder via [addHeader].
      *
-     * Restricted names are skipped and logged at verbose under [droppedEvent]. Headers that
+     * Restricted names are skipped and logged at DEBUG under [droppedEvent]. Headers that
      * [addHeader] refuses with [IllegalArgumentException] are dropped individually and logged under
      * [rejectedEvent] using [droppedHeaderLogging] so a single rejected header never aborts the
      * exchange.
@@ -135,7 +135,7 @@ public class OutboundHeaderPolicy(
     public companion object {
         /**
          * Upper bound on the [DroppedHeaderLogging.WARN_ONCE_PER_HEADER] dedup set. Past this many
-         * distinct names, further first-drops log at verbose rather than growing the set unboundedly.
+         * distinct names, further first-drops log at DEBUG rather than growing the set unboundedly.
          */
         public const val MAX_WARNED_DROPPED_HEADERS: Int = 1024
 

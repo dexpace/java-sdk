@@ -59,7 +59,7 @@ public fun interface SseMapper<out T> {
         /**
          * A successfully decoded model to yield to the consumer.
          *
-         * @property model The decoded value.
+         * @property value The decoded value.
          */
         public class Value<out T>(public val value: T) : Result<T>()
 

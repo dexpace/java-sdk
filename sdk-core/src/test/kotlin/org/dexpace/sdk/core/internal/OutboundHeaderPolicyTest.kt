@@ -33,7 +33,7 @@ class OutboundHeaderPolicyTest {
     ): OutboundHeaderPolicy = OutboundHeaderPolicy(restricted, logging)
 
     @Test
-    fun `PER_OCCURRENCE warns on every drop`() {
+    fun `WARN_ALWAYS warns on every drop`() {
         val p = policy(DroppedHeaderLogging.WARN_ALWAYS)
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"))
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"), "every drop of the same header still warns")
@@ -41,10 +41,10 @@ class OutboundHeaderPolicyTest {
     }
 
     @Test
-    fun `ONCE_PER_HEADER warns on the first drop per name then goes verbose, case-insensitively`() {
+    fun `WARN_ONCE_PER_HEADER warns on the first drop per name then goes DEBUG, case-insensitively`() {
         val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"), "first drop of a header warns")
-        assertFalse(p.shouldWarnForDroppedHeader("X-Foo"), "repeat drop of the same header is verbose")
+        assertFalse(p.shouldWarnForDroppedHeader("X-Foo"), "repeat drop of the same header is DEBUG")
         assertFalse(p.shouldWarnForDroppedHeader("x-foo"), "dedup is case-insensitive")
         assertTrue(p.shouldWarnForDroppedHeader("X-Bar"), "a different header still warns once")
         assertFalse(p.shouldWarnForDroppedHeader("X-Bar"))
@@ -58,14 +58,14 @@ class OutboundHeaderPolicyTest {
     }
 
     @Test
-    fun `the default policy is ONCE_PER_HEADER`() {
+    fun `the default policy is WARN_ONCE_PER_HEADER`() {
         val p = OutboundHeaderPolicy(emptySet())
         assertTrue(p.shouldWarnForDroppedHeader("X-Foo"), "first drop warns under the default")
         assertFalse(p.shouldWarnForDroppedHeader("X-Foo"), "default dedups after the first warn")
     }
 
     @Test
-    fun `ONCE_PER_HEADER dedup set is bounded at MAX_WARNED_DROPPED_HEADERS`() {
+    fun `WARN_ONCE_PER_HEADER dedup set is bounded at MAX_WARNED_DROPPED_HEADERS`() {
         val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         for (i in 0 until OutboundHeaderPolicy.MAX_WARNED_DROPPED_HEADERS) {
             assertTrue(p.shouldWarnForDroppedHeader("X-Header-$i"))
@@ -77,7 +77,7 @@ class OutboundHeaderPolicyTest {
     }
 
     @Test
-    fun `ONCE_PER_HEADER concurrent burst never overshoots MAX_WARNED_DROPPED_HEADERS`() {
+    fun `WARN_ONCE_PER_HEADER concurrent burst never overshoots MAX_WARNED_DROPPED_HEADERS`() {
         val p = policy(DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         val threads = 16
         val perThread = 256
@@ -110,7 +110,7 @@ class OutboundHeaderPolicyTest {
 
     @Test
     fun `a drop logged while WARN is off leaves the once-per-header warning unspent`() {
-        // ONCE_PER_HEADER records a name when it warns: copyHeaders asks only when WARN can log, so
+        // WARN_ONCE_PER_HEADER records a name when it warns: copyHeaders asks only when WARN can log, so
         // a drop while WARN is off does not consume the one warning that name gets.
         val p = policy(logging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER)
         val warnOff = ClientLogger.forTesting(RecordingSlf4jLogger(threshold = Level.ERROR))
