@@ -1,7 +1,7 @@
 # sdk-core open issues — implementation plan for one pull request
 
 **Date:** 2026-12-30 · **Base:** `a3e09f0` · **Status:** ready to build · **Implements:**
-`docs/superpowers/specs/2026-12-30-sdk-core-issues-design.md` (the *design*; `CD-n`, `M1` to `M37` and `§n` are its)
+`docs/superpowers/specs/2026-12-30-sdk-core-issues-design.md` (the *design*; `CD-n`, `M1` to `M51` and `§n` are its)
 
 The design says what to build and why. This plan says in what order, who owns which file, how each slice is proved, and
 when it is done. It repeats no API: a step names the decision to open. Where a builder finds a decision wrong on real
@@ -40,8 +40,8 @@ may be built in any order, or side by side. S10 joins them.
 |---|---|---|
 | `HttpPipeline.kt`, `CallPlan.kt`, `PipelineCompiler.kt`, `SlotStage.kt`, `HttpPlugin.kt` | S8 | — |
 | `client/WireFailures.kt`, `client/TransportFailures.kt`, `internal/Fatal.kt` (CD-28's helper) | S3 | call them |
-| #602's six sites | S5 `AsyncPaginator.kt`, S7 `BearerTokenCache.kt`, S8 the other four | — |
-| `HttpSyntax`, `Immutables`, `HeaderRedactor`, `Request.kt`, reading a header's octets as UTF-8 | S2 | call them |
+| CD-28's sites | S5 `AsyncPaginator.kt`, S7 `BearerTokenCache.kt`, S8 the other four | — |
+| `HttpSyntax`, `Immutables`, `HeaderRedactor`, `Request.kt` | S2 | call them |
 | `Response.withBody`, `ResponseExtensions.kt` | S4 | S8 calls `withBody` from its own `StreamedResponseBody` |
 | `RequestOptions.kt` | S5 | — |
 | `ErrorBoundaryTest` | S3, then S4 | S5 and S6 test their exits in their own classes |
@@ -59,7 +59,10 @@ slice that leaves them to S10 leaves the build red. Before its first commit it r
 git grep -lE '<the names it removes>' -- 'sdk-*/src/**' 'sdk-*/*.kts' 'sdk-*/*.properties'
 ```
 
-and edits each hit in the same slice: the adapters, `HttpTransportContract`, `ExampleApp`, `ShrinkSurvivalApp`,
+and edits each hit in the same slice. **Two changes delete no name, and only the compiler finds their sites**, so S3 and
+S4 also compile every module before their first commit: members that no longer declare `IOException` leave an
+unreachable `catch` in Java, and a `Response.body` that is never null turns each `body?.` into an error, at least 65 in
+16 files. The hits are the adapters, `HttpTransportContract`, `ExampleApp`, `ShrinkSurvivalApp`,
 `PipelineAllocationBenchmark`, and the keep rules under `META-INF/proguard`, which name `Serializer`, `Deserializer`
 and `OkioIoServiceProvider`.
 
@@ -68,7 +71,8 @@ and `OkioIoServiceProvider`.
 1. Writes the failing test for each issue it closes first, using the issue's own input, and keeps the output it failed
    with for the Test plan.
 2. Plants the defects its table lists, sees each go red, and removes them. A defect that leaves every test green means
-   the test is missing, not that the plan was wrong to ask.
+   the test is missing, not that the plan was wrong to ask. A race is planted ten times over, as
+   `java-sdk-verifying-changes` asks, or decided by a latch or by Lincheck.
 3. Deletes what it replaces in the same commit, and leaves no deprecated alias.
 4. Passes `./gradlew build`, and runs `apiDump` only for changes the design names. The build includes the allocation
    gate, which fails in both directions: a scenario that becomes cheaper than its baseline by more than the margin needs
@@ -91,15 +95,17 @@ An issue is listed where its last part lands, so no slice claims an issue that a
    `sdk-core` drops `java-test-fixtures`. Every module's tests use the kit. The listener's services file moves to the
    test resources of the four modules CD-34 names. This comes first, so later slices edit fixtures where they will stay.
 2. Declare `api(libs.slf4j.api)` in `sdk-core`, drop the root `compileOnly`, and delete the absence support CD-2 lists.
+   Add the check for the 2.0 API to `ClientLogger`, and a run of one test with `slf4j-api` 1.7 on the classpath.
 3. Declare each public dependency as `api(…)` (CD-34), adding `jackson-databind` to the version catalog, and add
    `sdk-consumer-test`.
 4. Take `IoProviderContract` out of M20's five files as CD-3 divides them. Add an over-length write, which fails on
    Okio (M30); fix `OkioBuffer.write` and `OkioBufferedSink.write`, and see Okio pass.
-5. Write `JdkIoProvider`, `SegmentBuffer` and the two buffered adapters until they pass it too.
+5. Write `JdkIoProvider`, `SegmentBuffer` and the two buffered adapters until they pass it too, the kept segment and the
+   whole-chunk sink included.
 6. Replace `Io`'s state (CD-3). Delete discovery, `OkioIoServiceProvider`, its services file and its keep rule. In
-   `IoTest`, ten tests go with it: three on `selectProvider`, three on `loaderSearchOrder`, two on `ServiceLoader`, the
-   one on `loadCandidates`, and the one that installs Okio after its shim was resolved. The one that expects a warning
-   is rewritten for the new event. The one that installs the instance already handed out keeps expecting none.
+   `IoTest`, thirteen tests go with it: three on `selectProvider`, three on `loaderSearchOrder`, two on
+   `ServiceLoader`, the one on `loadCandidates`, and the four on the warning for replacing a provider that was handed
+   out.
 7. Delete the members CD-4 names and merge the chunk constants.
 8. In every test outside `sdk-io-okio3`, remove the provider installs and write `Io.provider` where `OkioIoProvider` is
    named; drop `sdk-core`'s test dependency on that module. Besides the discovery tests, one `sdk-core` test noticed a
@@ -110,9 +116,11 @@ An issue is listed where its last part lands, so no slice claims an issue that a
 | Test | Must fail when |
 |---|---|
 | `IoProviderContract`, both providers | `SegmentBuffer.write` moves a segment without reducing `source.size`; a peek reads its parent's cursor; a write after `close` throws `IllegalStateException`; a `Source` returning 0 is read again; an over-length write moves what there is |
-| `IoStateInterleavingTest` (Lincheck). `sdk-core/build.gradle.kts` names such tests twice: excluded from `test`, where Kover breaks them, and included in `interleavingTest` | `provider` returns the built-in one without moving to `DefaultInUse` |
-| `sdk-consumer-test` | One module's `api(…)` goes back to `implementation(…)` |
-| A check in the kit that its main resources hold no `META-INF/services` entry | The listener's file is back there |
+| `IoTest`: many threads install two providers, and exactly one instance wins; the same instance twice is no error | `installProvider` reads, then sets |
+| `JdkIoProviderTest`: M46's gigabyte each way, by `getThreadAllocatedBytes` | A drained segment is dropped; the sink passes on a part-filled one |
+| `ClientLoggerTest` with `slf4j-api` 1.7 | The check for the 2.0 API is removed |
+| `sdk-consumer-test`, whose `sdk-core` source set calls `LoggerFactory` | One module's `api(…)` goes back to `implementation(…)` |
+| A check in the kit that its main resources hold no `META-INF/services` entry, and one in each of the four modules that the listener ran | The listener's file is back there; one module's copy is missing |
 
 This is the largest mechanical slice, so commit steps 1, 2–3, 4–6, 7–8 and 9 separately.
 
@@ -130,20 +138,20 @@ This is the largest mechanical slice, so commit steps 1, 2–3, 4–6, 7–8 and
    In `sdk-core` the 16 keep their assertions and build their input with `rewrittenUrl`. The 8 in the transports become
    `RequestTest` rows as CD-8 says. **None is deleted without its replacement**: most hold that a secret never reaches a
    malformed authority.
-6. Read a redirect target and a `Link` target back as UTF-8 (CD-33), at `RedirectStage.resolveTarget` and in
-   `LinkHeaderPaginationStrategy`. This may land before S9's octet mapping: a value OkHttp has already decoded spells
-   no UTF-8 and is left alone.
-7. Write `CollectionAccessorsTest`. It parses `sdk-core.api` for methods returning `java/util/List`, `Set`, `Map` or
-   `Collection` and fails for one that is not in its table. Later slices keep the table current.
+6. Write `CollectionAccessorsTest`. It parses `sdk-core.api` for methods returning `java/util/List`, `Set`, `Map` or
+   `Collection`, and for static fields of those types, and fails for one that is not in its table. Later slices keep the
+   table current.
+7. Update the tests that hold the old shape: `EngineTest` ("sendAsync runs across direct, pool…") and `ResponseTest`
+   ("newBuilder round trip") compare responses by value, `HeadersTest` ("toString delegates to the underlying map")
+   expects the raw map, and `ETagTest` rejects `strong("")`.
 
 | Test | Must fail when |
 |---|---|
-| `CollectionAccessorsTest` | `Headers.values` returns the stored `ArrayList`; a row is deleted |
-| `ModelToStringTest`, with a planted secret in a header, the userinfo and a query value | `Headers.toString` prints an unlisted name's value |
+| `CollectionAccessorsTest` | `Headers.values` returns the stored `ArrayList`; `Status.CANONICAL` is a plain `listOf`; a row is deleted |
+| `ModelToStringTest`, with a planted secret in a header, the userinfo, a query value and a form field | `Headers.toString` or `QueryParams.toString` prints an unlisted name's value |
 | `QueryParamsTest` | Pairs are grouped by name |
-| `HeadersTest`, `MediaTypeTest`: equality by value, the lenient flag ignored | The lenient flag is lost by `addAll` or by the copy constructor; equality falls back to identity |
-| `RedirectTest`: `/café`, `/Été?q=é` and the host `bücher.example` as raw UTF-8 octets; a lone `0xE9` | The octets are percent-encoded instead of read as UTF-8 |
-| `RequestTest`: each `url` overload; the refusal quotes no secret | One overload skips the check |
+| `HeadersTest`, `MediaTypeTest`: equality by value; `text/plain; charset=ISO-8859-1; file name=x` keeps its charset | Equality falls back to identity; a parameter with a bad name fails the parse |
+| `RequestTest`: each `url` overload; the refusal quotes no secret; inbound headers holding `é` are refused, and accepted once it is removed | One overload skips the check; `headers(Headers)` copies without checking |
 | `OutboundSecretFilterTest`, its assertions unchanged, its malformed inputs set through `rewrittenUrl` | The filter rebuilds with `url` in place of `rewrittenUrl` |
 
 ### S3 — Errors (CD-9 to CD-11, `classify` from CD-33, the helper of CD-28)
@@ -151,141 +159,188 @@ This is the largest mechanical slice, so commit steps 1, 2–3, 4–6, 7–8 and
 **Finishes:** #250, #255, #470.
 
 1. Move the three SPI types to `client`, with `NetworkException`'s two new parameters, which `rebuildFailure` copies.
-   Add `internal/Fatal.kt`, and `Call.reachedServer` with its one writer.
+   Add `internal/Fatal.kt`; `Call.unreachedAttempts` with its two writers; and the copy `normalizeCallFailure` makes.
+   `RedactedToStringTest` requires every public class of `client` to be final: leave `Throwable`s out of that check,
+   since `NetworkException` stays open.
 2. Add `errors/` and `ErrorResponse` (without `decodeBodyOrNull`, which S4 adds). Replace `HttpExceptionFactory`.
 3. Add `WireFailures.kt`. Convert at the entries CD-9 lists, and at the exits that exist now: `send` and `sendAsync` on
-   the pipeline and the two side senders, the handler overloads, `ParsedResponse.value` and `throwOnError`. S4 adds
-   `decode`, S5 the page walks, S6 the event stream; until then a failed read inside a page or event loop stays an
-   `IOException`. Give `asTransport()` its internal entry.
+   the pipeline and the two side senders, `FetchBoundSender`'s two failures, the handler overloads, `throwOnError`,
+   `HttpException.from`, `ErrorResponse.read`, and the closing and reading members of `Response`, `ParsedResponse` and
+   `ResponseBody`, with `closeBody()` for the engine. S4 adds `decode`, S5 the page walks, S6 the event stream; until
+   then a failed read inside a page or event loop stays an `IOException`. Give `asTransport()` its internal entry. Turn
+   the two refusals of `RedirectStage` that a server can cause into the failure CD-9 names.
 4. Apply the classification table of CD-33 in `TransportFailures.classify`, walking the whole cause chain for a
    certificate failure.
 5. Update the existing tests. In `sdk-core`, 98 tests in 23 classes assert the old type (M17). Each moves to the new
-   type and keeps its other assertions; the one that reads suppressed errors reads them from the `cause`.
+   type and keeps its other assertions; the one that reads suppressed errors reads them from the `cause`. Outside it, so
+   do 11 tests in the OkHttp transport and 9 in the JDK one (M51), and those that catch what `send` throws in
+   `OpenTelemetryTracerTest` and `MonitorRecipeTest`. `LoggingTest` pins the name of `NetworkException`'s class as the
+   thrown type and as `error.type`; these now differ. `HttpExceptionFactoryTest` rejects 1xx and 3xx, which `from` maps
+   to the base class.
 
 | Test | Must fail when |
 |---|---|
-| `ErrorBoundaryTest`, exits: a transport that fails, times out, is cancelled and is interrupted, blocking and async, gives the three types; `asTransport()` gives `IOException`, with `Call.NONE` too | One `toSdkException` is removed; `asTransport()` calls the public `sendAsync` |
+| `ErrorBoundaryTest`, exits: **one row per line of CD-9's exit table**, each with a transport that fails, times out, is cancelled and is interrupted, blocking and async where the exit has both; `asTransport()` gives `IOException`, with `Call.NONE` too; a hook that throws `InterruptedIOException("timeout")` with nobody interrupted gives a `TransportException` | One `toSdkException` is removed, tried at each exit; `asTransport()` calls the public `sendAsync`; the type alone decides a cancellation |
+| A Java test: `try (Response r = sender.send(q))` with `catch (SdkException e)` alone, and `new TransportException("x", io)`, compiled and run over a dead connection | `Response.close` declares `IOException` |
 | `ErrorBoundaryTest`, entries: one row per member CD-9 lists, and one per stage that fails later, blocking and async: user code whose nested send fails on the network → Retry sends again | `callUserCode` is removed at a hook, the interceptor, `execute` or `authenticate`; the conversion is removed in `mapStageThrowable` |
 | `BearerSharedFetchTest`: a second waiter fetches again after the fetch it shared failed on its runner's deadline | `callUserCode` is removed at `getToken`. The entries test stays green there (M17), so if this one does too, write the row that does not |
-| `ReachedServerTest`: a POST whose first attempt times out reading, gets a 503 or gets a 303, and whose last is refused; the same inside a nested pipeline; two refusals; a refusal after a side request that succeeded | The flag is read from the last `NetworkException` alone; a side call marks its parent |
+| `ReachedServerTest`, each row blocking, async, and **async over a non-blocking transport with no event sink**: a POST whose first attempt times out reading, gets a 503 or gets a 303, and whose last is refused; the same in a nested pipeline, under an empty outer one and under `Redirect`, and in a pipeline a wrapping transport sends through; a call cancelled mid-attempt. And with `false`: two refusals; a call deadline that passes in the backoff after them; a hook that fails before anything is sent; a refusal after a side request that succeeded | The flag is read from the last `NetworkException` alone; the counter rises in `emitAttemptFinished`; `normalizeCallFailure` passes the last failure on as it is |
 | `BearerSharedFetchTest`: a certificate failure shared by two calls ends both after one attempt | `rebuildFailure` drops the flags |
 | `HttpExceptionTest`: every code from 400 to 599 | `ServiceUnavailableException` extends `HttpException` directly |
-| `ErrorResponseTest`: M3; a body over the cap; with `HttpErrorMapping`, a call cancelled while the error body is read, over a stream that fails with a plain `IOException` | The read failure replaces the 404; the cancelled call ends as a 404 |
-| `TransportFailuresTest`: M23's four chains, one of them the JDK 21 shape | Only the direct cause is looked at |
+| `ErrorResponseTest`: M3; a body over the cap; with `HttpErrorMapping`, a call cancelled while the error body is read, over a stream that fails with a plain `IOException`, and a blocking caller interrupted there | The read failure replaces the 404; the cancelled call, or the interrupted one, ends as a 404 |
+| `HttpExceptionTest`: the default message, for a URL with a secret in its path; `from` a 2xx is refused | The message holds the path |
+| `TransportFailuresTest`: M23's four chains, one of them the JDK 21 shape, and one row per line of CD-33's table | Only the direct cause is looked at |
 
 ### S4 — Serde, bodies and the Jackson module (CD-12 to CD-16, CD-36)
 
 **Finishes:** #240, #261, #299, #340, #344, #350, #426, #450, #451, #452, #456, #489, #490, #491, #492, #493, #494. Not
 labelled: #431.
 
-1. Rewrite `TypeRef` (CD-13), then `Serde` with `JacksonSerde`, and `SerdeContract` in the kit.
+1. Rewrite `TypeRef` (CD-13), then `Serde` with `JacksonSerde` and its `rootType` rule, and `SerdeContract` in the kit.
+   Add the three keep rules to `sdk-core.pro`, and a captured `List<…>` to `ShrinkSurvivalApp`; see `r8Run` fail without
+   them.
 2. Rewrite `RequestBody`'s factories and `toReplayable`, then `MultipartBody` and `FileRequestBody`. Drop
    `ObservedRequestBody`'s override, and have its three tests on the wrapped copy assert the captured bytes.
-3. Make `Response.body` non-null, with `EMPTY`, `isReplayable` and `Response.withBody`. `EMPTY`'s class stays private to
-   `ResponseBody`: two threads that could initialise a class and its subclass separately can deadlock.
+3. Make `Response.body` non-null, with `EMPTY`, `isReplayable` and `Response.withBody`. Delete
+   `ResponseBody.abortHandle` and, with it, the way to open an `SseStream` over a body alone. `EMPTY`'s class stays
+   private to `ResponseBody`: two threads that could initialise a class and its subclass separately can deadlock. This
+   breaks null branches in both transports, both event adapters, `PluginHarness`, `HttpPluginContractSupport` and the
+   two sample apps.
 4. Add `Response.decode`, `ResponseHandler.decoding` and `ErrorResponse.decodeBodyOrNull`, with their row in
-   `ErrorBoundaryTest`. Delete `JsonResponseHandlers.kt`.
-5. Do the Jackson items of CD-36.
+   `ErrorBoundaryTest`, and give `string()` and `discarding()` the status check. Delete `JsonResponseHandlers.kt`.
+5. Do the Jackson items of CD-36, `TristateModule`'s name included.
+6. Update the tests that hold the old shape: a `null` body in `ResponseTest`, `ResponseBufferedAndPeekTest`,
+   `AsyncAmbientInterruptSweepTest` and `SseStreamTest` ("throws when the response has no body"); mark and reset in
+   `RequestBodyTest`. `SerializerTest`, `DeserializerTest`, `RequestBodyDxTest`, `RequestBodyJavaTest`,
+   `ResponseExtensionsTest` and `JsonResponseHandlersTest` go with what they test, each case that still applies moved.
 
 | Test | Must fail when |
 |---|---|
-| `RequestBodyTest`: M1; `héllo` in ISO-8859-1; `€` in ISO-8859-1; a cap passed at once and part-way | The charset is fixed to UTF-8; the cap is checked only after buffering |
-| `ResponseBodyTest`: two concurrent empty responses, one aborted | `EMPTY` stores the abort handle |
-| `ResponseDecodeTest`: 204 with an empty body, 404 with JSON, 304, a body that dies half-way, a chunked body | Emptiness is read from `contentLength()` |
-| `TypeRefTest`: M12; a captured and a built `List<Pet>` decode the same JSON to equal values; `of(List.class)` fails | The superclass check is removed |
-| `SerdeContract`: M8's round trip; a stream that fails inside a list (M24) | `encode` uses `writeValueAsBytes(value)`; the unwrapping of `JsonMappingException` is removed |
+| `RequestBodyTest`: M1; `héllo` in ISO-8859-1; `€` in ISO-8859-1; `charset=latin-1`, which the JVM does not know; a cap passed at once, and part-way through a stream that counts what was pulled; the caller's stream is still open after the write | The charset is fixed to UTF-8, or falls back to it for an unknown one; the cap is checked only after buffering |
+| `ResponseBodyTest`: a replayable body gives a fresh source each time, any other the same one | `isReplayable` is true for a streamed body |
+| `ResponseTest`: `buffer` holds nothing of the call; `peek`'s copy keeps the abort handle | `buffer` calls `withBody` before it closes; `peek` builds a new response |
+| `ResponseDecodeTest`: 204 with an empty body, 404 with JSON, 304, a body that dies half-way, a chunked body, **an empty chunked 200**, a serde that returns `null` | Emptiness is read from `contentLength() == 0`; the null passes |
+| `ResponseHandlerTest`: `string()` and `discarding()` on a 404 | They ignore the status |
+| `TypeRefTest`: M12; a captured and a built `List<Pet>` decode the same JSON to equal values; `of(List.class)` fails; `listOf(of(int.class))` decodes `[1,null]` with its `null` | The superclass check is removed; `of` keeps the primitive |
+| `SerdeContract`: M8's round trip; M41's pairs, one per shape: a sealed interface, a subclass in a list and in a map, a generic envelope and its subclass, `HashMap.values()`; a stream that fails inside a list (M24) | `encode` uses `writeValueAsBytes(value)`, or `writerFor(declared)`; the fallback for a lost element type is removed; the unwrapping of `JsonMappingException` is removed |
+| `r8Run` | One of the three keep rules is removed |
 
 ### S5 — Operations and pagination (CD-17 to CD-21)
 
 **Finishes:** #267, #315, #319, #321, #332, #408, #409, #413, #417, #461, #462, #466, #603.
 
-1. Rewrite `OperationRequest`, its assembler and the three `Operations` helpers; rename `RequestOptions.merge` to the
-   public `mergedWith`.
-2. Write `Page`, `PaginationStrategy` and `PageWalk`; port `Paginator`, then `AsyncPaginator`, onto `PageWalk`. Put
-   `reportFatal` at the walk's site of #602, the completion lambda of `step()`.
+1. Rewrite `OperationRequest` and its assembler, `buildUrl` in #413's form; rename `RequestOptions.merge` to the public
+   `mergedWith`.
+2. Write `Page`, `PaginationStrategy` and `PageWalk`, which keeps `PageWalker`'s interrupt check; port `Paginator`, then
+   `AsyncPaginator`, onto `PageWalk`. Put `reportFatal` at the walk's site of #602, the completion lambda of `step()`,
+   and rethrow what `fetchPage` catches. Reverse the two assertions of `ErrorExitCloseSweepTest` CD-21 names.
 3. Rewrite the three strategies on `withQueryParameter`, in the new `RequestExtensions.kt`, and `HttpSyntax`. Delete
    what CD-18 lists. Move the two `maxPages` tests CD-20 names to a cursor that advances.
 
 | Test | Must fail when |
 |---|---|
-| `OperationRequestTest`: the path cases of #267; an empty value; a security requirement reaching the `Auth` slot, by `send` and by both `sendAsync` forms | The dot check looks at each value instead of the assembled path (`{a}{b}` with two dots) |
-| `PaginatorTest`: M10 with and without items; `maxPages`; `pagesFrom` a foreign saved request; a typed envelope; a loop left early holds no connection; a send and a body that fail give a `TransportException` | The repeat check is removed; `pagesFrom` skips the origin rule |
-| `AsyncPaginatorTest`: the same walks; #603's test; 10,000 pages that complete at once | The trampoline recurses |
-| A Java test that catches `SdkException` around a page loop | — (it compiles) |
+| `OperationRequestTest`: the path cases of #267; an empty value; an operation's security requirement reaching the `Auth` slot through `mergedWith`, by `send`, by `sendAsync` and by a paginator | The dot check looks at each value instead of the assembled path (`{a}{b}` with two dots) |
+| `PaginatorTest`: M10 with and without items; a last page that leads back to the first request; `maxPages`; `pagesFrom` a foreign saved request; a typed envelope; a loop left early holds no connection; a send and a body that fail give a `TransportException`; a `VirtualMachineError` from `close` after a parse failure | The repeat check is removed, or compares with the request just sent alone; `pagesFrom` skips the origin rule; `receive` uses `response.use` |
+| `PageWalkerInterruptTest`, on `PageWalk`, over a sender that is no pipeline | The interrupt check is dropped |
+| `AsyncPaginatorTest`: the same walks; #603's test, and one where `sendAsync` itself throws the error; 10,000 pages that complete at once | The trampoline recurses; `fetchPage` only fails the future |
+| A Java test that catches `SdkException` around a page loop **over a dead connection**, and one that decodes inside a `CursorExtractor` lambda | The iterator lets the `IOException` through; `extract` declares nothing |
 
 ### S6 — Events and the async adapters (CD-22)
 
 **Finishes:** #305, #309, #336, #422, #423, #465, #485, #620.
 
-1. Write `EventStream` by moving `SseStream`'s state machine as it is, then the mapper and `IncompleteEvent`.
-2. Port the Reactor and coroutines adapters. Delete what CD-22 lists.
+1. Write `EventStream` by moving `SseStream`'s state machine as it is, then the mapper and `IncompleteEvent`, which
+   `ServerSentEventReader` takes too.
+2. Port the Reactor and coroutines adapters, with `events()` in the place of `requireSseSuccess`. Delete what CD-22
+   lists. `CoroutinesTest` and `ReactorTest` catch `IOException` from event streams in four places.
 3. For #485: the `LeakDetector` KDoc says why its live set has no cap, and the two KDoc passages that release a body by
    closing its source are gone with their functions. S10 writes the README caveats and the §15.10 note.
 
 | Test | Must fail when |
 |---|---|
-| `EventStreamTest`: #305's input under both options; a 404 JSON body; a CR split across chunks; close from another thread; `lastEventId` after a mapper skipped the event, after a loop stopped at the first of three events in one chunk, after an event the end of input cut off, and after an empty `id`; a body that fails gives a `TransportException` | The null check moves outside the releasing scope; `lastEventId` follows what was parsed; a cut-off event moves it |
+| `EventStreamTest`: #305's input under both options; a 404 JSON body; a 200 JSON body; a CR split across chunks; close from another thread during a blocked read, which gives a `CallCancelledException`; a body that fails gives a `TransportException`. `lastEventId` after **an event without an id that follows one with an id**, a keep-alive among them; after a mapper skipped the event; after a loop stopped at the first of three events in one chunk, **with a mapper and `hasNext()` called**; after an event the end of input cut off; and after an empty `id` | The null check moves outside the releasing scope; an event without an id clears it; `lastEventId` follows what was parsed, or what `hasNext()` mapped; a cut-off event moves it; the media type is not looked at |
+| Both adapters: a 404 whose body stalls, cancelled; `incomplete` | `events()` is called while the response is wrapped |
 | A Java mapper compiled with `-Xlint:unchecked -Werror`, in a loop that catches `SdkException` | `skip()` returns `Result<Nothing>` |
 
 ### S7 — Authentication and the proxy model (CD-23 to CD-26)
 
 **Finishes:** #159, #215, #251, #286, #287, #288, #289, #290, #351, #352, #354, #357, #358, #359, #363, #428, #463,
-#464,
-#516. Not labelled: #278.
+#464, #516. Not labelled: #278.
 
 1. Move `AuthChallengeParser` onto `HttpSyntax` and fix it; add the generator and `HeaderGrammarTest`.
 2. Write `DigestChallenge`, `DigestSessions` and `HttpDigestAuthenticator`, porting the RFC 7616 §3.9 vectors from
-   `DigestChallengeHandlerTest`. Delete the family CD-23 lists. Add the class to `SecurityWireSuiteTest`'s list of
-   authenticators, which fails until then.
-3. Write `ClientCredentialsGrant`.
-4. Delete `ProxyOptions.Type` and `challengeHandler`, there and in both `applyProxy`s. #609's tests name neither, so
-   they stay as they are.
-5. Put `reportFatal` at `BearerTokenCache`'s site of #602.
+   `DigestChallengeHandlerTest`. Delete the family CD-23 lists. Add the class to the lists of `SecurityWireSuiteTest`,
+   which fails until then, and of `PaginatorSecurityTest`, which does not.
+3. Write `ClientCredentialsGrant`, and list it in `RedactedToStringTest`.
+4. Delete `ProxyOptions.Type` and `challengeHandler`, there and in both `applyProxy`s, with the tests that hold them:
+   five in `ProxyOptionsTest` (SOCKS types, `type=` in `toString`, a `:` allowed for SOCKS) and the challenge-handler
+   one in each transport. #609's tests name neither, so they stay. Refuse the other schemes, delete the passages #428
+   lists and `GLOB_BUILDER_SLACK`.
+5. Put `reportFatal` at `BearerTokenCache`'s two sites.
 
 | Test | Must fail when |
 |---|---|
-| `HttpDigestAuthenticatorTest`, against a server that checks the response hash, the count and the client nonce: 401 then 200; the second call sends up front; 64 concurrent calls; two long-lived nonces in turn; a wrong password, with one nonce and with a fresh nonce per 401: one try in either case; another realm on the same origin; a one-shot body on the second call; each unusable challenge | Counts are keyed by origin alone; `-sess` draws a new client nonce per request; the guard compares nonces instead of realms |
+| `HttpDigestAuthenticatorTest`, against a server that checks the response hash, **that each nonce's count starts at 1** and never repeats, and the client nonce: 401 then 200; the second call sends up front; 64 concurrent calls; two long-lived nonces in turn; another realm on the same origin, with a nonce of its own and with the same one; a one-shot body on the second call; `userhash`; each unusable challenge, and after one with a nonce holding `é` a **second call that still reaches the server**; a wrong password, **over two calls**, with one nonce and with a fresh nonce per 401: one try each | Counts are keyed by origin alone, or go on across nonces; `-sess` draws a new client nonce per request; the guard compares nonces instead of realms; `renewedBy` copies the count, or keeps the key; an unusable challenge is stored |
+| `DigestSessionsTest`: a session in use beside 3,000 foreign nonces, then its own nonce offered again | One LRU of nonces serves all origins |
 | Through both real transports: M33's URLs, the target received equal to the `uri` signed | The raw path is signed |
-| `ClientCredentialsGrantTest`: the form sent, with and without scopes; `token_type: bearer`; both client authentications; an untrusted token origin fails and names `addTrustedOrigin`; a 400; a missing `expires_in` | Client id and secret are not form-encoded before Base64 (`a:b%`) |
-| `HeaderGrammarTest`, seeded | Empty list elements end a challenge |
+| `ClientCredentialsGrantTest`: the form sent, with and without scopes; `token_type: bearer`; both client authentications; an untrusted token origin fails and names `addTrustedOrigin`; a 400; `expires_in` missing, `"3599"`, `0` and `1e30`; a missing `access_token`; a bare token, a JSON string and broken JSON, **with the token searched for in the whole exception chain and the log** | Client id and secret are not form-encoded before Base64 (`a:b%`); the decoder's exception is the cause |
+| `ProxyOptionsTest`: `HTTPS_PROXY=socks5://…` is ignored with one warning that quotes none of it | The scheme is not looked at |
+| `HeaderGrammarTest`, seeded, a challenge split over two field lines included | Empty list elements end a challenge; each line is parsed alone |
 
 ### S8 — Engine, plugins and instrumentation (CD-27 to CD-32)
 
 **Finishes:** #216, #217, #322, #333, #362, #367, #368, #369, #372, #373, #419, #427, #429, #486, #604, #618, #619,
 #621.
 
-1. Give each fork its deadline (CD-27), then put `reportFatal` at the sites of #602 CD-28 names in `Sender.kt` and
-   `Suspensions.kt`, and have the four tests it names read the error from the thread's handler.
-2. Replace the five slot fields with one map (CD-29), changing no behaviour and no test but `InstallScopeTest`'s five
-   `null` rows. Commit it alone. Then add the two slots, and both plugins to `builtInPluginClasses`.
-3. Add `RateLimit`, `Decompression` and progress.
+1. Give each fork its deadline and each child call its parent's (CD-27), and set the fork frame aside in engine
+   segments. Then put `reportFatal` at the sites CD-28 names in `Sender.kt` and `Suspensions.kt`, and have the four
+   tests it names read the error from the thread's handler. In `AsyncAmbientInterruptSweepTest`, the cross-clock test
+   starts the parent's attempt deadline before it creates the child, as the engine does.
+2. Move the slots into `PipelineBuildState`'s map and give `configureSlot` the place of the five methods (CD-29),
+   changing no behaviour. About 40 test calls go through one test extension, `withSlot(kind, stage)`, and
+   `InstallScopeTest`'s five rows become one. Commit it alone. Then add the two slots, and both plugins to
+   `builtInPluginClasses`.
+3. Add `RateLimit` with its event and Retry's question, `Decompression`, and progress. List all three public plugin
+   types in `RedactedToStringTest`, and `RateLimit`, `Decompression` and Digest in `BuiltInPluginContractTests`: both
+   lists are kept by hand, and the second stays green without them.
 4. Apply CD-30's rows, one commit each.
 
 | Test | Must fail when |
 |---|---|
-| `ForkDeadlineTest`, blocking and async: M5; an `ATTEMPT` interceptor's fork ends with its attempt; an `ATTEMPT` hook's fork that waits in short steps, and one a busy executor starts only during attempt 2, both end at attempt 1's deadline; an unstarted `CALL` fork awaited inside an attempt ends at that attempt's deadline; a side call sent from a `CALL` fork | A fork reads the running attempt's deadline; a fork reads its deadline when it starts running, not when created; an inline claim ignores the waiting thread's deadline |
-| `RateLimitTest`, on a manual clock, with and without Retry: steady pace, burst, refusal by `maxWait` and by the call's timeout, a deadline already past, which is a `CallTimeoutException`, cancellation, retries drawing permits, side requests drawing none, 32 threads on one instance; async with a scheduler holds no thread | The compare-and-set becomes a plain set; the attempt deadline runs during the wait; `SidePipeline` keeps the slot |
-| `DecompressionTest`: gzip, `deflate` raw and with zlib, `gzip, gzip`, `br, gzip`, two gzip members read a byte at a time, a truncated body, a HEAD, a 204, a caller-set `Accept-Encoding`, a 5 MiB body read lazily, and 300 closes racing a read | Decoding ignores who asked for it; the stream opens eagerly; `available()` is passed through; `close()` ends the inflater without the lock |
-| `VmErrorInCallbackTest`: #602's test, with an uncaught-exception handler reset between rows, for S8's four sites | One of them goes back to rethrowing |
-| #618's row | `isSafeServerHost` is removed |
+| `ForkDeadlineTest`, blocking and async: M5; an `ATTEMPT` interceptor's fork ends with its attempt; an `ATTEMPT` hook's fork that waits in short steps, and one a busy executor starts only during attempt 2, both end at attempt 1's deadline; an unstarted `CALL` fork awaited inside an attempt ends at that attempt's deadline, and the same fork won by a latched executor thread does not; a side call sent from a `CALL` fork, and an asynchronous one through `asTransport()` (M39); attempt 2 resumed inside attempt 1's fork by an executor that runs tasks in the caller, which may still call `proceed` | A fork reads the running attempt's deadline; a fork reads its deadline when it starts running, not when created; a child call reads its parent's live field; the frame is not set aside; an inline claim ignores the waiting thread's deadline, or stores its own on the task |
+| `PermitClockTest`: M43's load on a manual clock, quota sent and no two permits closer than the interval; and `reserve` against `giveBack` under Lincheck | A given-back permit is dropped, or offered only when it was the last one |
+| `RateLimitTest`, with and without Retry: steady pace, burst; refusal by `maxWait`, by the call's timeout, and by an enclosing attempt's deadline, which alone is retryable; a deadline already past, which is a `CallTimeoutException`; an interrupt while waiting, the flag kept; retries and redirect hops drawing permits, an Auth replay and side requests drawing none; a derived pipeline sharing the quota; a 503 with a `Retry-After`, then no permit in time, which returns the 503; the event for a wait and for a refusal; async with a scheduler holds no thread | The attempt deadline runs during the wait; `SidePipeline` keeps the slot; Retry does not ask |
+| `PipelineOrderTest`: the seven slots, read from what each records on one call | Two enum constants are swapped |
+| `DecompressionTest`: gzip, `deflate` raw and with zlib, `gzip, gzip`, `br, gzip`, `GZIP` in capitals, 2,000 codings, two gzip members read a byte at a time, a truncated body, a HEAD, a 204 with its headers, a caller-set `Accept-Encoding`, an event stream, a `Range`, a 5 MiB body read lazily, 300 closes racing a read, and a second request built from `response.request` | Decoding ignores who asked for it; the stream opens eagerly; `available()` is passed through; `close()` ends the inflater without the lock; the response keeps the request that was sent; the number of codings has no limit |
+| In each transport's own tests: a gzip body that stalls half-way, closed by another thread (M40) | `close()` closes the raw body instead of firing the abort hooks; the reader looks at the mark before it unlocks |
+| `TransferProgressTest`: up and down; a file; a multipart body; a re-sent body starting at 0; a listener that throws; Logging at `BODY_AND_HEADERS`, which reports nothing before the transfer | Logging previews the counting wrapper; the count lives on the body |
+| `VmErrorInCallbackTest`: #602's test, with an uncaught-exception handler reset between rows, for S8's sites, `sendAsync` completed by another thread before it returned included | One of them goes back to rethrowing |
+| #618's row, for `server.address` and `server.port`, and one for each other guard that is kept | `isSafeServerHost` is removed; each other guard is removed |
 
-The allocation scenarios that install neither new plugin must not move, except `tracing`, whose tracer CD-30 replaces.
+An allocation scenario that installs neither new plugin may move by the 16 to 24 bytes the prototype measured, except
+`tracing`, whose tracer CD-30 replaces.
 
 ### S9 — Transports (CD-33)
 
 **Finishes:** #478, #482, #500, #501, #502, #503, #504. Not labelled: #274.
 
-1. OkHttp: `RetryAfterMask`, unfolding, the media type read after it, the octet mapping, `identity`.
-2. JDK: the `:status` skip, the JDK 11 mask, `PUBLICATION`, the bounded copy, the non-retryable length mismatch.
+1. OkHttp: `RetryAfterMask`, unfolding with its trim, the media type read after it, `identity`.
+2. JDK: the `:status` skip, `decodeFieldValue`, `DELETE()` and the reflective `HEAD()`, `PUBLICATION`, the bounded copy,
+   the non-retryable length mismatch, and the marker for what a request body throws.
 3. Run the whole JDK suite on JDK 21 as well. Add the TLS and HTTP/2 rows.
-4. Write #502's three passages as CD-33 leaves them: a length mismatch is a `NetworkException` on both paths.
+4. Write #502's three passages as CD-33 leaves them: a length mismatch is a `NetworkException` on both paths. Correct
+   the KDoc on `DELETE`, the two sentences on normalised URLs, and add the client's own re-sends.
+5. Give `HttpTransportContract` the MUSTs CD-34 lists.
+6. Reverse the tests that hold the old rule: `JdkHttpTransportTest` says in two places that a length mismatch is no
+   transport failure, and in two that a body's own exception is one.
 
 | Test | Must fail when |
 |---|---|
-| `HttpTransportContract`, raw socket: `C3 A9`; a folded line, with and without a URL, whitespace runs counted as one space | Either adapter's mapping is removed; the unfolding adds a space after the colon |
-| Each transport's own test: a lone `0xE9` (`é` from the JDK client on 11 and 21, `ï¿½` from OkHttp) | The JDK 11 mask is removed |
+| `HttpTransportContract`, raw socket: `C3 A9` in a value; `Location: /là` and a `Link` to it, followed; a folded line, with and without a URL, and one folded straight after the colon; whitespace runs counted as one space | The JDK adapter's decoding, or OkHttp's unfolding or its trim, is removed; the unfolding adds a space after the colon |
+| `HttpTransportContract`: a replayable body whose `writeTo` throws `IllegalStateException`, and one that throws `IOException`, at 10 and 70,000 bytes, blocking and async | The marker is not looked for |
+| Each transport's own test: a lone `0xE9` (`é` from the JDK client on 11 and 21, U+FFFD from OkHttp); over HTTP/2, `:status` is no header; `Content-Length` for each method without a body, on 11 and 21 | The low-byte step is removed; the `:status` skip is removed; `DELETE` goes back to `noBody()` |
 | M6, for a managed and a caller-supplied client whose own interceptors record what they see | One of the two interceptors is removed; the masking one is appended instead of placed first |
-| A body declaring 10 bytes that writes 4 MiB, and one that declares 100 KiB and writes less: one request, no retry | The copy takes the whole chunk; the mismatch is retryable |
+| A body declaring 10 bytes that writes 4 MiB: no request and no retry from the JDK transport, which copies it first, **and at most one slice taken from the body**; one that declares 100 KiB and writes less: one request, no retry | The copy takes the whole chunk; the mismatch is retryable |
 
 ### S10 — Join (CD-34, CD-35, the documents)
 
@@ -303,17 +358,22 @@ The allocation scenarios that install neither new plugin must not move, except `
 4. Extend `sdk-example` with Basic, Digest and client credentials. Add cookies and caching to what the OkHttp builder's
    KDoc sends to a caller-supplied client (#224).
 5. Apply design §8 to `docs/product-spec.md`: the requirement, its Appendix C row and its Appendix B line together,
-   then Appendix D for what is retired. Then search the spec for each deleted name below: section introductions,
-   Appendix A and the glossary repeat the old rules without an id.
+   then Appendix D for what is retired. A row that starts with `…` changes one clause and keeps the rest. Then search
+   the spec for each deleted name below: section introductions, Appendix A and the glossary repeat the old rules without
+   an id. The search misses the prose that states an old rule without a deleted name; at `a3e09f0` that is on lines 23,
+   29, 162, 495, 568, 821, 866, 983, 1108, 1136, 1148, 1150, 1172 and 1174 of the spec.
 6. Rewrite the prose that describes what changed. The command below lists it: `docs/architecture.md`, `docs/http.md`,
    `docs/io.md`, `docs/pipelines.md`, `docs/http-body-logging-and-concurrency.md`, `docs/codegen/`,
    `docs/implementation-plan.md` (its retry section describes the deleted `RetryRecovery`), `README.md`, `CLAUDE.md`
    (commands, module table, package list, `noSlf4jTest`, `ServiceLoader`) and the files of `.claude/skills/` it prints.
-   Add `docs/release-automation.md`, which lists the published modules.
+   Add `docs/release-automation.md`, which lists the published modules. By hand, as no name leads there: the README's
+   quick start drops Okio and gains `Decompression`; its SLF4J sentence says 2.0 and why (CD-2); its caveats on
+   `LeakDetector` and the spec's §15.10 note are #485's; and `docs/codegen/` gains a paragraph saying that generated
+   models tie an SDK to one codec (#456), loses `successOnly`, and shows `op.options.mergedWith(overrides)`.
 7. Regenerate every dump and read the whole diff against design §9. A type in one and not in the other is a defect.
 
 ```bash
-git grep -niE 'ChallengeHandler|AuthorizationHeader\(|CloseablePages|PagedIterable|PageResult|PageWalker|PageFetcher|PaginationOptions|byPage|SseStream|ServerSentEventListener|readServerSentEvents|mapEvents|toFlux|HttpExceptionFactory|peekBody|deserialize|jsonHandler|jsonSuccessHandler|Serializer\b|rawClass|canonicalProvider|ServiceLoader|ServiceProvider|readUtf8Line|\.slice\(|\.emit\(|isSlf4jAvailable|compile-?only|noSlf4jTest|Span\.NOOP|test-?fixtures|SOCKS|http\.response\.exception|RetryRecovery' \
+git grep -niE 'ChallengeHandler|AuthorizationHeader\(|CloseablePages|PagedIterable|PageResult|PageWalker|PageFetcher|PaginationOptions|byPage|SseStream|ServerSentEventListener|readServerSentEvents|mapEvents|toFlux|HttpExceptionFactory|peekBody|deserialize|jsonHandler|jsonSuccessHandler|Serializer\b|rawClass|canonicalProvider|ServiceLoader|ServiceProvider|readUtf8Line|\.slice\(|\.emit\(|isSlf4jAvailable|compile-?only|noSlf4jTest|Span\.NOOP|test-?fixtures|SOCKS|http\.response\.exception|RetryRecovery|RequestRebuilder|splice|successOnly|DigestAlgorithm|auto-?discover|response\.body\?\.|toReplayable\(\)|mark/reset|OperationParams' \
   -- '*.md' '*.kt' '*.java' '*.kts' '*.pro' ':!docs/superpowers' ':!AUDIT.md' ':!docs/*deep-dive.md' ':!docs/refs-comparison.md'
 ```
 
@@ -329,26 +389,31 @@ git grep -niE 'ChallengeHandler|AuthorizationHeader\(|CloseablePages|PagedIterab
 | The branch is reviewed as it will merge | `java-sdk-reviewing-prs` over the whole diff before the push, and again as soon as the pull request opens, until a round finds no `issue:` and no `nit:` |
 
 **The pull request.** Title: `feat!: resolve the open sdk-core issues` (39 characters, before the number). The body has
-Summary, Breaking (design §9) and Test plan, one `Closes #N` line per **Closes** row of the design's Appendix B and per
-issue marked "not labelled" above, and a paragraph naming the one-pull-request departure. The **Already**, **Comment**
-and **Declined** rows are closed by hand after the merge, each with the comment its row describes. Set the squash body
-at merge time.
+Summary, Breaking (design §9, its list of changes without a signature in full) and Test plan, one `Closes #N` line per
+**Closes** row of the design's Appendix B and per issue marked "not labelled" above, and a paragraph naming the
+one-pull-request departure. The **Already**, **Comment** and **Declined** rows are closed by hand after the merge, each
+with the comment its row describes. Set the squash body at merge time.
 
 ## 5. What was tried, and what stays unknown
 
-The parts most likely to surprise a builder were built first in throwaway trees: both directions of CD-9, CD-27, the
-I/O provider, the fixture move, the BOM and the consumer check, the URL rule, the slot map with `RateLimit`,
-`Decompression`, Digest, `PageWalk` under the asynchronous trampoline, the six sites of #602 and redirects from raw
-octets. The last of these trees held CD-3, CD-9, CD-27 to CD-29, CD-31 and Digest together (M29). Their results are M16
-to M37. They were deleted; nothing of them is on the branch.
+The parts most likely to surprise a builder were built first, in throwaway trees that are deleted; nothing of them is on
+the branch.
 
-Three readers who had not written the design then checked it against the code, the issues and the spec. What they found
-is in the text. Each defect was first confirmed in the code or by a prototype; the requirement rows of design §8 were
-read against the spec.
+- **The engine and I/O tree** held CD-3, CD-9, CD-27 to CD-29, CD-31 and Digest together (M29). Once the nine reviews
+  were in, it was built again with what they changed, and driven by a probe for each finding, most with a control that
+  fails without the fix (M38 to M40, M43, M44, M46, M48, M51). `sdk-core`'s suite, both transports', the three async
+  adapters', Lincheck and the allocation gate ran on it.
+- **A second tree,** built by a reviewer from the design's words alone, held the non-null `Response.body`, `TypeRef`,
+  `Serde`, `JacksonSerde`, `decode`, the body factories, ordered `QueryParams`, the plain model classes, `EventStream`
+  and `ClientCredentialsGrant`. The tests it broke are the ones S2 and S4 list.
+- Programs of their own checked the fixture move, the BOM and the consumer check, the URL rule, `PageWalk` under the
+  asynchronous trampoline, CD-28's sites, the header octets on JDK 11 and 21, and Jackson's encoding on both versions.
 
-**Not run anywhere, though no question in them is open:** the model classes of S2, `Serde`, the body factories and the
-non-null `Response.body` of S4, `EventStream` as one class, and `ClientCredentialsGrant`. Those of `Serde`, the
-factories, the errors and `EventStream` were compiled as signatures only. Their slices' tests prove them.
+**Not run anywhere, though no question in them is open:** `HttpSyntax` and the challenge parser on it; the operation
+assembler; the two event adapters on `EventStream`; the closing members of `Response` that stop declaring
+`IOException`, tried on a stand-in only; the `RateLimitWait` event; `DELETE()` and `HEAD()` in the JDK adapter, whose
+effect #482 measured; the contract's new MUST tests; and the two trees merged into one. ktlint and detekt never saw the
+prototypes. Their slices' tests prove them.
 
 **End of support, as read on 2026-12-30**, for S10's matrix:
 
