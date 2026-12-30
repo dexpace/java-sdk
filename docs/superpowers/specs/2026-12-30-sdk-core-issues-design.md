@@ -1,12 +1,13 @@
 # sdk-core open issues — low-level design for one pull request
 
-**Date:** 2026-12-30 · **Checked against:** `d5a55e4`, and again at `a3e09f0` · **Status:** confirmed by maintainer
-2026-12-30 · **Plan:** `docs/superpowers/plans/2026-12-30-sdk-core-issues-implementation-plan.md`
+**Date:** 2026-12-30 · **Checked against:** `d5a55e4`, and again at `a3e09f0` · **Status:** confirmed by the maintainer
+2026-12-30, details corrected the same day by M17 to M27 · **Plan:**
+`docs/superpowers/plans/2026-12-30-sdk-core-issues-implementation-plan.md`
 
 This document turns the 137 issues labelled `sdk-core` and open at `d5a55e4` into one design that a builder can
-implement without further questions. It decides the target API, the new constructs, what is deleted and why, and which requirement in
-`docs/product-spec.md` each change amends. Appendix A sketches the subtle parts and Appendix B gives every issue its
-verdict. The plan holds the build order.
+implement without further questions. It decides the target API, the new constructs, what is deleted and why, and which
+requirement in `docs/product-spec.md` each change amends. Appendix A sketches the subtle parts and Appendix B gives
+every issue its verdict. The plan holds the build order.
 
 Decisions are numbered `CD-1` onward ("core decision"), so they never collide with the `SD-n` of
 `2026-12-16-pipeline-plugins-system-design.md`, whose engine this design keeps. A builder who finds a decision wrong on
@@ -22,6 +23,11 @@ The maintainer confirmed on 2026-12-30:
 
 `a3e09f0` is the one commit `main` gained since `d5a55e4`: #609, which fixed #231. It touches only `ProxyOptions` and
 its test. CD-26 builds on it; CD-6 and CD-23 edit the same class, in parts #609 left alone.
+
+Before the build, the parts resting on reading alone were tried in throwaway prototypes (M17 to M27). No decision was
+reversed. What they corrected: where exceptions are converted (CD-9), how a fork keeps its deadline (CD-27), which URLs
+a request accepts and who may bypass the check (CD-8), how a folded header is joined (CD-33), which certificate
+failures are final (CD-33), and what publishing the kit entails (CD-34).
 
 ---
 
@@ -71,11 +77,25 @@ marks what no longer reproduces.
 | M13 | A Java `SseMapper` returning `null` | `NoWhenBranchMatchedException`, the response not released | CD-22 |
 | M14 | A 204 with a zero-length body, through `Response.deserialize` | The decoder runs on the empty stream | CD-12 |
 | M15 | `object : TypeRef<List<String>>() {}` from Kotlin | Captures `java.util.List<? extends java.lang.String>`; with `MutableList`, `java.util.List<java.lang.String>` | CD-13 |
-| M16 | The fixtures moved into `sdk-plugin-testing`, `LegacyAsyncTransport` left out | Two internal members are out of reach and 84 declarations lack a visibility, nothing else; with those opened, 416 of `sdk-core`'s tests ran against the kit and passed | CD-34 |
+| M16 | The fixtures moved into `sdk-plugin-testing`, `LegacyAsyncTransport` left out | Two internal members are out of reach and 84 declarations lack a visibility. With those opened, `sdk-core`'s 2,493 tests pass, as do 272 on JDK 21 and 21 under Lincheck. Being main sources now, the fixtures also meet detekt and ktlint: one finding (`UseCheckOrError` in `FakeHttpTransport`) | CD-34 |
+| M17 | CD-9 prototyped. User code whose nested send fails on the network, at each of nine entries, blocking and async | Retry sends again at all nine. With `callUserCode` disabled, six stop after one attempt; `getToken` and the two failed-stage entries still recover, as `Suspensions.mapStageThrowable` converts them. Of `sdk-core`'s existing tests, 98 in 23 classes fail, each on the exception's type or on where a suppressed error hangs | CD-9 |
+| M18 | CD-27 prototyped, a fork holding its deadline as a value | M5's fork sleeps its 200 ms; an `ATTEMPT` fork still ends with its attempt; an unstarted `CALL` fork run by a thread waiting inside an attempt ends at that attempt's deadline. All 2,494 tests and the Lincheck suite pass | CD-27 |
+| M19 | A 100-line `java.io` provider put in Okio's place on `sdk-core`'s test classpath | 2,486 of 2,493 tests pass. Six failures are the discovery tests CD-3 deletes; one is a write after `close` | CD-3 |
+| M20 | The 148 tests of `OkioIoProviderTest`, `OkioBufferTest`, `OkioBufferedSourceTest`, `OkioBufferedSinkTest` and `OkioTransfersTest` against that provider | They name no Okio type but the provider. Apart from `slice`, only two behaviours fail: use after `close`, and a `Source` that returns 0, on which the provider looped forever | CD-3 |
+| M21 | Raw header bytes through both transports | OkHttp: `C3 A9` → `é`, a lone `E9` or `FF` → U+FFFD, `:status` kept, a folded line dropped from its field. JDK 11: `E9` → U+FFE9; JDK 21: `E9` → `é` | CD-33 |
+| M22 | A folded line `  http://h/x: two` after `X-A: one` | OkHttp: an entry of its own, named `  http` with the value `//h/x: two`. JDK: `one  http://h/x: two`, the spaces kept | CD-33 |
+| M23 | An untrusted certificate, and a trusted one for another host | Untrusted: an `SSLHandshakeException` with a `CertificateException` in its cause chain, on JDK 21 below a second `SSLHandshakeException`. Wrong host: the same from the JDK client, `SSLPeerUnverifiedException` from OkHttp | CD-33 |
+| M24 | A body failing part-way inside a JSON list | Jackson wraps the `IOException` in a `JsonMappingException`; `JacksonSerde` unwraps it today | CD-14 |
+| M25 | `URL.toURI()` required by `Request.Builder` | 24 existing tests fail (16 in `sdk-core`, 3 and 5 in the transports), most of them checks that no secret reaches a malformed authority. `new URL("http", "SECRET@h", 80, "/x")`, which #618 needs, is refused | CD-8, CD-30 |
+| M26 | `RateLimit` prototyped with one slot map | Pace, refusal, retries drawing permits, 32 threads and side requests behave as CD-29 says, with and without Retry, blocking and async; the waiting calls hold no thread | CD-29 |
+| M27 | A module compiled per published module's `api` scope | Seven adapters fail today; all compile once their dependencies are `api(…)`. A `java-platform` BOM published by the convention plugin lists them | CD-34 |
 
-The signatures of CD-13, CD-18, CD-22 and CD-29's `PermitClock` were compiled and called from Kotlin and from Java 8
-(`-Xlint:unchecked -Werror`): inference works for a lambda strategy and for a typed-envelope page, and a mapper may mix
-`value`, `skip` and `done`.
+The allocation gate passes unchanged on both prototypes: CD-9's wrappers with CD-29's slot map, and CD-27.
+
+The signatures of CD-10, CD-11, CD-13 to CD-18, CD-22 and CD-29's `PermitClock` were compiled and called from Kotlin
+and from Java 8 (`-Xlint:unchecked -Werror`): inference works for a lambda strategy and for a typed-envelope page, a
+mapper may mix `value`, `skip` and `done`, and no overload of `RequestBody.create`, `Serde.decode` or `send` is
+ambiguous.
 
 `git grep -n '::addSuppressed' -- '*/src/**'` prints nothing at `d5a55e4`, and `TeeSink` already throws
 `EOFException`, so #508 keeps only its guard and #311 is already fixed.
@@ -115,7 +135,10 @@ public object Io {
   over whole segments; any other `Buffer` is copied in `IO_CHUNK_BYTES` slices. It sets no timeout and never reads the
   interrupt flag (`IO-40`).
 - **One contract, two providers.** The provider tests of `sdk-io-okio3` become an abstract `IoProviderContract` in the
-  test kit, run by `JdkIoProviderContractTest` (`sdk-core`) and `OkioIoProviderContractTest` (`sdk-io-okio3`).
+  test kit, run by `JdkIoProviderContractTest` (`sdk-core`) and `OkioIoProviderContractTest` (`sdk-io-okio3`). It is the
+  five files of M20 without their `slice` tests. Two of its rules are easy to miss: using a source, sink or stream after
+  `close` throws `IOException`, never `IllegalStateException`; and a `Source` that returns 0 for a non-zero `byteCount`
+  is refused with an `IOException` instead of being read again forever.
 - `sdk-io-okio3` stays as an opt-in install. `OkioIoServiceProvider`, its `META-INF/services` file and its keep rule go.
 - The `sdk-core` tests stop installing Okio (`git grep -lE 'installProvider|installIoProvider' -- 'sdk-core/src/test'`
   lists them), so the whole suite exercises the built-in provider, and `sdk-core` drops
@@ -160,13 +183,19 @@ today. #201 removed these wrappers until it was clear where one "earns its keep"
 requires it. A one-value header costs less than today (`singletonList` against an `ArrayList` copy). With the stored
 map unmodifiable, `Headers.names()` and `entries()` return views without copying, and `rawEntries()` and
 `forEachEntry()` go. One table-driven `CollectionAccessorsTest` holds every public `List`, `Set` or `Map` accessor,
-and fails when an accessor in `sdk-core.api` is missing from its table.
+and fails when an accessor in `sdk-core.api` is missing from its table. The allocation gate also fails a scenario that
+gets *cheaper* than its baseline by more than the margin, so a saving here is recorded by the baseline file's own
+procedure.
 
 ## 4. HTTP models
 
 **CD-7 — Models are plain classes that print no secret (#303, #452).** `Request`, `Response`, `Headers` and `MediaType`
 stop being data classes, so `componentN` goes. New `internal object HeaderRedactor` in `instrumentation` owns the
-default allow-list (which `Logging.DEFAULT_ALLOWED_HEADERS` now returns) and absorbs `UrlHeaderRedactor` (#375).
+default allow-list (which `Logging.DEFAULT_ALLOWED_HEADERS` now returns) and absorbs `UrlHeaderRedactor` (#375). It
+also owns the one rule "a value of this name is shown, shown as a redacted URL, or hidden", which `EventRedactor` and
+`LoggingStage` each write out today; both call it with their pipeline's lists. The marker stays the caller's: log
+records and events keep `REDACTED`, and every string form keeps `***`, as `UrlRedactor`, `BearerToken` and
+`ProxyOptions` print.
 
 | Type | `toString()` |
 |---|---|
@@ -181,13 +210,23 @@ secret.
 
 | Issue | Rule |
 |---|---|
-| #256 | `Request.Builder.url(String)` and `url(URL)` also require `toURI()` to succeed, so both transports get a URL they agree on |
+| #256 | All three public `Request.Builder.url` overloads require `URL.toURI()` to succeed, so both transports accept every URL a request holds. See below |
 | #295 | `Headers` records in a private flag whether a value needed the lenient inbound rule; `Request.Builder.headers(Headers)` rejects such headers. `addInbound` stays public, as a third-party transport needs it (`TRANSPORT-14`). The flag is recomputed at `build()`, so removing the value clears it |
 | #295, #482 | `addInbound` rejects a name with surrounding whitespace instead of trimming it |
 | #296 | `ETag.parse` checks every character inside the quotes, and accepts ASCII `etagc` only, as an obs-text tag could never be sent back. `strong("")` becomes legal, as RFC 9110 §8.8.3 allows it and `parse("\"\"")` returns it |
 | #298 | `length <= fileSize - offset`. The `FileRequestBody` constructor and each factory over a `Path` declare `@Throws(IOException::class)` |
 | #300 | `MediaType.of` requires the type, subtype and parameter names to be tokens, and rejects two names equal after lower-casing. `parse` keeps the first of a repeated parameter, as the WHATWG MIME parser does, and ends in `of` |
 | #349 | `Method.token` is deleted; it always equals `name` |
+
+**Who may skip the URL check.** The engine's own rewrites must not fail: `OutboundSecretFilter` strips secrets and never
+throws (`TRUST-3`). They call `@JvmSynthetic internal fun rewrittenUrl(url: URL)` on the builder, which only sets the
+field; `ApiKeyAuthenticator.stampQuery` is the other caller. Redirect targets and page links need nothing new:
+`UrlResolver.resolveHttpTarget` already refuses a URL that `URI` rejects before a request is built from it. The guards
+against malformed authorities stay, because early Java 8 updates and Android do not check the host in `toURI()`. Their
+tests in `sdk-core` build their inputs with `rewrittenUrl`. In the two transports no such request can be built any more,
+so the contract rows and `JdkUrlFailureRedactionTest` that sent one become `RequestTest` rows, "refused, and the message
+quotes no secret", and `canSendMatchesWhatExecuteRefuses` keeps the URLs a request can hold. The transports still differ
+in what they send: OkHttp resolves dot segments and writes `'` in a query as `%27`.
 
 `QueryParams` stores its pairs in order (#301): `private val pairs: List<Param>`. `entries()` returns
 `List<Map.Entry<String, String>>`, one per pair. `set` replaces the first occurrence in place and drops the rest, as
@@ -240,16 +279,41 @@ internal fun Throwable.wireFailure(): IOException? = when (this) {
 }
 ```
 
-- **Out:** `HttpPipeline.send`, the failure of the future `sendAsync` returns, the side senders, `ParsedResponse.value`,
-  the handler overloads of `sendAsync`, `Response.decode`, `Response.throwOnError`, and the page and event iterators.
-  `Sender.send` loses `@Throws(IOException::class)`.
-- **In:** one inline helper, `callUserCode { … }`, wraps the engine's calls into user code: request, response and
-  failure hooks, `Interceptor.intercept`, the `Authenticator` members and `TokenCredential.getToken`. Without it, a
-  token fetch that fails on the network would reach Retry as a `RuntimeException` and end the call after one attempt.
-  A failed stage from `authenticateAsync`, `onChallengeAsync` or `getTokenAsync` is unwrapped the same way.
-- **Unchanged:** hooks still receive and return `IOException`; `Call.sendSubrequest` still declares it, being plugin
-  API; `asTransport()` uses the internal entry point and never wraps. A runtime exception from user code still ends the
-  call after one attempt (`SD-23`, `PLUG-16`), which is why #249's other scenarios stay declined.
+**Leaving the SDK** (`toSdkException`):
+
+| Exit | Where |
+|---|---|
+| `HttpPipeline.send`, and `send` of the two side senders (`SideSender`, `FetchBoundSender`) | Around the call to the driver |
+| The futures of `sendAsync` on those three | `CallFuture` fails its future at five places; all go through one private `fail(error)`, which converts when the future was started for a caller. `AsyncDriver.start` takes that as a parameter |
+| The handler overloads of `sendAsync`; `ParsedResponse.value` | `normalizeHandlerError` in `Sender.kt`; the memoised outcome |
+| `Response.decode`, `Response.throwOnError` | In the function |
+| `Paginator`, `AsyncPaginator`, `EventStream` | In `PageWalk` and in the stream's read |
+
+`Sender.send` loses `@Throws(IOException::class)`.
+
+**Entering the engine** (`callUserCode`, one inline helper): the engine's calls to `RequestHook.onRequest`,
+`ResponseHook.onResponse`, `FailureHook.onFailure`, `Interceptor.intercept`, `HttpTransport.execute` and
+`executeAsync`, the four `Authenticator` members, and `TokenCredential.getToken` and `getTokenAsync`. The transport is
+on the list because a wrapping transport may call a `Sender`, and so may a request body, whose exception leaves OkHttp
+through `execute`. A stage that fails later is converted once, in `Suspensions.mapStageThrowable`, and in
+`BearerTokenCache` where it reads a failed token stage. Without these, user code whose nested send fails on the network
+would end the call after one attempt (M17). `getToken` is converted for a reason of its own: the cache decides from the
+type of a failed fetch whether the other waiting calls may fetch again.
+
+**Unchanged:**
+
+- `asTransport()` never converts, being an SPI implementation. Its `Call.NONE` branch calls `sendAsync` today, so
+  `HttpPipeline` gains an internal entry both share.
+- Hooks still receive and return `IOException`, and `Call`'s waits and `sendSubrequest` still declare it: plugin API.
+- Reading a body by hand (`ResponseBody.string()`, `bytes()`, `source()`, `Response.buffer`, `peek`, `close`) still
+  declares `IOException`. Hooks and handlers call these too, and a declared exception can be caught from Java.
+- A runtime exception from user code still ends the call after one attempt (`SD-23`, `PLUG-16`), which is why #249's
+  other scenarios stay declined.
+
+**Two consequences a caller sees.** What Retry and close handling attach as suppressed stays on the `IOException`, so
+earlier attempts are `e.getCause().getSuppressed()`; the KDoc of the three wire types says so. And an `IOException`
+subtype of the caller's own, returned by a failure hook, arrives as the `cause` of a `TransportException`; a hook that
+wants its own type to reach the caller throws an unchecked exception.
 
 *Deciding input:* Java's `for (Pet p : paginator)` over a dead connection. Today `hasNext()` throws an `IOException`
 that `catch (IOException e)` around the loop does not compile for. After: `catch (SdkException e)` compiles and catches.
@@ -289,11 +353,10 @@ public class ErrorResponse private constructor(…) {
 4xx and 5xx; it rejects a 2xx with `IllegalArgumentException`. It replaces `HttpExceptionFactory`. The default message
 is `HTTP 404 NOT_FOUND: GET https://h/pets/7`.
 
-When reading the error body fails, the bytes read so far are kept, `isBodyTruncated` is `true`, and the failure, held in
-an internal `bodyFailure`, is added to the `HttpException` as suppressed: the 404 is the news, not the broken body. A
-cancellation is the exception to that
-rule: it ends the call, so it surfaces as `CallCancelledException` with the response closed. A virtual-machine error or
-a runtime exception from the body propagates, the response closed.
+When reading the error body fails, the bytes read so far are kept, `isBodyTruncated` is `true`, and the failure, held
+in an internal `bodyFailure`, is added to the `HttpException` as suppressed: the 404 is the news, not the broken body.
+A cancellation is the exception to that rule: it ends the call, so it surfaces as `CallCancelledException` with the
+response closed. A virtual-machine error or a runtime exception from the body propagates, the response closed.
 
 `HttpException` no longer implements `RetryClassifiable`. Retry judges a response by its predicate (`XCUT-7`), so the
 flag was advice nothing followed. `payload`, `peekBody` and `deserializeBodyOrNull` go.
@@ -337,8 +400,8 @@ public inline fun <reified T : Any> typeRef(): TypeRef<T>
   of capturing the wrong argument.
 - `of` rejects a class with type parameters and names `listOf` and `parameterized`; `parameterized` checks the
   argument count.
-- The factories go through a private `Resolved(type)` subclass and a private `ParameterizedType` implementation, whose
-  `equals` and `hashCode` follow the JDK's formula, as that interface's contract asks. `rawClass` is deleted.
+- The factories go through a private `Resolved(type)` subclass and a private `ParameterizedType` implementation (M9),
+  whose `equals` and `hashCode` follow the JDK's formula, as that interface's contract asks. `rawClass` is deleted.
 - **A `TypeRef` defines no equality.** Kotlin captures `List<Pet>` as `List<? extends Pet>` (M15), so a captured and a
   built token for one type differ, and nothing in the SDK compares tokens. Both decode alike.
 
@@ -364,7 +427,8 @@ public fun <T : Any> Serde.decode(bytes: ByteArray, type: TypeRef<T>): T
 codec implements 2 methods in place of 10. The type on `encode` fixes M8. A codec's own failure is a `SerdeException`
 subtype and a stream's failure stays an `IOException` (`SERDE-9`, `SERDE-12`). `JacksonSerde` encodes through
 `mapper.writerFor(mapper.constructType(type.type))`, keeps `mapper`, `withDefaults()` and `create(…)`, and loses its
-`TypeReference` overloads.
+`TypeReference` overloads. Its unwrapping of a stream's `IOException` out of Jackson's `JsonMappingException` moves over
+as it is (M24): without it, a body that dies inside a list would read as a decode error.
 
 **CD-15 — Request bodies: four factories, one rule (#240, #298, #299, #340, #344, #450, #451, #466).**
 
@@ -442,6 +506,7 @@ public interface OperationRequest {
 public fun Sender.send(operation: OperationRequest, baseUrl: String, serde: Serde, overrides: RequestOptions = RequestOptions.EMPTY): Response
 ```
 
+- The helper's facade class is `Operations`, so Java writes `Operations.send(sender, op, baseUrl, serde)`.
 - **Passing the serde to `body` replaces #466's sealed `OperationBody`.** JSON is
   `RequestBody.encoded(serde, pet, PET)`, a form is `RequestBody.form(…)`, multipart is a `MultipartBody`: the factories
   already cover the four variants, with no new type and no mapping between them.
@@ -484,7 +549,7 @@ public class AsyncPaginator<T, P : Page<T>>(…same, executor: Executor? = null)
     public fun forEachPageAsync(consumer: Consumer<in P>): CompletableFuture<Void>
     public fun collectAllAsync(): CompletableFuture<List<T>>
 }
-/** The verbatim query splice the built-in strategies use. */
+// http/request, facade class RequestExtensions: the verbatim query splice the built-in strategies use
 public fun Request.withQueryParameter(name: String, value: String?): Request
 ```
 
@@ -494,9 +559,8 @@ public fun Request.withQueryParameter(name: String, value: String?): Request
   `for (Page p : paginator.byPage()) { break; }` leaked it.
 - **A strategy may build any next request**, so a cursor in a POST body, a token header, offset/limit and `has_more` are
   each a lambda over `withQueryParameter` or `newBuilder()`, with no fourth built-in. The three built-ins stay.
-- **Typed envelopes come from subclassing:** `class ListPetsPage(r, val body: ListPets, next) : Page<Pet>(r,
-  body.data, next)`
-  gives `Paginator<Pet, ListPetsPage>`.
+- **Typed envelopes come from subclassing:** `class ListPetsPage(r, val body: ListPets, next) : Page<Pet>(r, body.data,
+  next)` gives `Paginator<Pet, ListPetsPage>`.
 - **`pagesFrom` instead of a second paginator**, since trust is anchored to `initialRequest` (`PAGE-37`). Starting a new
   paginator from a saved foreign `nextRequest` would make that host the trust root.
 
@@ -598,16 +662,16 @@ public enum class DigestAlgorithm { SHA_256, SHA_256_SESS, MD5, MD5_SESS }   // 
   fixed nonces across backends then keeps one count per nonce; today's arbitrary eviction can restart a live one, which
   such a server rejects as a replay.
 - **One client nonce per session.** For a `-sess` algorithm, RFC 7616 §3.4.2 derives the key from the client nonce of
-  the
-  session's first request. Today's code draws a new one for each request while the count goes on, so a server that keeps
-  the key rejects the second. A session draws its client nonce once, 128 bits from `SecureRandom`, and keeps its key.
+  the session's first request. Today's code draws a new one for each request while the count goes on, so a server that
+  keeps the key rejects the second. A session draws its client nonce once, 128 bits from `SecureRandom`, and keeps its
+  key.
 - Hex is Kotlin's `toHexString()`; the header is built with `HttpSyntax.quote`.
 
 **CD-24 — The challenge parser follows the grammar (#286, #287, #357, #516).** Empty list elements are skipped inside a
 challenge. When no token can be read where an auth parameter or token68 is due, token68 is tried before giving up, so
 `Negotiate /w8AAA==` parses. `parse` takes the loop #357 gives. A seeded generator covers every spelling RFC 9110
-allows,
-the list split over several field lines included, and the same generator drives `MediaType` and the bearer eviction.
+allows, the list split over several field lines included, and the same generator drives `MediaType` and the bearer
+eviction.
 
 **CD-25 — Client credentials ship; the cache stays where it is (#463).**
 
@@ -642,18 +706,33 @@ while `RequestOptions` bounds the call and the attempt. #41's phase type stays d
 ### 7.5 Engine, plugins and instrumentation
 
 **CD-27 — A wait is bounded by the attempt it belongs to (#604).** M5 is the cause in one line: a fork started at
-`CALL` belongs to no attempt, yet obeys whichever is running. `ForkFrame` gains `boundByAttempt`, set when the fork
-starts to "an attempt deadline was in force on this thread's scope". `sleep`, `await` and `awaitCondition` pass it as
-`withEarliestDeadline`'s existing `includeOwnAttempt`. A bound side call started from such a fork carries a new
-`FLAG_OUTSIDE_ATTEMPT`, and the walk up `parent` ignores attempt deadlines from there on. An attempt's deadline then
-changes only on the thread that runs it, between waits, so the "known limitation" notes in the KDoc go.
+`CALL` belongs to no attempt, yet obeys whichever is running. A fork therefore takes its deadline with it, as a value:
+
+- `ForkFrame` gains `attemptDeadlineNanos`, read when the fork is *created*, or `Call.NO_DEADLINE` when no attempt
+  deadline was in force. A flag would not do: a fork created by an `ATTEMPT` hook is owned by the call, so it can live
+  on into attempt 2, and would then follow attempt 2's deadline.
+- One function answers "which attempt deadline bounds this call on this thread": the innermost fork frame's for this
+  call, else the running attempt's. `Call.isAttemptDeadlineActive`, `isAttemptDeadlineExceededOnOwners`,
+  `hasExpiredDeadline` and the two `withEarliestDeadline` functions read it in place of the two fields, so every wait
+  and check follows, the engine's included. It looks at the thread-local only when the call has a region table.
+- A bound side call sent inside a fork needs nothing: it runs on the fork's thread, and the walk up `parent` meets the
+  same frame.
+- **A fork that a waiting thread runs itself** (`claimAndRunInline`) is also bounded by that thread's own deadline, the
+  earlier of the two. Otherwise a thread waiting inside an attempt would run a `CALL` fork past its attempt's deadline,
+  or forever where the call has none.
+
+An attempt's deadline then changes only on the thread that runs it, between waits, so the "known limitation" notes in
+the KDoc of `Call`, `Suspensions` and `SyncDriver` go. The `WaitsTest` cases that cite #604 pass unchanged (M18); their
+comments stop calling the behaviour a limitation.
 
 *Rejected:* waking waiters whenever a deadline changes: a counter, an unpark and a timer re-arm, to follow deadlines
 that never applied to the waiter.
 
 **CD-28 — A fatal error inside a JDK callback reaches the thread's handler (#602).** `CompletableFuture` and
-`ScheduledThreadPoolExecutor` catch whatever a callback throws, so a rethrow there vanishes. The six sites call one
-helper in place of `throw vm`:
+`ScheduledThreadPoolExecutor` catch whatever a callback throws, so a rethrow there vanishes. The six sites #602 lists
+call one helper, in `internal/Fatal.kt`, in place of `throw vm`: `sendAsyncWithHandler`'s completion (`Sender.kt`), the
+resumption dispatch (`AsyncDriver.kt`), the two timer paths of `LeafTimerTask` (`Suspensions.kt`), the waiter's
+completion in `BearerTokenCache.kt`, and the walk's re-entry in `AsyncPaginator.kt`:
 
 ```kotlin
 internal fun reportFatal(error: VirtualMachineError) {
@@ -680,6 +759,13 @@ public class RateLimit : HttpPlugin {                  // id "dexpace.rate-limit
 }
 ```
 
+**One map holds the slots.** Today each slot is a field written out in `HttpPipeline.Builder`, `BuilderSnapshot` and
+`PipelineBuildState` and listed again in the copy, the fast-path test, the stage array and `describe()`: 55 lines for
+five slots. They become one `EnumMap<SlotKind, SlotStage>`, with `SlotKind` declared in pipeline order, so a slot is one
+enum constant, one `configure…Slot` method and one line in the stage array. `configure…Slot` stops accepting `null`,
+which only `InstallScopeTest` passes. `SidePipeline` leaves both new slots out. Each new plugin class also joins
+`builtInPluginClasses` (`HttpPlugin.kt`); without that, a `dexpace.` id is refused when the pipeline is built.
+
 The state is one number, the time the next permit is due, so an acquire is one CAS with no lock, no thread and no queue:
 
 ```kotlin
@@ -699,10 +785,12 @@ internal class PermitClock(private val intervalNanos: Long, burst: Int) {
 }
 ```
 
-Every retry and redirect hop draws a permit; an Auth replay, which runs below the slot, does not. The wait is
+Every retry and redirect hop draws a permit; an Auth replay, which runs below the slot, does not (M26). The wait is
 `Suspensions.delay`, so an async call with a scheduler holds no thread. The stage stops the attempt deadline before the
 wait and starts it after, as waiting for a permit is not the server being slow. A refusal is a `NetworkException` with
-`isRetryable = false` and `mayHaveReachedServer = false`. State lives on the plugin instance, so derived pipelines share
+`isRetryable = false` and `mayHaveReachedServer = false`, whose message names the limit that refused it: `maxWait`, or
+`RequestOptions.timeout` when the permit would come after the call's own deadline. The call fails at once in both cases,
+and not as a timeout, as no deadline has passed. State lives on the plugin instance, so derived pipelines share
 one quota and must share a clock. Side requests draw nothing: they usually go to another host.
 
 **CD-30 — Smaller engine and plugin fixes.**
@@ -712,7 +800,16 @@ one quota and must share a clock. Side requests draw nothing: they usually go to
 | #322 | In `X-RateLimit-Reset`, a value below 1,000,000,000 is seconds from now, anything else a Unix time. No real epoch reset is that small (2001-09-09) |
 | #619 | `Tracing.install` configures nothing when the tracer is `NoopTracer`. The gate's tracing scenarios get a tracer of their own that returns `NoopSpan` |
 | #373 | `Span.Companion` and `Span.NOOP` go; `NoopSpan` is the one name |
-| #367, #368, #369, #372, #362, #419, #427, #429 | As each issue proposes. `Uuids` and `ValueEquality` have no caller and are deleted with `CFG-32` to `CFG-34`; a DTO generator can bring value equality back with its first use |
+| #333 | What is left of it: a `Content-Location` row through `Logging`. #601 brought the others |
+| #362 | `Configuration.parseDuration` keeps three returns, so the empty check, the `@Suppress("ReturnCount")` and the paragraph defending it go |
+| #367 | `LoggingEvent`'s six `field` overloads go through one private `put`; the `String?` overload's `?: NULL_PLACEHOLDER` and `renderForLog`'s `is String` branch go. The primitive overloads stay, as they avoid boxing when the level is off |
+| #368 | `warnOnDroppedEventField` goes; its call site tests `fields?.containsKey(EVENT_KEY) == true` |
+| #369 | What is left of it: the alias `UrlRedactor.REDACTED_ENCODED` |
+| #372 | `ClientLogger`: `DEFAULT_MDC_KEYS` is built from `MDC_TRACE_ID` and `MDC_SPAN_ID`; `requireNonEmpty` is inlined; the private constructor's unused default, the `KClass` constructor's `@JvmOverloads` and the two changelog notes in the KDoc go; "test-only seam" moves to `forTesting` |
+| #419, #429 | `Uuids` and `ValueEquality` have no caller and go with their tests and `CFG-32` to `CFG-34`; a DTO generator can bring value equality back with its first use |
+| #427 | `SdkInfo.javaVendor` and `osName` go, with their two tests |
+| #618 | A tracing test for a host that carries userinfo, `new URL("http", "SECRET@h", 80, "/x")`, set through `rewrittenUrl` since CD-8 stops a caller from building it. It asserts that `server.address` is absent, and fails with `isSafeServerHost` removed. JDK 21 refuses that `URL` outright, so the test stays out of `testOnJdk21`'s list |
+| #486 | Its five items on `LeakDetector`'s tests, all still open: a failed reaper start must turn detection off (red when line `onStartFailed = ::stopTracking` is removed); the loop-level catch is covered through a hook that throws once per dequeue; `LeakTesting.settle()` runs before the exact-count and the log-only assertion; the cross-reference names its test |
 | #621 | `Span.setError` documents the fully qualified class name or the status code; `CallSpanLifecycle.finish` says a tracer's exception propagates |
 | #605 | Every `internal` member of a public class and every top-level `internal` function is `@JvmSynthetic`, held by CD-35's check |
 
@@ -728,9 +825,8 @@ before the transport, so Logging previews readable text.
 - A decoded response loses `Content-Length`, reports length `-1`, and is read lazily: the `GZIPInputStream` opens at
   the first read, and an empty body (a HEAD, a 204) stays empty instead of failing on a missing gzip header.
 - An SDK-managed OkHttp client sends `Accept-Encoding: identity` when the request has none (M7), so without the plugin
-  both transports deliver what the server sent. A caller-supplied client is untouched. Side requests ask for no
-  coding. Brotli and Zstandard would be
-  adapter modules.
+  both transports deliver what the server sent. A caller-supplied client is untouched. Side requests ask for no coding.
+  Brotli and Zstandard would be adapter modules.
 
 **CD-32 — Transfer progress (#217).**
 
@@ -739,8 +835,8 @@ public fun interface ProgressListener {          // package io
     /** [totalBytes] is -1 when unknown. Runs on the thread doing the I/O; what it throws fails the transfer. */
     public fun onProgress(transferredBytes: Long, totalBytes: Long)
 }
-public fun RequestBody.withProgress(listener: ProgressListener): RequestBody
-public fun Response.withProgress(listener: ProgressListener): Response
+public fun RequestBody.withProgress(listener: ProgressListener): RequestBody     // facade RequestExtensions
+public fun Response.withProgress(listener: ProgressListener): Response           // facade ResponseExtensions
 ```
 
 Both count at the stream they wrap. #217's gap for file uploads is gone: no transport special-cases `FileRequestBody`
@@ -750,15 +846,18 @@ internal `StreamedResponseBody(delegate, mediaType, contentLength, transform)`.
 ### 7.6 Transports
 
 **CD-33 — The transports agree (#482, #478, #500 to #504).** The adapter defects of #482 are fixed, each with a test
-that sends exact bytes and asserts exact characters:
+that sends exact bytes. The contract asserts what both transports deliver: the characters of a value whose octets are
+valid UTF-8, and a folded value once each run of whitespace is one space, as RFC 9112 §5.2 allows any number. What only
+one can deliver is asserted in that transport's own test: a lone `0xE9` is `é` from the JDK client and `ï¿½` from
+OkHttp.
 
 | Item | Change |
 |---|---|
 | 1, gzip | CD-31 |
-| 2, obs-text | One mapping: each octet becomes the character of equal value (ISO-8859-1). OkHttp's adapter re-encodes a value holding a character at or above U+0080 as UTF-8 and reads it as ISO-8859-1. The JDK adapter masks U+FF80–U+FFFF to the low byte, which undoes JDK 11's sign extension |
+| 2, obs-text | One mapping: each octet becomes the character of equal value (ISO-8859-1). OkHttp's adapter re-encodes a value holding a character at or above U+0080 as UTF-8 and reads it as ISO-8859-1. The JDK adapter masks U+FF80–U+FFFF to the low byte, which undoes JDK 11's sign extension. OkHttp has already replaced octets that are not UTF-8 by U+FFFD, so those arrive as `EF BF BD`: a documented limit (M21) |
 | 3, `:status` | The JDK adapter skips names starting with `:` |
 | 4, 503 re-send (#274) | `internal object RetryAfterMask`: a network interceptor renames `Retry-After` on a 503; an application interceptor restores it (M6). Both go in `disableNativeFollowUps`, so a caller-supplied client gets them too |
-| 7, obs-fold | OkHttp's adapter appends an entry with an empty or whitespace-led name to the previous field's value, after one space |
+| 7, obs-fold | OkHttp's adapter appends an entry with an empty or whitespace-led name to the previous field's value: one space, then the entry as it was written, `name:value` with the name's leading whitespace dropped and nothing added after the colon, so a folded URL survives (M22). Whitespace after that colon is lost in OkHttp |
 
 The rest of the JDK transport: `lazy(LazyThreadSafetyMode.PUBLICATION)` (#478); the in-memory copy writes at most
 `IO_CHUNK_BYTES` per step (#500); `testOnJdk21` runs the whole suite (#503); body streaming is tested over TLS and
@@ -772,7 +871,7 @@ HTTP/2 (#504); the length-mismatch rule is documented (#502).
 | Failure | `isRetryable` | `mayHaveReachedServer` |
 |---|---|---|
 | `UnknownHostException`, `ConnectException`, `NoRouteToHostException`, `HttpConnectTimeoutException` (by name) | true | false |
-| `SSLPeerUnverifiedException`, or `SSLHandshakeException` caused by a `CertificateException` | false | false |
+| `SSLPeerUnverifiedException`, or an `SSLException` with a `CertificateException` anywhere in its cause chain (M23) | false | false |
 | `ProtocolException` | false | true |
 | Anything else | true | true |
 
@@ -790,30 +889,49 @@ as RFC 9113 §8.1.1 requires.
 `sdk-plugin-testing`, keeping their package `org.dexpace.sdk.core.testing`, so no import changes. `java-test-fixtures`
 leaves `sdk-core`, which ends #622, and `sdk-core`'s tests use the kit. Two things follow (M16). `Io.swapProvider` and
 `ClientLogger.forTesting` become `@InternalDexpaceApi public`, being the only internal members the fixtures reach. And
-`LegacyAsyncTransport` does not move: it stands for a library built in Kotlin's old interface-default mode, so it
-stays in
-`sdk-core`, in a small `legacyFixtures` source set compiled with `JvmDefaultMode.DISABLE`. The kit applies
-`dexpace.published-module`,
-gets explicit API and an `.api` dump, and holds `HttpTransportContract`, `HttpPluginContract` and `IoProviderContract`.
-Its prerequisite, #457, comes with it:
+`LegacyAsyncTransport` does not move: it stands for a library built in Kotlin's old interface-default mode, so it stays
+in `sdk-core`, in a small `legacyFixtures` source set compiled with `JvmDefaultMode.DISABLE`. The kit applies
+`dexpace.published-module`, gets explicit API and an `.api` dump, and holds `HttpTransportContract`,
+`HttpPluginContract` and `IoProviderContract`. Its prerequisite, #457, comes with it:
 
-- `sdk-bom`, a `java-platform` module constraining every published module. The convention plugin gains a branch for a
-  `javaPlatform` component.
-- `api(…)` for every dependency whose types appear in a public signature (#273): each module's `sdk-core`, `okhttp`,
-  `jackson-databind`, `reactor-core`, `kotlinx-coroutines-core` and `netty-common`. `ConsumerCompileTest` compiles a
-  Java class per module against only that module's published compile scope.
+- **`sdk-bom`**, a `java-platform` module constraining every published module, found by the convention plugin they apply
+  rather than by a list. `dexpace.published-module` publishes `components["java"]` for a Kotlin module and
+  `components["javaPlatform"]` for the BOM.
+- **`api(…)` for every dependency whose types appear in a public signature** (#273): each adapter's `sdk-core`, and
+  `okhttp`, `jackson-databind`, `reactor-core`, `kotlinx-coroutines-core` and `netty-common`. `okio` stays
+  `implementation`, as no public type of `sdk-io-okio3` names it. The Jackson datatype modules stay `implementation`
+  too.
+- **`sdk-consumer-test`**, an unpublished Java 11 module, holds #273's check: one source set per published module, whose
+  only dependency is that module, so its classpath is what a consumer's is. `check` compiles them all (M27).
 - `docs/support-matrix.md`: each runtime and library with its version, end of support, source and date checked, or
   `unverified`. The README's hand-kept version table goes in favour of it.
+- **The kit registers nothing in a consumer's JVM.** Its main resources register `PinnedThreadListener` with JUnit,
+  which replaces `System.out` and fails the session on any pinned thread wherever `jdk.tracePinnedThreads` is set. That
+  file moves to the test resources of the four modules that set the property: the kit and the three async adapters.
+- `sdk-instrumentation-otel` stays unpublished, as publishing it is #213's. `settings.gradle.kts` says so in place of
+  waiting for this work, and `docs/release-automation.md`'s two module lists follow.
 
-**CD-35 — Two conventions are held by the build (#508, #605).** A `verifyKotlinConventions` task in `build-logic`, run
-by `check`, fails on (1) `::addSuppressed` in any `src/main` Kotlin file, and (2) a public, non-synthetic method of a
-public class whose name carries a module suffix (`$org_dexpace_`), or a top-level `internal fun` without
-`@JvmSynthetic`. Each rule is proved by a planted violation.
+**CD-35 — Two conventions are held by the build (#508, #605).** `verifyKotlinConventions`, a task in `build-logic` run
+by each published module's `check`, fails on:
 
-**CD-36 — Jackson module (#489 to #493).** `TristateModule` and `OpenEnumModule` register under their class names
-(#493). `OpenEnumModule` adds a `KeyDeserializers` that builds keys through the cached `of(String)` (#492). The rest are
-the documentation fixes and tests the issues specify. A `RawValue` reached through `convertValue` stays rejected, the
-KDoc says so, and a test pins it.
+1. **`::addSuppressed`** in a `src/main` Kotlin source, read as text.
+2. **An `internal` member Java can call:** in the compiled classes, a public method without `ACC_SYNTHETIC` whose name
+   carries the module suffix (`$org_dexpace_`), read with ASM, which `build-logic` declares; and in the sources, a
+   top-level `internal fun` without `@JvmSynthetic`. Kotlin does not mangle top-level names, so bytecode cannot show the
+   second. As in #605's own scan, a class counts when it is public in bytecode, `internal` classes included.
+
+The first scan finds 131 members (123 in `sdk-core`), which one mechanical commit marks. `$default` bridges and
+`internal` constructors carry no suffix and are out of the rule. Each rule is proved by a planted violation.
+
+**CD-36 — Jackson module (#489 to #493).** Item by item, with what is decided where an issue offers a choice:
+
+| Issue | Change |
+|---|---|
+| #489 | `JsonFieldModule` KDoc: an `InvalidDefinitionException` raised during the bind fails the decode, and only a defect raised as an ordinary exception yields `Raw`; Jackson's empty value is `Missing`; a `RawValue` reached through `convertValue` is rejected, which a test pins. `JsonField.Raw` KDoc: `json` is the value as the adapter captured it (`SERDE-43`). One new test reads a setter-bound `@JsonUnwrapped` `Map<String, JsonField<String>>` |
+| #490 | The module KDoc states both costs: each `JsonField` value is buffered once, and once more per nesting level, so a self-recursive model pays depth × size. `SERDE-42` notes that a port should expect it |
+| #491 | Each `JacksonSerde` KDoc sentence on registering modules adds "before the serde first handles that type"; `OpenEnum`'s says how to name the sentinel when the API has its own `unknown`; `OpenEnumModule`'s says when to register by hand. Two tests: `hashCode` equals `31 * className.hashCode() + rawValue.hashCode()`, and `defaultObjectMapper().registeredModuleIds` holds `OpenEnumModule().typeId` |
+| #492 | `OpenEnumModule` adds a `KeyDeserializers` that builds keys through the cached `of(String)`; a factory that throws is a `DeserializationException`; it works with `CAN_OVERRIDE_ACCESS_MODIFIERS` off |
+| #493 | `TristateModule` and `OpenEnumModule` register under their qualified class names |
 
 ## 8. Requirements this changes
 
@@ -837,7 +955,7 @@ and are never reused. New ids start at the next free number of each series.
 | `HTTP-19` | …an inbound name with surrounding whitespace MUST be rejected; headers holding a value that needed the lenient rule MUST be rejected when set on a request |
 | `HTTP-25`, `HTTP-53` | …type, subtype and parameter names MUST be RFC 9110 tokens; the first of a repeated parameter wins when parsing, and construction MUST reject the repeat |
 | `HTTP-29` | …encoding MUST emit every pair in the order it was added, names interleaved |
-| `HTTP-47` | Building a request from a URL that is not a valid absolute URI MUST fail with an argument error that quotes it redacted |
+| `HTTP-47` | Building a request from a URL that is not a valid absolute URI MUST fail with an argument error that quotes it redacted. A rewrite the runtime makes itself, such as removing a secret, MUST NOT fail this way. Its conformance moves from the transports to the request builder |
 | `HTTP-48` | …only ASCII `etagc` characters are accepted; an empty opaque tag is legal |
 | `HTTP-42` | (adds) Text written as a request body MUST be encoded in the charset its media type declares, and MUST fail on a character that charset cannot encode |
 | `HTTP-52` | …when reading the error body fails for a reason other than cancellation, the error MUST still be raised with the bytes read, the failure attached as suppressed |
@@ -846,7 +964,7 @@ and are never reused. New ids start at the next free number of each series.
 | `BODY-8` | The SDK MUST NOT close a stream its caller supplied; a stream-backed request body is single-use |
 | `XCUT-4` | Errors raised to a caller MUST share one unchecked root with these branches: a response was received; no usable response; the call deadline passed; the call was cancelled; encoding or decoding failed. A cancelled or timed-out call MUST NOT be a subtype of the retry-worthy branch. An SPI implementation reports failures in the platform's I/O-error family |
 | `CALL-5`, `TRANSPORT-3`, `TRANSPORT-4` | …(as today at the SPI; a caller sees `CallTimeoutException`, `CallCancelledException` or `TransportException`) |
-| `CALL-8` | A wait MUST be bounded by the call deadline and by the deadline of the attempt it belongs to: on the call's own thread, the current attempt; in a fork, the attempt that started it. A fork started outside an attempt ignores attempt deadlines |
+| `CALL-8` | A wait MUST be bounded by the call deadline and by the deadline of the attempt it belongs to: on the call's own thread, the current attempt; in a fork, the attempt it was created in, whose deadline it keeps after that attempt ends. A fork created outside an attempt ignores attempt deadlines. A fork the waiting thread runs itself MUST also end by that thread's deadline |
 | `PIPE-46` | The fixed shape of CD-29, with seven slots |
 | `PIPE-57` | …rethrown on the thread that caught it, or, where that thread's next frame is a runtime callback that swallows it, handed to the thread's uncaught-exception handler |
 | `RETRY-3` | A response-carrying exception carries no retry flag; the retry layer's predicate judges responses (`XCUT-7`) |
@@ -916,6 +1034,8 @@ octets; an empty path parameter fails; forks started at `CALL` outlive an attemp
   a `suspend` interceptor now would be the unused seam this design removes elsewhere.
 - **#566**: whether a non-idempotent re-send follows RFC 9110 §9.2.2. CD-33 only makes the needed fact available.
 - **#480** and **#481**, the OkHttp over-length upload and the JDK body pipe, which have their own designs.
+- **#213**, publishing the OpenTelemetry bridge. The support matrix it waited for lands here.
+- What OkHttp changes in an accepted URL: it resolves dot segments and writes `'` in a query as `%27` (CD-8).
 - **#214**'s refresh-token grant; Brotli and Zstandard; reconnecting event streams; `Flow`/`Flux` views of a paginator.
 
 Another contributor said on #287 that they plan a pull request for it; none is open at `a3e09f0`.
@@ -925,7 +1045,7 @@ Another contributor said on #287 that they plan a pull request for it; none is o
 | Risk | Held by |
 |---|---|
 | The built-in provider differs from Okio in a corner | `IoProviderContract` runs against both; the whole core suite runs on the built-in one |
-| A wrapped exception hides a retryable failure from the engine | One test per entry of `callUserCode`: user code calls a nested sender that fails on the network, and Retry re-sends |
+| A wrapped exception hides a retryable failure from the engine | `ErrorBoundaryTest`, one row per entry and mode: user code calls a nested sender that fails on the network, and Retry re-sends (M17) |
 | A shared `ResponseBody.EMPTY` leaks one call's abort handle into another | A test completing two concurrent body-less calls and aborting one |
 | Unmodifiable wrappers or the new slots cost allocations | `:sdk-benchmarks:verifyAllocations`; a baseline moves only by its header's procedure, with the reason |
 | Too large to review | Slices with their own review (CD-1); a removal and its replacement share a commit |
@@ -1025,7 +1145,7 @@ val fields = ArrayList<Field>()
 for ((name, value) in okhttpResponse.headers) {
     val previous = fields.lastOrNull()
     if (previous != null && (name.isEmpty() || name[0] == ' ' || name[0] == '\t')) {
-        previous.value += if (name.isEmpty()) " $value" else " ${name.trim()}: $value"
+        previous.value += if (name.isEmpty()) " $value" else " ${name.trimStart()}:$value"   // OkHttp split at the colon
     } else {
         fields.add(Field(name, value))
     }
@@ -1069,14 +1189,14 @@ closed as not planned, the comment naming the decision. **Open**: referenced, no
 | #224 | Closes | §8 | Spec §1.1 and the OkHttp builder KDoc |
 | #225 | Already | — | The recovery layer was deleted by #601 |
 | #231 | Already | — | Fixed and closed by #609 |
-| #232 | Closes | CD-2 | `ConsumerCompileTest`; the published POM lists `slf4j-api` |
+| #232 | Closes | CD-2 | `sdk-consumer-test`; the published POM lists `slf4j-api` |
 | #240 | Closes | CD-15 | M1 as a test: `isReplayable()` is `false` and the stream's buffer stays small |
 | #249 | Comment | CD-9 | A non-I/O failure ends the call after one attempt (`SD-23`, `XCUT-6`). `HttpException` stops claiming otherwise |
 | #250 | Closes | CD-10 | M4 as a test, over every status class |
 | #251 | Closes | CD-23 | A `José` row whose header is set on a real `Request`; a password row that ISO-8859-1 cannot encode |
 | #253 | Closes | CD-6 | `CollectionAccessorsTest` |
 | #255 | Closes | CD-11 | M3 as a test: `NotFoundException` with 5 bytes and one suppressed `IOException` |
-| #256 | Closes | CD-8 | M11 as a test |
+| #256 | Closes | CD-8 | M11 as a test, for each `url` overload |
 | #261 | Closes | CD-13 | M12 as a test |
 | #267 | Closes | CD-17 | `..`, `.`, `{a}{b}` with two dots, and `{+p}` holding `a/../b` |
 | #286 | Closes | CD-24 | The issue's input as a named case |
@@ -1166,13 +1286,13 @@ closed as not planned, the comment naming the decision. **Open**: referenced, no
 | #478 | Closes | CD-33 | The issue's `git grep` prints nothing |
 | #482 | Closes | CD-33 | One exact-octet test per adapter defect; its four questions are answered in the spec |
 | #485 | Closes | CD-22 | README caveats, the KDoc, and why `XCUT-14` does not cap the live set |
-| #486 | Closes | Plan, S6 | Each item as the issue specifies |
+| #486 | Closes | CD-30 | Its five items |
 | #488 | Already | — | `ContextStoreTest` was deleted by #601 |
-| #489 | Closes | CD-36 | As the issue specifies |
-| #490 | Closes | CD-36 | As the issue specifies |
-| #491 | Closes | CD-36 | As the issue specifies |
-| #492 | Closes | CD-36 | As the issue specifies |
-| #493 | Closes | CD-36 | As the issue specifies |
+| #489 | Closes | CD-36 | The two tests, and the KDoc |
+| #490 | Closes | CD-36 | KDoc and `SERDE-42` |
+| #491 | Closes | CD-36 | The two tests, and the KDoc |
+| #492 | Closes | CD-36 | A `Map<Tier, Int>` keyed by the instance `of` returns |
+| #493 | Closes | CD-36 | A caller module named `"OpenEnumModule"` does not displace the SDK's |
 | #494 | Closes | CD-12 | M14 as a test |
 | #500 | Closes | CD-33 | A 4 MiB write against a 10-byte length allocates one slice |
 | #501 | Closes | CD-33 | `TRANSPORT-18` reworded |
@@ -1189,9 +1309,9 @@ closed as not planned, the comment naming the decision. **Open**: referenced, no
 | #581 | Already | — | `RedirectStepTest` was deleted by #601 |
 | #602 | Closes | CD-28 | The issue's test, with an uncaught-exception handler installed |
 | #603 | Closes | CD-21 | The issue's test |
-| #604 | Closes | CD-27 | M5 as a test: the fork sleeps its full 200 ms |
+| #604 | Closes | CD-27 | `ForkDeadlineTest`: M5's fork sleeps its full 200 ms |
 | #605 | Closes | CD-30, CD-35 | The build check |
-| #618 | Closes | CD-30 | The issue's `SECRET@h` row, seen to fail with the check removed |
+| #618 | Closes | CD-30 | A `SECRET@h` row, seen to fail with the check removed |
 | #619 | Closes | CD-30 | The gate: `NoopTracer` costs what no tracer costs |
 | #620 | Closes | CD-22 | A Java mapper compiled with `-Xlint:unchecked -Werror` |
 | #621 | Closes | CD-30 | KDoc |
