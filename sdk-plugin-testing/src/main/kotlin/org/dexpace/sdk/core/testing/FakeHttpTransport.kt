@@ -26,9 +26,9 @@ import kotlin.concurrent.withLock
  * Thread-safe test [HttpTransport] backed by a FIFO queue of scripted actions (responses,
  * failures, or custom handlers) with optional non-blocking [executeAsync] support.
  */
-class FakeHttpTransport
+public class FakeHttpTransport
     @JvmOverloads
-    constructor(
+    public constructor(
         private val nonBlocking: Boolean = false,
         private val canSendPredicate: (URL) -> Boolean = { true },
     ) : HttpTransport {
@@ -43,23 +43,23 @@ class FakeHttpTransport
         private val closes = AtomicInteger(0)
 
         /** Immutable snapshot of every [Request] received so far. */
-        val requests: List<Request>
+        public val requests: List<Request>
             get() = recorder.snapshot()
 
         /** Immutable snapshot of every [Call] received so far. */
-        val calls: List<Call>
+        public val calls: List<Call>
             get() = recordedCalls.toList()
 
         /** Total number of transport dispatches received so far. */
-        val requestCount: Int
+        public val requestCount: Int
             get() = recorder.requestCount
 
         /** Number of times [close] has been invoked. */
-        val closeCount: Int
+        public val closeCount: Int
             get() = closes.get()
 
         /** Sets a fallback synchronous handler used whenever the script queue is empty. */
-        fun respond(handler: (Request, Call) -> Response): FakeHttpTransport =
+        public fun respond(handler: (Request, Call) -> Response): FakeHttpTransport =
             apply {
                 defaultHandler = { req, call ->
                     try {
@@ -71,21 +71,21 @@ class FakeHttpTransport
             }
 
         /** Enqueues a canned [StubResponse]. */
-        fun enqueue(response: StubResponse): FakeHttpTransport =
+        public fun enqueue(response: StubResponse): FakeHttpTransport =
             enqueueHandler { req, _ -> CompletableFuture.completedFuture(response.toResponse(req)) }
 
         /** Enqueues a [StubResponse] configured via DSL. */
-        fun enqueue(build: StubResponse.Builder.() -> Unit): FakeHttpTransport =
+        public fun enqueue(build: StubResponse.Builder.() -> Unit): FakeHttpTransport =
             enqueue(StubResponse.Builder().apply(build).build())
 
         /** Enqueues a failure to be thrown (sync) or delivered via a failed stage (async). */
-        fun enqueueFailure(error: Throwable): FakeHttpTransport =
+        public fun enqueueFailure(error: Throwable): FakeHttpTransport =
             enqueueHandler { _, _ ->
                 CompletableFuture<Response>().apply { completeExceptionally(error) }
             }
 
         /** Enqueues a synchronous handler invoked during [execute] (or completing [executeAsync]). */
-        fun enqueueSync(handler: (Request, Call) -> Response): FakeHttpTransport =
+        public fun enqueueSync(handler: (Request, Call) -> Response): FakeHttpTransport =
             enqueueHandler { req, call ->
                 try {
                     CompletableFuture.completedFuture(handler(req, call))
@@ -95,7 +95,7 @@ class FakeHttpTransport
             }
 
         /** Enqueues a full async handler returning a [CompletionStage] of [Response]. */
-        fun enqueueHandler(handler: (Request, Call) -> CompletionStage<Response>): FakeHttpTransport =
+        public fun enqueueHandler(handler: (Request, Call) -> CompletionStage<Response>): FakeHttpTransport =
             apply {
                 lock.withLock { queue.addLast(handler) }
             }
@@ -150,9 +150,7 @@ class FakeHttpTransport
             return lock.withLock {
                 queue.removeFirstOrNull()
                     ?: defaultHandler
-                    ?: throw IllegalStateException(
-                        "FakeHttpTransport: no response enqueued for request to ${request.url}",
-                    )
+                    ?: error("FakeHttpTransport: no response enqueued for request to ${request.url}")
             }
         }
     }

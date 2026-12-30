@@ -14,7 +14,11 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.CallDriver
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
+import org.dexpace.sdk.plugin.testing.PinnedThreadListener
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -38,4 +42,16 @@ class ReactorPluginContractTest : HttpPluginContract() {
                     pipeline.sendMono(request, options).toFuture() as CompletableFuture<Response>
                 },
         )
+
+    @Test
+    fun pinnedThreadListenerIsActiveWhenTracingEnabled() {
+        assumeTrue(
+            !System.getProperty("jdk.tracePinnedThreads").isNullOrBlank(),
+            "Pinning check requires -Djdk.tracePinnedThreads=full",
+        )
+        assertTrue(
+            PinnedThreadListener.isActive(),
+            "PinnedThreadListener must be active via test META-INF/services when -Djdk.tracePinnedThreads is set",
+        )
+    }
 }

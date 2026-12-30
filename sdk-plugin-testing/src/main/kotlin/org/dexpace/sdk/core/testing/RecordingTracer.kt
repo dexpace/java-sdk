@@ -19,9 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Thread-safe test [Tracer] recording every started [RecordingSpan] along with its parent at
  * start, attributes, error status, and completion latch.
  */
-class RecordingTracer : Tracer {
+public class RecordingTracer : Tracer {
     /** All spans started through this tracer, in start order. */
-    val spans: MutableList<RecordingSpan> = CopyOnWriteArrayList()
+    public val spans: MutableList<RecordingSpan> = CopyOnWriteArrayList()
 
     private val currentSpan: ThreadLocal<RecordingSpan?> = ThreadLocal()
 
@@ -39,10 +39,10 @@ class RecordingTracer : Tracer {
  * Span produced by [RecordingTracer], exposing recorded attributes, error type, end state, and a
  * [CountDownLatch] that counts down on [end].
  */
-class RecordingSpan internal constructor(
-    val name: String,
-    val initialAttributes: Map<String, Any>,
-    val parentAtStart: RecordingSpan?,
+public class RecordingSpan internal constructor(
+    public val name: String,
+    public val initialAttributes: Map<String, Any>,
+    public val parentAtStart: RecordingSpan?,
     private val currentSpan: ThreadLocal<RecordingSpan?>,
 ) : Span {
     override val isRecording: Boolean = true
@@ -50,29 +50,29 @@ class RecordingSpan internal constructor(
     override val spanId: String = "0000000000000000"
 
     /** Synchronized view of initial and later-set attributes. */
-    val attributes: MutableMap<String, Any> = Collections.synchronizedMap(LinkedHashMap(initialAttributes))
+    public val attributes: MutableMap<String, Any> = Collections.synchronizedMap(LinkedHashMap(initialAttributes))
 
     /** Counts down once [end] is called. */
-    val endLatch: CountDownLatch = CountDownLatch(1)
+    public val endLatch: CountDownLatch = CountDownLatch(1)
 
     /** Error type passed to [setError], or `null` if unset. */
     @Volatile
-    var errorType: String? = null
+    public var errorType: String? = null
         private set
 
     private val ends = AtomicInteger()
 
     /** How many times [end] has been called. */
-    val endCount: Int
+    public val endCount: Int
         get() = ends.get()
 
     /** `true` once [end] has been called. */
-    val isEnded: Boolean
+    public val isEnded: Boolean
         get() = endCount > 0
 
     /** Throwable passed to [end], or `null` when ended normally or still open. */
     @Volatile
-    var endError: Throwable? = null
+    public var endError: Throwable? = null
         private set
 
     override fun setAttribute(

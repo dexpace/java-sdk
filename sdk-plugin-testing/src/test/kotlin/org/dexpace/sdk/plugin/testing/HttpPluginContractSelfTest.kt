@@ -404,6 +404,33 @@ class HttpPluginContractSelfTest {
         assertFalse(PinnedThreadCapture.isTraceHeader("normal log line"))
     }
 
+    @Test
+    fun mainResourcesContainNoMetaInfServices() {
+        val mainResourcesDir =
+            System.getProperty("sdk.plugin.testing.mainResourcesDir")
+                ?.let { java.io.File(it) }
+                ?: java.io.File("build/resources/main")
+        val sourceResourcesDir = java.io.File("src/main/resources")
+        val found =
+            listOf(mainResourcesDir, sourceResourcesDir)
+                .map { java.io.File(it, "META-INF/services") }
+                .filter { it.exists() }
+                .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
+        assertTrue(
+            found.isEmpty(),
+            "sdk-plugin-testing main resources must not register any META-INF/services entries, found: $found",
+        )
+    }
+
+    @Test
+    fun pinnedThreadListenerIsActiveWhenTracingEnabled() {
+        assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
+        assertTrue(
+            PinnedThreadListener.isActive(),
+            "PinnedThreadListener must be active via test META-INF/services when -Djdk.tracePinnedThreads is set",
+        )
+    }
+
     private fun assertFailsExactly(
         contractClass: Class<out HttpPluginContract>,
         expectedMethod: String,

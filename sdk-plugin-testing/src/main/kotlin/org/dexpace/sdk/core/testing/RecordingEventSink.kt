@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 
 /** Returns an [EventSink] that observes every event definition and appends each payload to [out]. */
-fun recordingEventSink(out: MutableList<Any>): EventSink =
+public fun recordingEventSink(out: MutableList<Any>): EventSink =
     object : EventSink {
         override fun observes(definition: EventDefinition<*>): Boolean = true
 
@@ -25,7 +25,7 @@ fun recordingEventSink(out: MutableList<Any>): EventSink =
     }
 
 /** Returns an [EventSink] that observes only [expected] and appends matching payloads to [out]. */
-fun <E : Any> recordingEventSink(
+public fun <E : Any> recordingEventSink(
     expected: EventDefinition<E>,
     out: MutableList<in E>,
 ): EventSink =

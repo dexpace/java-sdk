@@ -15,7 +15,7 @@ import org.dexpace.sdk.core.instrumentation.ContextSnapshot
  * Returns a [ContextPropagator] that captures and restores [local]'s value across async hops,
  * removing the thread-local entry whenever the captured or prior value is `null`.
  */
-fun <T> threadLocalPropagator(local: ThreadLocal<T>): ContextPropagator =
+public fun <T> threadLocalPropagator(local: ThreadLocal<T>): ContextPropagator =
     ContextPropagator {
         val captured = local.get()
         ContextSnapshot {

@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Shared test [ResponseBody] that counts [close] invocations in an [AtomicInteger] so failure-path
  * and ownership tests can assert exact close counts across every exit.
  */
-class CloseCountingResponseBody
+public class CloseCountingResponseBody
     @JvmOverloads
-    constructor(
+    public constructor(
         private val bytes: ByteArray = ByteArray(0),
         private val type: MediaType? = MediaType.TEXT_PLAIN,
         private val declaredLength: Long = bytes.size.toLong(),
@@ -29,7 +29,7 @@ class CloseCountingResponseBody
         private val closes = AtomicInteger(0)
 
         /** Number of times [close] has been invoked on this body. */
-        val closeCount: Int
+        public val closeCount: Int
             get() = closes.get()
 
         override fun mediaType(): MediaType? = type
@@ -43,11 +43,11 @@ class CloseCountingResponseBody
             onClose?.invoke()
         }
 
-        companion object {
+        public companion object {
             /** Creates a [CloseCountingResponseBody] carrying the UTF-8 encoding of [text]. */
             @JvmStatic
             @JvmOverloads
-            fun ofText(
+            public fun ofText(
                 text: String,
                 type: MediaType? = MediaType.TEXT_PLAIN,
                 declaredLength: Long? = null,

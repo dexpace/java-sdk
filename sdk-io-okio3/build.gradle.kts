@@ -23,7 +23,7 @@ dependencies {
     implementation(project(":sdk-core"))
     implementation(libs.okio)
     testImplementation(kotlin("test"))
-    testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(project(":sdk-plugin-testing"))
     testRuntimeOnly(libs.slf4j.nop)
 }
 

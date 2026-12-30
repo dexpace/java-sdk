@@ -20,7 +20,7 @@ private const val DEFAULT_AWAIT_POLL_MILLIS: Long = 10L
  * `CompletableFuture.numberOfDependents`, or native client internals) where no deterministic latch
  * or hook can fire (#606).
  */
-fun awaitCondition(
+public fun awaitCondition(
     description: String = "condition",
     timeoutMs: Long = DEFAULT_AWAIT_TIMEOUT_MS,
     pollMillis: Long = DEFAULT_AWAIT_POLL_MILLIS,

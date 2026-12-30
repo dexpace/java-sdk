@@ -34,8 +34,6 @@ dependencies {
     implementation(libs.okhttp)
 
     testImplementation(kotlin("test"))
-    // `withIoProvider { ... }` and the other scoped test seams.
-    testImplementation(testFixtures(project(":sdk-core")))
     testImplementation(project(":sdk-plugin-testing"))
     testImplementation(project(":sdk-io-okio3"))
     testImplementation(libs.okhttp.mockwebserver.junit5)

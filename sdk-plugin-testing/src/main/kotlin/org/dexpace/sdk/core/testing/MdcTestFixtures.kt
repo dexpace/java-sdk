@@ -16,7 +16,7 @@ import org.slf4j.spi.MDCAdapter
  *
  * Not safe for concurrent tests that mutate SLF4J's global MDC adapter in parallel.
  */
-fun <T> withMdcAdapter(
+public fun <T> withMdcAdapter(
     adapter: MDCAdapter,
     block: () -> T,
 ): T {

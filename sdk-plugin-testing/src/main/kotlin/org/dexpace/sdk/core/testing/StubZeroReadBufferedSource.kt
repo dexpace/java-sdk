@@ -18,7 +18,7 @@ import java.nio.charset.Charset
  * Stub [BufferedSource] that always returns `0L` from [read], violating `IO-1`, so body-read and
  * stream-copy loops can be verified to fail fast instead of spinning forever.
  */
-class StubZeroReadBufferedSource : BufferedSource {
+public class StubZeroReadBufferedSource : BufferedSource {
     override val buffer: Buffer = Io.provider.buffer()
 
     override fun read(
@@ -60,5 +60,5 @@ class StubZeroReadBufferedSource : BufferedSource {
 
     override fun inputStream(): InputStream = throw IOException("zero read")
 
-    override fun close() = Unit
+    override fun close() {}
 }

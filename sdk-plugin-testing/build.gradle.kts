@@ -26,11 +26,9 @@ tasks.withType<KotlinCompile>().configureEach {
 
 dependencies {
     api(project(":sdk-core"))
-    api(testFixtures(project(":sdk-core")))
     api(libs.junit.jupiter)
+    api(libs.junit.platform.launcher)
     api(libs.okhttp.mockwebserver)
-
-    implementation(libs.junit.platform.launcher)
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-io-okio3"))
@@ -38,6 +36,13 @@ dependencies {
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.junit.platform.testkit)
     testRuntimeOnly(libs.slf4j.nop)
+}
+
+tasks.withType<Test>().configureEach {
+    val mainResourcesDir = sourceSets.main.get().output.resourcesDir
+    if (mainResourcesDir != null) {
+        systemProperty("sdk.plugin.testing.mainResourcesDir", mainResourcesDir.absolutePath)
+    }
 }
 
 tasks.test {

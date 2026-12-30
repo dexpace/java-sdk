@@ -26,9 +26,9 @@ import kotlin.concurrent.withLock
  * [pendingCount] drops to zero. When constructed with a coupled [ManualClock], running a task
  * advances the clock to the task's due time if the clock has not reached it yet.
  */
-class ManualScheduler
+public class ManualScheduler
     @JvmOverloads
-    constructor(
+    public constructor(
         private val clock: ManualClock? = null,
     ) : ScheduledExecutorService {
         private val lock = ReentrantLock()
@@ -41,11 +41,11 @@ class ManualScheduler
          * Every delay requested via [schedule], in submission order: already-run tasks first, then
          * still-pending tasks. Read-only snapshot.
          */
-        val recordedDelays: List<Duration>
+        public val recordedDelays: List<Duration>
             get() = lock.withLock { ran + pending.map { it.delay } }
 
         /** Number of live (uncancelled) tasks still queued and not yet run. */
-        val pendingCount: Int
+        public val pendingCount: Int
             get() = lock.withLock { pending.size }
 
         /**
@@ -53,7 +53,7 @@ class ManualScheduler
          * coupled [ManualClock] to each task's due time. Bounded to prevent infinite re-schedule
          * loops.
          */
-        fun runAll() {
+        public fun runAll() {
             var guard = 0
             while (true) {
                 if (!runNext()) {
@@ -70,7 +70,7 @@ class ManualScheduler
          * Runs every queued task whose due time is at or before the coupled [ManualClock]'s current
          * monotonic time. Returns the number of tasks executed.
          */
-        fun runDue(): Int {
+        public fun runDue(): Int {
             val c = requireNotNull(clock) { "runDue() requires a coupled ManualClock" }
             var executed = 0
             while (true) {
@@ -99,7 +99,7 @@ class ManualScheduler
          * Runs the earliest due queued task (FIFO on ties), advancing a coupled [ManualClock] to its
          * due time if needed. Returns `true` if a task was dequeued, `false` if the queue was empty.
          */
-        fun runNext(): Boolean {
+        public fun runNext(): Boolean {
             val task =
                 lock.withLock {
                     val idx = earliestDueIndexLocked()
@@ -142,7 +142,7 @@ class ManualScheduler
             }
 
         /** Marks the scheduler closed and drops any queued tasks. */
-        fun close() {
+        public fun close() {
             lock.withLock {
                 closed = true
                 pending.clear()

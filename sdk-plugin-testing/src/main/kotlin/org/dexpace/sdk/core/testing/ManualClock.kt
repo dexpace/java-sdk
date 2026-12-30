@@ -21,9 +21,9 @@ import kotlin.concurrent.withLock
  * Replaces real `Thread.sleep` in tests of time-dependent code (retry back-off, token expiry,
  * deadlines). Safe to share across executor threads during async pipeline tests.
  */
-class ManualClock
+public class ManualClock
     @JvmOverloads
-    constructor(
+    public constructor(
         initial: Instant = Instant.EPOCH,
     ) : Clock {
         private val lock = ReentrantLock()
@@ -32,14 +32,14 @@ class ManualClock
         private val readCounter = AtomicLong(0L)
 
         /** The current wall-clock instant returned by [now]. */
-        var current: Instant
+        public var current: Instant
             get() = lock.withLock { currentInstant }
             set(value) {
                 lock.withLock { currentInstant = value }
             }
 
         /** Total number of calls to [now] or [nanoTime]. Useful for asserting zero clock reads (PIPE-56). */
-        val readCount: Long
+        public val readCount: Long
             get() = readCounter.get()
 
         override fun now(): Instant {
@@ -76,7 +76,7 @@ class ManualClock
          * Advances [current] by [duration]. Helper for tests that want to move time forward
          * without expressing it as a "sleep". Rejects negative durations.
          */
-        fun advance(duration: Duration) {
+        public fun advance(duration: Duration) {
             require(!duration.isNegative) { "duration must be non-negative (got $duration)" }
             lock.withLock {
                 currentInstant = currentInstant.plus(duration)

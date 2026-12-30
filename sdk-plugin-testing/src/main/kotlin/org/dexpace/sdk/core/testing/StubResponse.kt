@@ -27,21 +27,21 @@ import java.time.Duration
  * timing should pair with [ManualClock] and read elapsed time from the clock rather than
  * the wall.
  */
-class StubResponse internal constructor(
+public class StubResponse internal constructor(
     /** HTTP status code (must map to a known [Status] via [Status.fromCode]). */
-    val statusCode: Int,
+    public val statusCode: Int,
     /** Response headers; empty by default. */
-    val headers: Headers,
+    public val headers: Headers,
     /** Response body, or null if the response has no body. */
-    val body: ResponseBody?,
+    public val body: ResponseBody?,
     /** Simulated network latency the fake honors before returning. */
-    val delay: Duration,
+    public val delay: Duration,
 ) {
     /**
      * Converts this canned response into a real [Response] for [request]. Sets
      * `Protocol.HTTP_1_1` since the fake client does not negotiate.
      */
-    fun toResponse(request: Request): Response {
+    public fun toResponse(request: Request): Response {
         val builder =
             Response.builder()
                 .request(request)
@@ -57,23 +57,23 @@ class StubResponse internal constructor(
     /**
      * Fluent builder for [StubResponse]. Defaults: 200 OK, no headers, no body, no delay.
      */
-    class Builder {
+    public class Builder {
         private var statusCode: Int = 200
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: ResponseBody? = null
         private var delay: Duration = Duration.ZERO
 
         /** Sets the HTTP status code. */
-        fun status(code: Int): Builder = apply { this.statusCode = code }
+        public fun status(code: Int): Builder = apply { this.statusCode = code }
 
         /** Adds a header. Multiple calls with the same name accumulate values. */
-        fun header(
+        public fun header(
             name: String,
             value: String,
         ): Builder = apply { headersBuilder.add(name, value) }
 
         /** Sets the response body explicitly (may be null). */
-        fun body(body: ResponseBody?): Builder = apply { this.body = body }
+        public fun body(body: ResponseBody?): Builder = apply { this.body = body }
 
         /**
          * Convenience: encode [content] as UTF-8 and use it as the response body. Sets the
@@ -86,7 +86,7 @@ class StubResponse internal constructor(
          * status and never read the body may omit provider installation.
          */
         @JvmOverloads
-        fun body(
+        public fun body(
             content: String,
             mediaType: MediaType? = null,
         ): Builder =
@@ -99,14 +99,14 @@ class StubResponse internal constructor(
             }
 
         /** Sets the simulated network latency. Must be non-negative. */
-        fun delay(delay: Duration): Builder =
+        public fun delay(delay: Duration): Builder =
             apply {
                 require(!delay.isNegative) { "delay must be non-negative (got $delay)" }
                 this.delay = delay
             }
 
         /** Builds the [StubResponse]. */
-        fun build(): StubResponse =
+        public fun build(): StubResponse =
             StubResponse(
                 statusCode = statusCode,
                 headers = headersBuilder.build(),

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
@@ -86,7 +87,8 @@ public class ClientLogger private constructor(
 
     /** Test-only seam: inject a pre-built [Logger] (e.g. a fake) without going through `LoggerFactory`. */
     public companion object {
-        internal fun forTesting(
+        @InternalDexpaceApi
+        public fun forTesting(
             slf4j: Logger,
             globalContext: Map<String, Any?> = emptyMap(),
             mdcKeys: Set<String>? = DEFAULT_MDC_KEYS,

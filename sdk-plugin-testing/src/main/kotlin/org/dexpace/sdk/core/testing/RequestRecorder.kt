@@ -19,18 +19,18 @@ import kotlin.concurrent.withLock
  * concurrency seen in test scenarios. [snapshot] returns an immutable copy so callers
  * can iterate without worrying about concurrent mutation.
  */
-class RequestRecorder {
+public class RequestRecorder {
     private val lock: ReentrantLock = ReentrantLock()
     private val list: MutableList<Request> = mutableListOf()
 
     /** Appends [request] to the log. Safe to call concurrently. */
-    fun record(request: Request) {
+    public fun record(request: Request) {
         lock.withLock { list.add(request) }
     }
 
     /** Returns an immutable snapshot of the captured requests in insertion order. */
-    fun snapshot(): List<Request> = lock.withLock { list.toList() }
+    public fun snapshot(): List<Request> = lock.withLock { list.toList() }
 
     /** Number of requests captured so far. */
-    val requestCount: Int get() = lock.withLock { list.size }
+    public val requestCount: Int get() = lock.withLock { list.size }
 }

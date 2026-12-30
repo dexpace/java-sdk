@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * The body of a 404 whose server sent the headers and then stalled: a read of it blocks, through
  * interrupts as a socket read does, until the exchange is aborted.
  */
-class StalledResponseBody : ResponseBody() {
+public class StalledResponseBody : ResponseBody() {
     private val reading = CountDownLatch(1)
     private val aborted = CountDownLatch(1)
     private val closes = AtomicInteger()
@@ -35,22 +35,22 @@ class StalledResponseBody : ResponseBody() {
 
     /** The name of the thread that read the body last, or `null` before any did. */
     @Volatile
-    var readerThread: String? = null
+    public var readerThread: String? = null
         private set
 
     /** Whether the exchange was aborted. */
-    val isAborted: Boolean
+    public val isAborted: Boolean
         get() = aborted.count == 0L
 
     /** Number of times [close] has been invoked on this body. */
-    val closeCount: Int
+    public val closeCount: Int
         get() = closes.get()
 
     /** Waits for a read to begin, returning `false` when none does in time. */
-    fun awaitRead(): Boolean = reading.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+    public fun awaitRead(): Boolean = reading.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
 
     /** Answers [request] with a 404 carrying this body, whose abort [call] reaches. */
-    fun toNotFoundResponse(
+    public fun toNotFoundResponse(
         request: Request,
         call: Call,
     ): Response {

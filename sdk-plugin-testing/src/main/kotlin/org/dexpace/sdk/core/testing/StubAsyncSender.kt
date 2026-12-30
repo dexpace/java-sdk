@@ -19,7 +19,7 @@ import java.util.concurrent.Executor
  * when and how the send completes, or races its completion against a cancel. The blocking [send] is
  * not supported: a test of that path uses [FakeHttpTransport].
  */
-class StubAsyncSender(
+public class StubAsyncSender(
     private val next: () -> CompletableFuture<Response>,
 ) : Sender {
     override fun send(

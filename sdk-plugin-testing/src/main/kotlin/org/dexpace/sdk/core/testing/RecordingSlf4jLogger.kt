@@ -25,50 +25,50 @@ import java.util.concurrent.CopyOnWriteArrayList
  * shape SLF4J uses in production — so `ClientLogger`'s no-allocation path is exercised
  * exactly as users will see it.
  */
-class RecordingSlf4jLogger(
+public class RecordingSlf4jLogger(
     private val loggerName: String = "fake",
     threshold: Level = Level.TRACE,
 ) : Logger {
     /** One flushed event; [thread] is the thread that emitted it (e.g. the leak detector's reaper). */
-    data class LogRecord(
-        val level: Level,
-        val message: String?,
-        val keyValues: List<KeyValuePair>,
-        val cause: Throwable?,
-        val thread: Thread,
+    public data class LogRecord(
+        public val level: Level,
+        public val message: String?,
+        public val keyValues: List<KeyValuePair>,
+        public val cause: Throwable?,
+        public val thread: Thread,
     )
 
     // Copy-on-write so events emitted from a background thread (e.g. the leak detector's reaper)
     // are safely visible to the asserting test thread.
-    val records: MutableList<LogRecord> = CopyOnWriteArrayList()
+    public val records: MutableList<LogRecord> = CopyOnWriteArrayList()
 
     /** A plain (non-structured) message logged via the `Logger.debug(...)` etc. seams. */
-    data class PlainMessage(
-        val level: Level,
-        val message: String?,
+    public data class PlainMessage(
+        public val level: Level,
+        public val message: String?,
     )
 
     /**
      * Captures plain message-API log calls (e.g. `debug(format, a, b)`) separately from [records]
      * so structured-event assertions using `records.single()` are unaffected by diagnostics.
      */
-    val plainMessages: MutableList<PlainMessage> = CopyOnWriteArrayList()
+    public val plainMessages: MutableList<PlainMessage> = CopyOnWriteArrayList()
 
     private var threshold: Level = threshold
     private var disabled: Boolean = false
 
-    fun setThreshold(level: Level) {
+    public fun setThreshold(level: Level) {
         threshold = level
         disabled = false
     }
 
     /** Force every level off. SLF4J's `Level` enum has no OFF value, so we gate manually. */
-    fun disableAll() {
+    public fun disableAll() {
         disabled = true
     }
 
     /** Returns the SLF4J [Level] of every recorded event whose `"event"` tag equals [eventName]. */
-    fun eventLevels(eventName: String): List<Level> =
+    public fun eventLevels(eventName: String): List<Level> =
         records
             .filter { record -> record.keyValues.any { it.key == "event" && it.value?.toString() == eventName } }
             .map { it.level }
@@ -461,7 +461,7 @@ class RecordingSlf4jLogger(
  * `requestAdapter.logger` field so transport tests can assert on emitted structured log events
  * without wiring a custom SLF4J backend.
  */
-fun injectTransportLogger(
+public fun injectTransportLogger(
     transport: Any,
     loggerName: String,
     threshold: Level = Level.TRACE,

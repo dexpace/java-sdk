@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.io
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import java.util.ServiceLoader
 import java.util.concurrent.locks.ReentrantLock
@@ -255,7 +256,8 @@ public object Io {
      * Also clears any cached ServiceLoader-resolved provider (and its handed-out flag) so tests
      * that reset state to null trigger a fresh resolution on the next [provider] access.
      */
-    internal fun swapProvider(provider: IoProvider?): IoProvider? =
+    @InternalDexpaceApi
+    public fun swapProvider(provider: IoProvider?): IoProvider? =
         lock.withLock {
             val previous = installed
             installed = provider

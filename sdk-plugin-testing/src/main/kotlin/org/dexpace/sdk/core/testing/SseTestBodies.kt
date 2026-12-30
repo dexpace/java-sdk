@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Shared `text/event-stream` [ResponseBody] test doubles used across async SSE adapter suites.
  */
-object SseTestBodies {
+public object SseTestBodies {
     private val EVENT_STREAM: MediaType = MediaType.of("text", "event-stream")
 
     /**
@@ -28,7 +28,7 @@ object SseTestBodies {
      * name in [readThread].
      */
     @JvmStatic
-    fun threadRecording(
+    public fun threadRecording(
         text: String,
         readThread: AtomicReference<String?>,
     ): ResponseBody {
@@ -55,7 +55,7 @@ object SseTestBodies {
      * [reads] per chunk read and [sourceCloses] on [Source.close].
      */
     @JvmStatic
-    fun countingChunkSource(
+    public fun countingChunkSource(
         chunks: List<String>,
         reads: AtomicInteger,
         sourceCloses: AtomicInteger = AtomicInteger(0),
@@ -89,7 +89,7 @@ object SseTestBodies {
      * chunk read and [closes] on [ResponseBody.close].
      */
     @JvmStatic
-    fun countingChunks(
+    public fun countingChunks(
         chunks: List<String>,
         reads: AtomicInteger,
         closes: AtomicInteger,
@@ -100,7 +100,7 @@ object SseTestBodies {
      * [IOException] on the second, incrementing [closes] on [ResponseBody.close].
      */
     @JvmStatic
-    fun failingAfterFirstEvent(
+    public fun failingAfterFirstEvent(
         firstChunk: String,
         closes: AtomicInteger,
     ): ResponseBody {
@@ -130,7 +130,7 @@ object SseTestBodies {
      */
     @JvmStatic
     @JvmOverloads
-    fun failingOnOpen(
+    public fun failingOnOpen(
         openError: Throwable,
         closeError: Throwable? = null,
     ): ResponseBody =

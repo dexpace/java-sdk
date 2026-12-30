@@ -10,7 +10,6 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
-    `java-test-fixtures`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -21,6 +20,13 @@ plugins {
 
 // repositories and shared compileOnly/implementation deps come from the root build.gradle.kts.
 
+// Separate test-only source set standing in for a library built in Kotlin's pre-2.2 default mode,
+// which leaves an interface's own defaults abstract in bytecode (`LegacyAsyncTransport`).
+val legacyFixtures by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+}
+
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
         optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
@@ -29,15 +35,13 @@ tasks.withType<KotlinCompile>().configureEach {
 
 dependencies {
     testImplementation(kotlin("test"))
-    testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(legacyFixtures.output)
+    testImplementation(project(":sdk-plugin-testing"))
 
-    // SLF4J is `compileOnly` for the main source set; test fixtures (RecordingSlf4jLogger) and tests
-    // that reference SLF4J types (ClientLoggerTest) need it on their compile classpaths, and the
-    // test runtime needs an implementation so LoggerFactory can resolve a binding. Keeping SLF4J
-    // `compileOnly` on testFixtures keeps SLF4J API off the transitive test runtime classpath of
-    // downstream modules that consume `testFixtures(project(":sdk-core"))` (while
-    // `:sdk-core:noSlf4jTest` independently filters `slf4j-*` from its runtime classpath).
-    testFixturesCompileOnly(libs.slf4j.api)
+    // SLF4J is `compileOnly` for the main source set; tests that reference SLF4J types
+    // (ClientLoggerTest) need it on their compile classpath, and the test runtime needs an
+    // implementation so LoggerFactory can resolve a binding (while `:sdk-core:noSlf4jTest`
+    // independently filters `slf4j-*` from its runtime classpath).
     testCompileOnly(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 
@@ -67,9 +71,7 @@ tasks.named<KotlinCompile>("compileTestKotlin") {
     }
 }
 
-// The fixtures stand for a library built in Kotlin's default mode before 2.2, which leaves an interface's own
-// defaults abstract in bytecode (`LegacyAsyncTransport`).
-tasks.named<KotlinCompile>("compileTestFixturesKotlin") {
+tasks.named<KotlinCompile>("compileLegacyFixturesKotlin") {
     compilerOptions {
         jvmDefault.set(JvmDefaultMode.DISABLE)
     }

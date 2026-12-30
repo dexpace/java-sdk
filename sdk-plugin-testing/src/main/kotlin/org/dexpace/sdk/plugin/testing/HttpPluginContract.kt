@@ -213,6 +213,10 @@ public abstract class HttpPluginContract {
     @Test
     public fun noMonitorHeldAcrossAParkOnAVirtualThread() {
         assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
+        assertTrue(
+            PinnedThreadCapture.isInstalled(),
+            "PinnedThreadListener must be registered via META-INF/services when -Djdk.tracePinnedThreads is set",
+        )
         val vtExecutor = BuiltInCallDrivers.newVirtualThreadExecutorOrNull()
         assumeTrue(vtExecutor != null, "Virtual threads require JDK 21+")
         val executor = requireNotNull(vtExecutor)

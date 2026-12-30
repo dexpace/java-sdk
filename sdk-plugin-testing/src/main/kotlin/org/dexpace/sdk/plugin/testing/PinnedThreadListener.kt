@@ -54,6 +54,15 @@ public class PinnedThreadListener : LauncherSessionListener {
             )
         }
     }
+
+    public companion object {
+        /**
+         * Returns `true` when [PinnedThreadListener] has installed pinned-thread capture for the
+         * current JUnit Platform launcher session.
+         */
+        @JvmStatic
+        public fun isActive(): Boolean = PinnedThreadCapture.isInstalled()
+    }
 }
 
 /**
