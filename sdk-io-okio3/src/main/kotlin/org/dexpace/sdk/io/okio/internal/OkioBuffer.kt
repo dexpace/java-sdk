@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Source
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
@@ -95,6 +96,9 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
         byteCount: Long,
     ) {
         require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
+        if (byteCount > source.size) {
+            throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")
+        }
         when (source) {
             is OkioBuffer -> delegate.write(source.delegate, byteCount)
             else -> delegate.write(source.readByteArray(byteCount))

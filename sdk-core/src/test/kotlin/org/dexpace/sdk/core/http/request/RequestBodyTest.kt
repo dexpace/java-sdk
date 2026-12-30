@@ -382,4 +382,95 @@ class RequestBodyTest {
                 }
             }
         }
+
+    @Test
+    fun `one shot InputStream body throws EOFException on zero-byte stream read`() {
+        val pathological =
+            object : InputStream() {
+                override fun read(): Int = 0
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int = 0
+
+                override fun markSupported(): Boolean = false
+            }
+        val body = RequestBody.create(pathological, 16)
+        assertFailsWith<java.io.EOFException> {
+            body.writeTo(Io.provider.buffer())
+        }
+    }
+
+    @Test
+    fun `one shot InputStream body throws EOFException on truncated input`() {
+        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("short".toByteArray())), 100)
+        assertFailsWith<java.io.EOFException> {
+            body.writeTo(Io.provider.buffer())
+        }
+    }
+
+    @Test
+    fun `toReplayable after writeTo on a one-shot body fails loudly`() {
+        val body = RequestBody.create(Io.provider.source("data".toByteArray()))
+        body.writeTo(Io.provider.buffer())
+        assertFailsWith<IllegalStateException> { body.toReplayable() }
+    }
+
+    @Test
+    fun `one shot body consumed flag is race-free under concurrent writeTo`() {
+        val bytes = ByteArray(512) { it.toByte() }
+        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream(bytes)), bytes.size.toLong())
+        val gate = CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val tasks =
+                (1..2).map {
+                    executor.submit<Throwable?> {
+                        gate.await()
+                        runCatching { body.writeTo(Io.provider.buffer()) }.exceptionOrNull()
+                    }
+                }
+            gate.countDown()
+            val results = tasks.map { it.get() }
+            assertEquals(1, results.count { it == null })
+            assertEquals(1, results.count { it is IllegalStateException })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `buffered source body consumed flag is race-free under concurrent writeTo`() {
+        val body = RequestBody.create(Io.provider.source("racing".toByteArray()))
+        val gate = CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val tasks =
+                (1..2).map {
+                    executor.submit<Throwable?> {
+                        gate.await()
+                        runCatching { body.writeTo(Io.provider.buffer()) }.exceptionOrNull()
+                    }
+                }
+            gate.countDown()
+            val results = tasks.map { it.get() }
+            assertEquals(1, results.count { it == null })
+            assertEquals(1, results.count { it is IllegalStateException })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `zero-length one-shot and resettable InputStream bodies honor replayability contracts`() {
+        val oneShot = RequestBody.create(NoMarkInputStream(ByteArrayInputStream(ByteArray(0))), 0L)
+        assertContentEquals(ByteArray(0), drain(oneShot))
+        assertFailsWith<IllegalStateException> { drain(oneShot) }
+
+        val resettable = RequestBody.create(ByteArrayInputStream(ByteArray(0)), 0L)
+        assertContentEquals(ByteArray(0), drain(resettable))
+        assertContentEquals(ByteArray(0), drain(resettable))
+    }
 }

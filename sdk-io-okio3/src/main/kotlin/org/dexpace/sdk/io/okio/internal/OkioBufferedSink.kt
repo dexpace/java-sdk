@@ -10,6 +10,7 @@ package org.dexpace.sdk.io.okio.internal
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Source
+import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.charset.Charset
@@ -45,6 +46,9 @@ internal class OkioBufferedSink(internal val delegate: okio.BufferedSink) : Buff
     ) {
         require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
         checkOpen()
+        if (byteCount > source.size) {
+            throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")
+        }
         when (source) {
             is OkioBuffer -> delegate.write(source.delegate, byteCount)
             else -> delegate.write(source.readByteArray(byteCount))
@@ -110,7 +114,31 @@ internal class OkioBufferedSink(internal val delegate: okio.BufferedSink) : Buff
 
     override fun outputStream(): OutputStream {
         checkOpen()
-        return delegate.outputStream()
+        val raw = delegate.outputStream()
+        return object : OutputStream() {
+            override fun write(b: Int) {
+                checkOpen()
+                raw.write(b)
+            }
+
+            override fun write(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ) {
+                checkOpen()
+                raw.write(b, off, len)
+            }
+
+            override fun flush() {
+                checkOpen()
+                raw.flush()
+            }
+
+            override fun close() {
+                this@OkioBufferedSink.close()
+            }
+        }
     }
 
     override fun emit(): BufferedSink {

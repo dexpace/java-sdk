@@ -158,7 +158,33 @@ internal class OkioBufferedSource private constructor(
     // close-state propagation is the only thing this wrapper adds.
     override fun peek(): BufferedSource = OkioBufferedSource(delegate.peek(), rootClosed)
 
-    override fun inputStream(): InputStream = delegate.inputStream()
+    override fun inputStream(): InputStream {
+        val raw = delegate.inputStream()
+        return object : InputStream() {
+            override fun read(): Int {
+                checkOpen()
+                return raw.read()
+            }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int {
+                checkOpen()
+                return raw.read(b, off, len)
+            }
+
+            override fun available(): Int {
+                checkOpen()
+                return raw.available()
+            }
+
+            override fun close() {
+                this@OkioBufferedSource.close()
+            }
+        }
+    }
 
     @Throws(IOException::class)
     override fun skip(byteCount: Long) {

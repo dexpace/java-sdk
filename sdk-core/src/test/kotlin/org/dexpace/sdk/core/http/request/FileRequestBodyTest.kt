@@ -257,4 +257,25 @@ class FileRequestBodyTest {
 
         assertTrue("30 of 80" in failure.message.orEmpty(), "got: ${failure.message}")
     }
+
+    @Test
+    fun `contentLength is stable across later file growth`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(100))
+        val body = FileRequestBody(file)
+        assertEquals(100L, body.contentLength())
+        Files.write(file, ByteArray(200))
+        assertEquals(100L, body.contentLength())
+    }
+
+    @Test
+    fun `RequestBody create for Path returns FileRequestBody`() {
+        val file = tempFile()
+        Files.write(file, "factory".toByteArray())
+        val body = RequestBody.create(file)
+        assertTrue(body is FileRequestBody)
+        val buf = Io.provider.buffer()
+        body.writeTo(buf)
+        assertContentEquals("factory".toByteArray(), buf.snapshot())
+    }
 }
