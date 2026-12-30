@@ -1,10 +1,10 @@
 # sdk-core open issues — low-level design for one pull request
 
-**Date:** 2026-12-30 · **Checked against:** `d5a55e4` · **Status:** draft for the maintainer ·
-**Plan:** `docs/superpowers/plans/2026-12-30-sdk-core-issues-implementation-plan.md`
+**Date:** 2026-12-30 · **Checked against:** `d5a55e4`, and again at `a3e09f0` · **Status:** confirmed by maintainer
+2026-12-30 · **Plan:** `docs/superpowers/plans/2026-12-30-sdk-core-issues-implementation-plan.md`
 
-This document turns the 137 open issues labelled `sdk-core` into one design that a builder can implement without
-further questions. It decides the target API, the new constructs, what is deleted and why, and which requirement in
+This document turns the 137 issues labelled `sdk-core` and open at `d5a55e4` into one design that a builder can
+implement without further questions. It decides the target API, the new constructs, what is deleted and why, and which requirement in
 `docs/product-spec.md` each change amends. Appendix A sketches the subtle parts and Appendix B gives every issue its
 verdict. The plan holds the build order.
 
@@ -13,12 +13,15 @@ Decisions are numbered `CD-1` onward ("core decision"), so they never collide wi
 real input stops that part and reports the input, the observed and the expected result, and the options; the decision is
 changed here before the part is built on.
 
-Already confirmed by the maintainer: everything lands in **one pull request**, a departure from `CLAUDE.md`'s
-one-logical-change rule; SLF4J becomes a declared dependency (CD-2); `sdk-core` ships a built-in I/O provider (CD-3).
-Asked which Digest option serves users best, this design answers with CD-23.
+The maintainer confirmed on 2026-12-30:
 
-**Two decisions deserve the maintainer's eye before the build**, as they shape every caller: CD-9 (callers see one
-unchecked exception root; `XCUT-4` changes) and CD-23 (Digest stays, as an authenticator).
+- everything lands in **one pull request**, a departure from `CLAUDE.md`'s one-logical-change rule;
+- SLF4J becomes a declared dependency (CD-2), and `sdk-core` ships a built-in I/O provider (CD-3);
+- callers see one unchecked exception root, which changes `XCUT-4` (CD-9);
+- Digest stays, as an authenticator, and the unused layer around it goes (CD-23).
+
+`a3e09f0` is the one commit `main` gained since `d5a55e4`: #609, which fixed #231. It touches only `ProxyOptions` and
+its test. CD-26 builds on it; CD-6 and CD-23 edit the same class, in parts #609 left alone.
 
 ---
 
@@ -629,10 +632,11 @@ carry a registered secret header to an untrusted origin. That refusal is loud an
 it first. `REQUEST_BODY` needs no such setting. The refresh-token grant stays with #214. A public caching credential
 stays declined, as `SD-57` decided: one cache, in the authenticator.
 
-**CD-26 — `ProxyOptions` describes an HTTP proxy (#159, #231, #428).** `Type` is deleted. `fromConfiguration` only ever
+**CD-26 — `ProxyOptions` describes an HTTP proxy (#159, #428).** `Type` is deleted. `fromConfiguration` only ever
 made an HTTP proxy; the JDK client silently went direct for a SOCKS setting and OkHttp dropped its credentials (#278).
-A SOCKS user passes a configured client to `create(client)`. #609's change goes in as it stands, so no warning holds any
-part of a proxy URL. The connect, read and write timeouts stay on the transport builders: they are per connection,
+A SOCKS user passes a configured client to `create(client)`. The four warnings of #609 stay as they are, holding
+no part of a proxy URL, and so do its two tests. With one type left, `build()` refuses a `:` in the user name always,
+not only for `Type.HTTP`. The connect, read and write timeouts stay on the transport builders: they are per connection,
 while `RequestOptions` bounds the call and the attempt. #41's phase type stays declined, as #150 was closed.
 
 ### 7.5 Engine, plugins and instrumentation
@@ -914,8 +918,7 @@ octets; an empty path parameter fails; forks started at `CALL` outlive an attemp
 - **#480** and **#481**, the OkHttp over-length upload and the JDK body pipe, which have their own designs.
 - **#214**'s refresh-token grant; Brotli and Zstandard; reconnecting event streams; `Flow`/`Flux` views of a paginator.
 
-Another contributor said on #287 that they plan a pull request for it; none is open at `d5a55e4`. #609 (for #231) is
-open and conflicts with `main`; CD-26 takes its change over, so it can close when this merges.
+Another contributor said on #287 that they plan a pull request for it; none is open at `a3e09f0`.
 
 ## 11. Risks
 
@@ -1065,7 +1068,7 @@ closed as not planned, the comment naming the decision. **Open**: referenced, no
 | #217 | Closes | CD-32 | `TransferProgressTest`, a file upload included |
 | #224 | Closes | §8 | Spec §1.1 and the OkHttp builder KDoc |
 | #225 | Already | — | The recovery layer was deleted by #601 |
-| #231 | Closes | CD-26 | The two tests of #609 |
+| #231 | Already | — | Fixed and closed by #609 |
 | #232 | Closes | CD-2 | `ConsumerCompileTest`; the published POM lists `slf4j-api` |
 | #240 | Closes | CD-15 | M1 as a test: `isReplayable()` is `false` and the stream's buffer stays small |
 | #249 | Comment | CD-9 | A non-I/O failure ends the call after one attempt (`SD-23`, `XCUT-6`). `HttpException` stops claiming otherwise |

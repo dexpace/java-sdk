@@ -1,6 +1,6 @@
 # sdk-core open issues — implementation plan for one pull request
 
-**Date:** 2026-12-30 · **Base:** `d5a55e4` · **Status:** draft, follows the design · **Implements:**
+**Date:** 2026-12-30 · **Base:** `a3e09f0` · **Status:** confirmed with the design · **Implements:**
 `docs/superpowers/specs/2026-12-30-sdk-core-issues-design.md` (the *design*; `CD-n`, `M1` to `M16` and `§n` are its)
 
 The design says what to build and why. This plan says in what order, who owns which file, how each slice is proved, and
@@ -14,11 +14,11 @@ input, that part stops, the design is corrected, and the work goes on from the c
 | # | Do | Done when |
 |---|---|---|
 | P1 | Read `CLAUDE.md`, the design whole, and the skills `java-sdk-designing-code`, `java-sdk-changing-the-public-api`, `java-sdk-verifying-changes` and `java-sdk-shipping-prs` | — |
-| P2 | The maintainer has confirmed CD-9 and CD-23, which shape every caller | Their answer is in the design's header |
+| P2 | The maintainer has confirmed CD-9 and CD-23, which shape every caller | Done on 2026-12-30; the design's header records it |
 | P3 | Prepare the machine. In a cloud container Maven Central answers 429 to shared addresses; `.agents/setup.sh` holds the mirror this repository uses | `./gradlew testClasses` succeeds on the unmodified base |
 | P4 | Search the tracker again: `gh api 'repos/dexpace/java-sdk/issues?state=open&labels=sdk-core&per_page=100&page=1'`, then page 2 | Each issue missing from the design's Appendix B is given a verdict there |
-| P5 | Check for drift: `git diff --stat d5a55e4..origin/main -- 'sdk-*/src/main'` | Each design row resting on a changed file is checked again |
-| P6 | List the open pull requests | At `d5a55e4` only #609 is open. S7 takes over its change, and the body says so |
+| P5 | Check for drift: `git diff --stat a3e09f0..origin/main -- 'sdk-*/src/main/**'`. Without the trailing `/**` the pattern matches no file, and an empty answer looks like no drift | Each design row resting on a changed file is checked again |
+| P6 | List the open pull requests: `gh api 'repos/dexpace/java-sdk/pulls?state=open&per_page=100' --jq '.[].number'` | None was open on 2026-12-30. Each one open now that touches this change's files is named in the body |
 
 ## 2. Order and ownership
 
@@ -170,7 +170,7 @@ every path.
 2. Write `DigestChallenge`, `DigestSessions` and `HttpDigestAuthenticator`, porting the RFC 7616 §3.9 vectors from
    `DigestChallengeHandlerTest`. Delete the family CD-23 lists.
 3. Write `ClientCredentialsGrant`.
-4. Apply #609's change to `ProxyOptions`, then delete `Type` and `challengeHandler`, there and in both `applyProxy`s.
+4. Delete `ProxyOptions.Type` and `challengeHandler`, there and in both `applyProxy`s. #609's tests name neither, so they stay as they are.
 
 | Test | Must fail when |
 |---|---|
@@ -236,7 +236,7 @@ move.
 
 **The pull request.** Title: `feat!: resolve the open sdk-core issues` (39 characters, before the number). The body has
 Summary, Breaking (design §9) and Test plan, one `Closes #N` line per **Closes** row of the design's Appendix B, and a
-paragraph naming the one-pull-request departure and #609. The **Already**, **Comment** and **Declined** rows are
+paragraph naming the one-pull-request departure. The **Already**, **Comment** and **Declined** rows are
 closed by
 hand after the merge, each with the comment its row describes. Set the squash body at merge time.
 
