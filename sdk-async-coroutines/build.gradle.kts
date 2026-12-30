@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -27,8 +28,8 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 dependencies {
-    implementation(project(":sdk-core"))
-    implementation(libs.kotlinx.coroutines.core)
+    api(project(":sdk-core"))
+    api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
@@ -36,11 +37,6 @@ dependencies {
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.kotlinx.coroutines.jdk8)
     testImplementation(libs.kotlinx.coroutines.test)
-    // slf4j-api is testImplementation (not testRuntimeOnly) so MDC tests can reference
-    // org.slf4j.MDC and org.slf4j.helpers.BasicMDCAdapter at compile time. slf4j-nop is
-    // the runtime binding; MDC functionality in tests is provided via the reflection-
-    // installed BasicMDCAdapter.
-    testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 

@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -48,7 +49,7 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 dependencies {
-    implementation(project(":sdk-core"))
+    api(project(":sdk-core"))
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
@@ -58,7 +59,6 @@ dependencies {
     // test does NOT depend on OkHttp itself; only the test harness does.
     testImplementation(libs.okhttp.mockwebserver.junit5)
     testImplementation(libs.okhttp.tls)
-    testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 

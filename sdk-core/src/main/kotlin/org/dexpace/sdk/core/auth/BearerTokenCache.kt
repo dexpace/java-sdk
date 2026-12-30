@@ -25,7 +25,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.EOFException
@@ -518,7 +517,7 @@ internal class BearerTokenCache(
                     true
                 }
             }
-        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+        if (won && shouldLogAheadFailure) {
             BearerCacheLogger.logProactiveRefreshFailure(scheme, error)
         }
         return won
@@ -541,7 +540,7 @@ internal class BearerTokenCache(
                     true
                 }
             }
-        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+        if (won && shouldLogAheadFailure) {
             BearerCacheLogger.logProactiveRefreshFailure(scheme, error)
         }
         return won

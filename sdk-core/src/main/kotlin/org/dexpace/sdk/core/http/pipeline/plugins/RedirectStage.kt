@@ -46,7 +46,7 @@ import java.util.Locale
  */
 internal class RedirectStage(
     private val redirect: Redirect,
-    private val logger: ClientLogger?,
+    private val logger: ClientLogger,
     private val blockCrossOriginBodyResend: Boolean = false,
 ) : SlotStage {
     internal fun forSidePipeline(): RedirectStage =
@@ -289,20 +289,19 @@ internal class RedirectStage(
         statusCode: Int,
         decision: HopDecision,
     ) {
-        val activeLogger = logger
-        if (decision.isSchemeDowngrade && activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
+        if (decision.isSchemeDowngrade && logger.isEnabled(LogLevel.WARN)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
-            activeLogger.atWarn()
+            logger.atWarn()
                 .event("http.redirect.scheme_downgrade")
                 .field("from", from)
                 .field("to", to)
                 .log("HTTP redirect downgrades https to http: $from -> $to")
         }
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.INFO)) {
+        if (logger.isEnabled(LogLevel.INFO)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
-            activeLogger.atInfo()
+            logger.atInfo()
                 .event("http.redirect")
                 .field("http.response.status_code", statusCode.toLong())
                 .field("http.redirect.attempt", (call.hop + 1).toLong())
@@ -327,9 +326,8 @@ internal class RedirectStage(
         response: Response,
         targetUrl: URL,
     ) {
-        val activeLogger = logger
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
-            activeLogger.atWarn()
+        if (logger.isEnabled(LogLevel.WARN)) {
+            logger.atWarn()
                 .event("http.redirect.loop_detected")
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("url.repeat", EventRedactor.redactUrl(call, targetUrl))
@@ -342,12 +340,11 @@ internal class RedirectStage(
         rawLocation: String,
         errorType: String,
     ) {
-        val activeLogger = logger
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
+        if (logger.isEnabled(LogLevel.WARN)) {
             val plan = call.plan
             val allowedQuery = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
             val secretQuery = call.effectiveSecretQueryParamNames()
-            activeLogger.atWarn()
+            logger.atWarn()
                 .event("http.redirect.malformed_location")
                 .field("location.raw", UrlRedactor.redact(rawLocation, allowedQuery, secretQuery))
                 .field("error.type", errorType)

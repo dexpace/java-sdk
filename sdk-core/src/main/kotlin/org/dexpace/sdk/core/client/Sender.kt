@@ -185,10 +185,10 @@ private fun Sender.requireExecutor(): Executor =
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
 
-private inline fun <R> capturingMdc(block: (ContextSnapshot?) -> CompletableFuture<R>): CompletableFuture<R> {
+private inline fun <R> capturingMdc(block: (ContextSnapshot) -> CompletableFuture<R>): CompletableFuture<R> {
     val mdcRestorer =
         try {
-            MdcPropagator.instance?.capture()
+            MdcPropagator.instance.capture()
         } catch (vm: VirtualMachineError) {
             throw vm
         } catch (t: Throwable) {
@@ -198,12 +198,9 @@ private inline fun <R> capturingMdc(block: (ContextSnapshot?) -> CompletableFutu
 }
 
 private inline fun <R> withRestoredMdc(
-    restorer: ContextSnapshot?,
+    restorer: ContextSnapshot,
     block: () -> R,
 ): R {
-    if (restorer == null) {
-        return block()
-    }
     val scope = restorer.restore()
     var result: R? = null
     var failure: Throwable? = null

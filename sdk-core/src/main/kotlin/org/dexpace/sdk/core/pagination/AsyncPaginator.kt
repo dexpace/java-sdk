@@ -271,7 +271,7 @@ public class AsyncPaginator<T>
         private fun captureContext(): CapturedContext {
             val propagators =
                 (sender as? HttpPipeline)?.plan?.propagators
-                    ?: listOfNotNull(MdcPropagator.instance).toTypedArray()
+                    ?: arrayOf(MdcPropagator.instance)
             return CapturedContext.capture(propagators, bindCallSpan = false)
         }
 

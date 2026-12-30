@@ -142,7 +142,7 @@ internal object PipelineCompiler {
     internal fun compile(
         snapshot: BuilderSnapshot,
         runningSdkVersion: String,
-        logger: ClientLogger?,
+        logger: ClientLogger,
     ): CallPlan {
         val problems = ArrayList<String>()
         val unmatched = ArrayList<String>()
@@ -281,7 +281,7 @@ internal object PipelineCompiler {
         }
 
     private fun buildPropagatorArray(registered: List<ContextPropagator>): Array<ContextPropagator> {
-        val mdc = MdcPropagator.instance ?: return registered.toTypedArray()
+        val mdc = MdcPropagator.instance
         return Array(1 + registered.size) { index ->
             if (index == 0) mdc else registered[index - 1]
         }
@@ -322,7 +322,7 @@ internal object PipelineCompiler {
         transport: HttpTransport,
         indexedPlugins: List<IndexedPlugin>,
         runningSdkVersion: String,
-        logger: ClientLogger?,
+        logger: ClientLogger,
         problems: MutableList<String>,
         collectedHandlers: MutableList<RegisteredHandler>,
         buildSlots: PipelineBuildState,
@@ -379,7 +379,7 @@ internal object PipelineCompiler {
         indexed: IndexedPlugin,
         installedIds: Set<String>,
         runningSdkVersion: String,
-        logger: ClientLogger?,
+        logger: ClientLogger,
         problems: MutableList<String>,
         disqualified: MutableSet<String>,
     ) {
@@ -409,7 +409,7 @@ internal object PipelineCompiler {
     private fun validateMinSdkVersion(
         plugin: HttpPlugin,
         runningSdkVersion: String,
-        logger: ClientLogger?,
+        logger: ClientLogger,
         problems: MutableList<String>,
         disqualified: MutableSet<String>,
     ) {
@@ -422,11 +422,11 @@ internal object PipelineCompiler {
         }
         val running = if (runningSdkVersion == SdkInfo.UNKNOWN) null else SemVer.parseOrNull(runningSdkVersion)
         if (running == null) {
-            logger?.atWarn()
-                ?.event("http.pipeline.min_sdk_version_skipped")
-                ?.field("plugin.id", plugin.id)
-                ?.field("min.sdk.version", minSdk)
-                ?.log(
+            logger.atWarn()
+                .event("http.pipeline.min_sdk_version_skipped")
+                .field("plugin.id", plugin.id)
+                .field("min.sdk.version", minSdk)
+                .log(
                     "Skipping minSdkVersion check for plugin '${plugin.id}' (requires SDK $minSdk): " +
                         "running SDK version is $runningSdkVersion",
                 )

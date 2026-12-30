@@ -61,6 +61,10 @@ public class ClientLogger private constructor(
     internal val globalContext: Map<String, Any?>,
     internal val mdcKeys: Set<String>? = DEFAULT_MDC_KEYS,
 ) {
+    init {
+        ensureSlf4j2Api()
+    }
+
     /**
      * Creates a logger by SLF4J logger name.
      *
@@ -75,7 +79,7 @@ public class ClientLogger private constructor(
         name: String,
         globalContext: Map<String, Any?> = emptyMap(),
         mdcKeys: Set<String>? = DEFAULT_MDC_KEYS,
-    ) : this(LoggerFactory.getLogger(requireNonEmpty(name)), globalContext, mdcKeys)
+    ) : this(resolveLogger(requireNonEmpty(name)), globalContext, mdcKeys)
 
     /** Secondary constructor for the common `new ClientLogger(MyClass.class)` Java form. */
     @JvmOverloads
@@ -169,4 +173,40 @@ public class ClientLogger private constructor(
 private fun requireNonEmpty(name: String): String {
     require(name.isNotEmpty()) { "name must not be empty" }
     return name
+}
+
+@Volatile
+private var slf4j2Verified: Boolean = false
+
+private fun resolveLogger(name: String): Logger {
+    ensureSlf4j2Api()
+    return LoggerFactory.getLogger(name)
+}
+
+/**
+ * Verifies once that `org.slf4j.Logger` exposes the SLF4J 2.0 fluent logging API (`isEnabledForLevel`
+ * and `atLevel`), failing eagerly with an actionable [IllegalStateException] instead of throwing
+ * `NoSuchMethodError` on the first log statement when an application pins SLF4J 1.7 (CD-2, M49).
+ */
+private fun ensureSlf4j2Api() {
+    if (slf4j2Verified) return
+    val hasSlf4j2 =
+        try {
+            val levelClass = Class.forName("org.slf4j.event.Level", false, Logger::class.java.classLoader)
+            Logger::class.java.getMethod("isEnabledForLevel", levelClass)
+            Logger::class.java.getMethod("atLevel", levelClass)
+            true
+        } catch (_: NoSuchMethodException) {
+            false
+        } catch (_: ClassNotFoundException) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
+    check(hasSlf4j2) {
+        "dexpace java-sdk requires SLF4J 2.0 or later with a 2.0 binding " +
+            "(such as Logback 1.3+ or log4j-slf4j2-impl); found an older org.slf4j.Logger " +
+            "without the SLF4J 2.0 fluent logging API."
+    }
+    slf4j2Verified = true
 }

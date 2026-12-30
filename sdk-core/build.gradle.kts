@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -27,6 +28,12 @@ val legacyFixtures by sourceSets.creating {
     runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
 }
 
+// Isolated configuration resolving slf4j-api 1.7.36 for the slf4j17Test compatibility guard (CD-2, M49).
+val slf4j17Runtime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
         optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
@@ -34,15 +41,14 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 dependencies {
+    api(libs.slf4j.api)
+
+    slf4j17Runtime(libs.slf4j.api.legacy)
+
     testImplementation(kotlin("test"))
     testImplementation(legacyFixtures.output)
     testImplementation(project(":sdk-plugin-testing"))
 
-    // SLF4J is `compileOnly` for the main source set; tests that reference SLF4J types
-    // (ClientLoggerTest) need it on their compile classpath, and the test runtime needs an
-    // implementation so LoggerFactory can resolve a binding (while `:sdk-core:noSlf4jTest`
-    // independently filters `slf4j-*` from its runtime classpath).
-    testCompileOnly(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 
     // Tests that need a real `IoProvider` (e.g. `StubResponse.Builder.body(String)`)
@@ -78,10 +84,11 @@ tasks.named<KotlinCompile>("compileLegacyFixturesKotlin") {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("slf4j17")
+    }
     filter {
         excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
-        excludeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
     }
 }
 
@@ -91,7 +98,9 @@ tasks.named<Test>("testOnJdk21") {
         "-Djdk.virtualThreadScheduler.parallelism=1",
         "-Djdk.virtualThreadScheduler.maxPoolSize=1",
     )
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("slf4j17")
+    }
     filter {
         includeTestsMatching("org.dexpace.sdk.core.auth.BearerSharedFetchTest")
         includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
@@ -132,18 +141,20 @@ val interleavingTest =
         }
     }
 
-val noSlf4jTest =
-    tasks.register<Test>("noSlf4jTest") {
-        description = "Runs context-propagation tests with SLF4J excluded from the runtime classpath (SD-48, ASYNC-11)."
+val slf4j17Test =
+    tasks.register<Test>("slf4j17Test") {
+        description = "Verifies ClientLogger rejects SLF4J 1.7 with an actionable IllegalStateException (CD-2, M49)."
         group = "verification"
-        useJUnitPlatform()
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath =
             sourceSets.test.get().runtimeClasspath.filter { file ->
                 !file.name.startsWith("slf4j-")
-            }
+            } + slf4j17Runtime
+        useJUnitPlatform {
+            includeTags("slf4j17")
+        }
         filter {
-            includeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.ClientLoggerTest")
         }
     }
 
@@ -157,5 +168,5 @@ kover {
 }
 
 tasks.named("check") {
-    dependsOn(interleavingTest, noSlf4jTest)
+    dependsOn(interleavingTest, slf4j17Test)
 }

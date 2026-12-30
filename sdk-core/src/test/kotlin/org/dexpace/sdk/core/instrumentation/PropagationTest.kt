@@ -302,7 +302,7 @@ class PropagationTest {
     @Test
     fun `empty mdc capture shares CapturedContext and the scope that clears an empty target thread`() {
         MDC.clear()
-        val propagators = arrayOf(MdcPropagator.instance!!)
+        val propagators = arrayOf(MdcPropagator.instance)
         val first = CapturedContext.capture(propagators, bindCallSpan = false)
         val second = CapturedContext.capture(propagators, bindCallSpan = false)
         assertSame(first, second)

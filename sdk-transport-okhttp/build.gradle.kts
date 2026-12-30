@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -30,15 +31,14 @@ tasks.withType<KotlinCompile>().configureEach {
 // elsewhere in the module stays clear of okio types.
 
 dependencies {
-    implementation(project(":sdk-core"))
-    implementation(libs.okhttp)
+    api(project(":sdk-core"))
+    api(libs.okhttp)
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
     testImplementation(project(":sdk-io-okio3"))
     testImplementation(libs.okhttp.mockwebserver.junit5)
     testImplementation(libs.okhttp.tls)
-    testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 

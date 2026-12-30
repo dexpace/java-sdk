@@ -54,3 +54,7 @@ include("sdk-example")
 // Unpublished JMH benchmarks and per-call allocation gate for sdk-core call paths. Kept out of
 // the kover aggregate and the binary-compatibility snapshot (see root build.gradle.kts).
 include("sdk-benchmarks")
+
+// Test-only, unpublished: compiles one isolated source set per published module with that module as
+// its sole dependency so missing `api(...)` declarations fail the build (#273, CD-34).
+include("sdk-consumer-test")

@@ -106,6 +106,7 @@ apiValidation {
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
     ignoredProjects += "sdk-benchmarks"
+    ignoredProjects += "sdk-consumer-test"
     nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"
     ignoredPackages += "org.dexpace.sdk.core.internal"
 }
@@ -158,7 +159,6 @@ allprojects {
         }
 
         dependencies {
-            add("compileOnly", libs.slf4j.api)
             // Modern nullability annotations on the compile classpath. kotlin-stdlib pins the ancient
             // org.jetbrains:annotations:13.0 transitively, which lacks @UnknownNullability; Kotlin 2.4.0
             // tooling materialises inferred platform types with that annotation and reports it as

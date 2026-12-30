@@ -23,7 +23,6 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -979,9 +978,7 @@ public class Call private constructor(
             } catch (e: VirtualMachineError) {
                 throw e
             } catch (t: Throwable) {
-                if (MdcPropagator.isSlf4jAvailable) {
-                    CallAbortLogger.logAbortHookFailure(t)
-                }
+                CallAbortLogger.logAbortHookFailure(t)
             }
         }
     }
@@ -1335,13 +1332,11 @@ private fun safeObserves(
     } catch (e: VirtualMachineError) {
         throw e
     } catch (t: Throwable) {
-        if (MdcPropagator.isSlf4jAvailable) {
-            CallAbortLogger.logEventSinkFailure(
-                event.name,
-                "EventSink.observes threw; treating event as unobserved for this sink",
-                t,
-            )
-        }
+        CallAbortLogger.logEventSinkFailure(
+            event.name,
+            "EventSink.observes threw; treating event as unobserved for this sink",
+            t,
+        )
         false
     }
 
@@ -1356,9 +1351,7 @@ private fun <T : Any> safeAccept(
     } catch (e: VirtualMachineError) {
         throw e
     } catch (t: Throwable) {
-        if (MdcPropagator.isSlf4jAvailable) {
-            CallAbortLogger.logEventSinkFailure(event.name, "EventSink.accept threw; continuing call", t)
-        }
+        CallAbortLogger.logEventSinkFailure(event.name, "EventSink.accept threw; continuing call", t)
     }
 }
 

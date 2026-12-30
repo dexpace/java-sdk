@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.junit.jupiter.api.Tag
 import org.slf4j.event.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -133,5 +134,19 @@ class ClientLoggerTest {
             listOf(Level.ERROR, Level.WARN, Level.INFO, Level.DEBUG),
             fake.records.map { it.level },
         )
+    }
+
+    @Test
+    @Tag("slf4j17")
+    fun `first ClientLogger construction rejects SLF4J 1_7 with actionable IllegalStateException`() {
+        val error =
+            assertFailsWith<IllegalStateException> {
+                val logger = ClientLogger("org.dexpace.slf4j17.test")
+                logger.atInfo().log("unreachable")
+            }
+        val message = error.message.orEmpty()
+        assertTrue(message.contains("2.0"), "Expected message to name SLF4J 2.0: $message")
+        assertTrue(message.contains("Logback 1.3"), "Expected message to name Logback 1.3+: $message")
+        assertTrue(message.contains("log4j-slf4j2-impl"), "Expected message to name log4j-slf4j2-impl: $message")
     }
 }

@@ -579,7 +579,7 @@ public class HttpPipeline private constructor(
         @JvmSynthetic
         internal fun buildWithVersion(
             runningSdkVersion: String,
-            logger: ClientLogger? = defaultLogger,
+            logger: ClientLogger = defaultLogger,
         ): HttpPipeline {
             requireApplicationBuilder("build")
             val snapshot =
@@ -653,13 +653,7 @@ public class HttpPipeline private constructor(
     }
 
     public companion object {
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(HttpPipeline::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(HttpPipeline::class.java)
 
         /**
          * Starts building a new [HttpPipeline] backed by [transport] with the built-in [Redirect]

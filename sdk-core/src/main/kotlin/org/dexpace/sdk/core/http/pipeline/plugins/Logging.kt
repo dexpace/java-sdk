@@ -71,7 +71,7 @@ public class Logging private constructor(
         get() = ID
 
     @JvmSynthetic
-    internal fun effectiveLogger(): ClientLogger? = configuredLogger ?: defaultLogger
+    internal fun effectiveLogger(): ClientLogger = configuredLogger ?: defaultLogger
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.configureLoggingSlot(LoggingStage(this))
@@ -279,13 +279,7 @@ public class Logging private constructor(
                 DEFAULT_ALLOWED_HEADERS.mapTo(HashSet(DEFAULT_ALLOWED_HEADERS.size)) { it.canonicalName },
             )
 
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(Logging::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(Logging::class.java)
 
         /** Returns a fresh [Builder] with all options at their defaults. */
         @JvmStatic

@@ -63,7 +63,7 @@ public class Redirect private constructor(
     internal val allowSchemeDowngrade: Boolean,
     @get:JvmSynthetic
     internal val redirectPredicate: RedirectPredicate?,
-    private val logger: ClientLogger?,
+    private val logger: ClientLogger,
 ) : HttpPlugin {
     @get:JvmSynthetic
     internal val allowedMethods: Set<Method> = unmodifiableMethodCopy(allowedMethods)
@@ -94,7 +94,7 @@ public class Redirect private constructor(
         private var followSeeOther: Boolean = false
         private var allowSchemeDowngrade: Boolean = false
         private var redirectPredicate: RedirectPredicate? = null
-        private var logger: ClientLogger? = defaultLogger
+        private var logger: ClientLogger = defaultLogger
 
         private constructor(source: Redirect) : this() {
             maxHops = source.maxHops
@@ -168,7 +168,7 @@ public class Redirect private constructor(
             }
 
         @JvmSynthetic
-        internal fun logger(value: ClientLogger?): Builder =
+        internal fun logger(value: ClientLogger): Builder =
             apply {
                 logger = value
             }
@@ -214,13 +214,7 @@ public class Redirect private constructor(
         private val defaultAllowedMethods: Set<Method> =
             Collections.unmodifiableSet(EnumSet.of(Method.GET, Method.HEAD))
 
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(Redirect::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(Redirect::class.java)
 
         /** Returns a fresh [Builder] initialized with default redirect settings. */
         @JvmStatic

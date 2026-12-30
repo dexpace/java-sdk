@@ -103,7 +103,8 @@ internal class LoggingStage(
         if (resolveEffectiveLevel(plugin.level, call, chainAttributes) == HttpLogLevel.NONE) {
             return false
         }
-        return plugin.effectiveLogger()?.let { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) } == true
+        val logger = plugin.effectiveLogger()
+        return logger.isEnabled(LogLevel.INFO) || logger.isEnabled(LogLevel.WARN)
     }
 
     @Throws(IOException::class)
@@ -159,7 +160,7 @@ internal class LoggingStage(
         val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
         // Re-checked once per attempt in case the backend's level changed after isActiveFor, so a
         // disabled backend costs no redaction, body wrapping, clock read (PIPE-56), or event build.
-        val logger = plugin.effectiveLogger()?.takeIf { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) }
+        val logger = plugin.effectiveLogger().takeIf { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
         val startNanos = readStartNanos(call, logger)
         val preparedReq = prepareRequestForLogging(call, request, level, maxPreview, logger)
