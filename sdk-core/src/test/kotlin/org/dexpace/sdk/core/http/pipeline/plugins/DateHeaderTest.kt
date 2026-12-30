@@ -28,7 +28,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -204,10 +203,9 @@ class DateHeaderTest {
     }
 
     @Test
-    fun `plugin id is reserved built-in id and create returns singleton`() {
+    fun `plugin id is reserved built-in id`() {
         val plugin = DateHeader.INSTANCE
         assertEquals("dexpace.date-header", plugin.id)
         assertEquals(DateHeader.ID, plugin.id)
-        assertSame(plugin, DateHeader.INSTANCE)
     }
 }

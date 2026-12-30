@@ -242,6 +242,41 @@ class SidePipelineTest {
     }
 
     @Test
+    fun `a side call's redirect opens an attempt span per hop, after the secret check stripped its URL`() {
+        val tracer = org.dexpace.sdk.core.testing.RecordingTracer()
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                if (req.url.path == "/side") {
+                    TestExecutors.okResponse(req).newBuilder()
+                        .status(Status.FOUND)
+                        .addHeader(HttpHeaderName.LOCATION.rawName, "https://b.example/y?api_key=TOP_SECRET&page=2")
+                        .build()
+                } else {
+                    TestExecutors.okResponse(req)
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .addSecretQueryParameter("api_key")
+                .install(org.dexpace.sdk.core.http.pipeline.plugins.Tracing.create(tracer))
+                .onRequest(Position.CALL) { req, call ->
+                    call.sendSubrequest(
+                        Request.builder().method(Method.GET).url(URL("https://api.example/side")).build(),
+                    ).close()
+                    req
+                }
+                .build()
+
+        pipeline.send(apiReq, RequestOptions.builder().operationName("mainOp").build()).close()
+
+        val sideCallSpan = tracer.spans.single { it.name == "HTTP GET" }
+        assertEquals(
+            listOf<Any?>("https://api.example/side", "https://b.example/y?page=***"),
+            tracer.spans.filter { it.parentAtStart === sideCallSpan }.map { it.attributes["url.full"] },
+        )
+    }
+
+    @Test
     fun `SD-52 rule 1 rejects first-hop untrusted secret headers, query params, userinfo, and origin-less URLs`() {
         val pool = Executors.newFixedThreadPool(2)
         try {

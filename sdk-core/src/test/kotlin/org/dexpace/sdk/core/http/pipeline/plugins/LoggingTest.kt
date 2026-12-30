@@ -224,7 +224,7 @@ class LoggingTest {
         }
 
     @Test
-    fun `LoggingStage isActiveFor returns false at NONE without tracer or per-call override`() {
+    fun `LoggingStage isActiveFor returns false at NONE without a per-call override`() {
         val logging =
             Logging.builder()
                 .level(HttpLogLevel.NONE)
@@ -363,6 +363,30 @@ class LoggingTest {
         execute(driver, nonePipeline, getReq, opts).close()
         assertTrue(fakeNone.records.isEmpty(), "chain NONE must silence options BODY_AND_HEADERS on $driver")
     }
+
+    @Test
+    fun `a chain level that only lowers the options level still reaches Logging under Tracing`() =
+        runBothDrivers { driver ->
+            val fake = RecordingSlf4jLogger()
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { r, _ ->
+                        simpleResponse(r).newBuilder().body(CloseCountingResponseBody.ofText("resp-body")).build()
+                    },
+                )
+                    .install(testLogging(HttpLogLevel.BODY_AND_HEADERS, fake))
+                    .install(Tracing.create(RecordingTracer()))
+                    .intercept(Position.ATTEMPT) { r, chain ->
+                        chain.with(Logging.LEVEL, HttpLogLevel.HEADERS).proceed(r)
+                    }
+                    .build()
+            val req = Request.builder().get().url("https://api.example/v1/items").build()
+
+            assertEquals("resp-body", assertNotNull(execute(driver, pipeline, req).body).string())
+
+            assertEquals(1, eventsNamed(fake, "http.response").size, "headers must still be logged on $driver")
+            assertTrue(eventsNamed(fake, "http.response.body").isEmpty(), "chain HEADERS must drop the body on $driver")
+        }
 
     @Test
     fun `side call caps effective level at HEADERS even when plugin or options ask for BODY_AND_HEADERS`() {
@@ -778,6 +802,23 @@ class LoggingTest {
             assertTrue(attemptSpan.isEnded)
             assertEquals(expectedType, attemptSpan.errorType)
             assertSame(thrown, attemptSpan.endError)
+            assertNull(attemptSpan.attributes["http.response.status_code"], "no response, so no status")
+        }
+
+    @Test
+    fun `a status of 400 marks both spans as errors and 399 neither`() =
+        runBothDrivers { driver ->
+            for ((code, errorType) in listOf(399 to null, 400 to "400")) {
+                val tracer = RecordingTracer()
+                val pipeline =
+                    HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r, Status.fromCode(code)) })
+                        .install(Tracing.create(tracer))
+                        .build()
+
+                execute(driver, pipeline, Request.builder().get().url("https://api.example/v1").build()).close()
+
+                assertEquals(listOf(errorType, errorType), tracer.spans.map { it.errorType }, "$code on $driver")
+            }
         }
 
     @Test

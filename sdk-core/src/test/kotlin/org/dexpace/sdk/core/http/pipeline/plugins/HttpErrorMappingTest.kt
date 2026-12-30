@@ -30,7 +30,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -301,10 +300,9 @@ class HttpErrorMappingTest {
     }
 
     @Test
-    fun `plugin id is reserved built-in id and create returns singleton`() {
+    fun `plugin id is reserved built-in id`() {
         val plugin = HttpErrorMapping.INSTANCE
         assertEquals("dexpace.http-error-mapping", plugin.id)
         assertEquals(HttpErrorMapping.ID, plugin.id)
-        assertSame(plugin, HttpErrorMapping.INSTANCE)
     }
 }

@@ -92,7 +92,7 @@ final class JsonFieldJavaTest {
     }
 
     @Test
-    void rawJsonTreeIsBuildableFromJava() {
+    void jsonValueTreeIsBuildableFromJava() {
         Map<String, JsonValue> members = new LinkedHashMap<>();
         members.put("id", JsonValue.JsonNumber.of(9007199254740993L));
         members.put("price", JsonValue.JsonNumber.of(new BigDecimal("19.990")));
@@ -121,7 +121,7 @@ final class JsonFieldJavaTest {
     }
 
     @Test
-    void rawJsonContainersRejectJavaNulls() {
+    void jsonValueContainersRejectJavaNulls() {
         Map<String, JsonValue> nullMember = new LinkedHashMap<>();
         nullMember.put("a", JsonValue.JsonNumber.of(1));
         nullMember.put("b", null);
@@ -141,7 +141,7 @@ final class JsonFieldJavaTest {
     }
 
     @Test
-    void rawJsonContainersAreUnmodifiableFromJava() {
+    void jsonValueContainersAreUnmodifiableFromJava() {
         Map<String, JsonValue> one = Collections.singletonMap("a", JsonValue.JsonNumber.of(1));
         Map<String, JsonValue> two = new LinkedHashMap<>(one);
         two.put("b", JsonValue.JsonNumber.of(2));

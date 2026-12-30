@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
@@ -725,6 +726,26 @@ class EventsTest {
                 assertFalse(evt.payload.toString().contains("S3CR3T"))
                 assertFalse(evt.payload.toString().contains("MYSECRET"))
             }
+        }
+    }
+
+    @Test
+    fun `a registered secret query parameter stays masked in event URLs though Logging allows its name`() {
+        val sink = RecordingSink()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> response(req) })
+                .addEventSink(sink)
+                .addSecretQueryParameter("api_key")
+                .install(Logging.builder().allowedQueryParameterNames(setOf("api_key", "page")).build())
+                .build()
+        val url = URL("https://api.example/v1/items?api_key=TOP_SECRET&page=2")
+
+        pipeline.send(Request.builder().method(Method.GET).url(url).build()).close()
+
+        val started = assertIs<CallStarted>(sink.events[0].payload)
+        assertEquals("https://api.example/v1/items?api_key=***&page=2", started.url)
+        for (evt in sink.events) {
+            assertFalse(evt.payload.toString().contains("TOP_SECRET"), evt.payload.toString())
         }
     }
 
