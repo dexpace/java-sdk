@@ -104,7 +104,8 @@ An issue is listed where its last part lands, so no slice claims an issue that a
 8. In every test outside `sdk-io-okio3`, remove the provider installs and write `Io.provider` where `OkioIoProvider` is
    named; drop `sdk-core`'s test dependency on that module. Besides the discovery tests, one `sdk-core` test noticed a
    different provider (M19).
-9. Raise Jackson to 2.21 and JUnit to 5.14 with its platform to 1.14 (CD-34), in a commit of its own. No source changes.
+9. In `gradle/libs.versions.toml`, raise `jackson` to 2.21.10, `junit-jupiter` to 5.14.4 and `junit-platform` to
+   1.14.4, or a later patch of each (CD-34), in a commit of its own. No source changes.
 
 | Test | Must fail when |
 |---|---|

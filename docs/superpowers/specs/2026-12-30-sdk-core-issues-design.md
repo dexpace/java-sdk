@@ -19,7 +19,8 @@ The maintainer confirmed on 2026-12-30:
 - everything lands in **one pull request**, a departure from `CLAUDE.md`'s one-logical-change rule;
 - SLF4J becomes a declared dependency (CD-2), and `sdk-core` ships a built-in I/O provider (CD-3);
 - callers see one unchecked exception root, which changes `XCUT-4` (CD-9);
-- Digest stays, as an authenticator, and the unused layer around it goes (CD-23).
+- Digest stays, as an authenticator, and the unused layer around it goes (CD-23);
+- Jackson moves to 2.21 and JUnit to 5.14 in this change (CD-34).
 
 `a3e09f0` is the one commit `main` gained since `d5a55e4`: #609, which fixed #231. It touches only `ProxyOptions` and
 its test. CD-26 builds on it; CD-6 and CD-23 edit the same class, in parts #609 left alone.
@@ -1011,7 +1012,8 @@ in `sdk-core`, in a small `legacyFixtures` source set compiled with `JvmDefaultM
 - **Two test and runtime lines move before anything is published**, as the matrix would otherwise open with lines
   already out of support: Jackson 2.18 to 2.21 (2.18 is "open until end of December 2026", 2.21 a long-term line open
   at least until the end of January 2028), and JUnit 5.10 to 5.14, the only 5.x line its project still supports, since
-  the kit makes JUnit part of a public API. The whole build passes on 2.21.10 and 5.14.4 with no source changed.
+  the kit makes JUnit part of a public API. The whole build passes on 2.21.10 and 5.14.4 with no source changed, the
+  allocation gate left out, whose module uses neither.
 - #455 also asks for public helpers for transport authors. `OutboundHeaderPolicy`, `ResponseAssembly` and
   `TransportFailures` exist and stay `@InternalDexpaceApi`: the kit proves a transport without them, and publishing
   them would freeze shapes only our two transports have used.
