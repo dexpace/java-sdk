@@ -20,12 +20,13 @@ internal enum class SlotKind(
     REDIRECT("Redirect"),
     RETRY("Retry"),
     AUTH("Auth"),
+    TRACING("Tracing"),
     LOGGING("Logging"),
 }
 
 /**
- * Runtime stage contract implemented by the four built-in plugin slots (Redirect, Retry, Auth,
- * Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36).
+ * Runtime stage contract implemented by the five built-in plugin slots (Redirect, Retry, Auth,
+ * Tracing, Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36).
  */
 internal interface SlotStage {
     /** Human-readable slot description included in [HttpPipeline.describe]. */
@@ -54,7 +55,7 @@ internal interface SlotStage {
 }
 
 /**
- * Call-span lifecycle registered by the Logging plugin when a tracer is configured (SD-62).
+ * Call-span lifecycle registered by [org.dexpace.sdk.core.http.pipeline.plugins.Tracing] (SD-62).
  */
 internal interface CallSpanLifecycle {
     /**
@@ -92,7 +93,7 @@ internal sealed class Stage {
         val stage: SlotStage,
     ) : Stage()
 
-    internal object SecretCheckStage : Stage()
+    internal object OutboundSecretFilterStage : Stage()
 
     internal object TransportStage : Stage()
 }

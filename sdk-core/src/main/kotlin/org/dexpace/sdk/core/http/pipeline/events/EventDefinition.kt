@@ -47,7 +47,7 @@ public class EventDefinition<T : Any> private constructor(
 }
 
 /**
- * Low-level receiver of pipeline events registered on `HttpPipeline.Builder.eventSink` (SD-70,
+ * Low-level receiver of pipeline events registered on `HttpPipeline.Builder.addEventSink` (SD-70,
  * EVT-2, EVT-3, EVT-14).
  *
  * The runtime asks [observes] before constructing a payload and again before delivering to each
@@ -72,6 +72,15 @@ public interface EventSink {
 }
 
 /**
+ * Internal marker implemented by sinks (such as `Monitor`'s sink) that can report cheaply whether
+ * any subscriber is currently registered, letting the engine skip async continuation frames when
+ * every installed sink is idle (NFR-18, EVT-2).
+ */
+internal interface IdleAwareEventSink {
+    val isActive: Boolean
+}
+
+/**
  * Lifecycle phase where a cancellation or call-deadline expiry found the call (SD-70, §6.9).
  */
 public enum class CallPhase {
@@ -84,7 +93,7 @@ public enum class CallPhase {
     /** Awaiting response headers from the underlying transport. */
     TRANSPORT,
 
-    /** Inside a backoff wait, `Call.sleep`, `Call.await`, `Call.awaitUntil`, or an awaited fork. */
+    /** Inside a backoff wait, `Call.sleep`, `Call.await`, `Call.awaitCondition`, or an awaited fork. */
     WAIT,
 }
 

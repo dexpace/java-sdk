@@ -8,7 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.config.Configuration
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.event.Level
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
@@ -58,8 +58,8 @@ internal object LeakTesting {
     }
 
     /** Settings that record every report into the returned fake logger. */
-    fun recordingSettings(captureStack: Boolean = false): Pair<FakeSlf4jLogger, LeakDetector.Settings> {
-        val fake = FakeSlf4jLogger("leak-test")
+    fun recordingSettings(captureStack: Boolean = false): Pair<RecordingSlf4jLogger, LeakDetector.Settings> {
+        val fake = RecordingSlf4jLogger("leak-test")
         return fake to LeakDetector.Settings(captureStack, ClientLogger.forTesting(fake))
     }
 
@@ -115,8 +115,8 @@ internal object LeakTesting {
     fun hermeticConfig(vararg overrides: Pair<String, String>): Configuration {
         val builder =
             Configuration.builder()
-                .envSource(Function { null })
-                .propsSource(Function { null })
+                .environmentSource(Function { null })
+                .propertySource(Function { null })
         for ((name, value) in overrides) {
             builder.put(name, value)
         }
@@ -135,14 +135,15 @@ internal object LeakTesting {
     }
 
     /** The `resource.leak` WARN events recorded by [fake]. */
-    fun leakWarnings(fake: FakeSlf4jLogger): List<FakeSlf4jLogger.Recorded> =
+    fun leakWarnings(fake: RecordingSlf4jLogger): List<RecordingSlf4jLogger.LogRecord> =
         fake.records.filter { record ->
             record.level == Level.WARN &&
                 record.keyValues.any { it.key == "event" && it.value == LeakDetector.LEAK_EVENT }
         }
 
     /** The `resource` field of a leak report. */
-    fun resourceOf(record: FakeSlf4jLogger.Recorded): Any? = record.keyValues.single { it.key == "resource" }.value
+    fun resourceOf(record: RecordingSlf4jLogger.LogRecord): Any? =
+        record.keyValues.single { it.key == "resource" }.value
 
     /**
      * Asserts that nothing but an unclosed control resource reports a leak to [fake] once every
@@ -158,10 +159,10 @@ internal object LeakTesting {
      * logging its report, so a final [settle] lets such a report land before the count is checked.
      */
     fun assertOnlyControlReported(
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         settings: LeakDetector.Settings,
         sentinels: List<WeakReference<*>>,
-        isControlReport: (FakeSlf4jLogger.Recorded) -> Boolean = { true },
+        isControlReport: (RecordingSlf4jLogger.LogRecord) -> Boolean = { true },
         dropUnclosedControl: () -> WeakReference<*>,
     ) {
         awaitUntil("the closed resources to be collected") { sentinels.all { it.get() == null } }

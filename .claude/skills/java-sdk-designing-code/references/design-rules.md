@@ -46,7 +46,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `OperationRequestAssembler` turns `id=".."` under `/accounts/{id}/statements` into
   `/accounts/../statements`, which OkHttp normalises to `/v1/statements`, another resource (#267;
   `docs/product-spec.md` SEAM-27).
-- **Probe.** An `OperationParams` with that template and `pathParams()` of `mapOf("id" to "..")`,
+- **Probe.** An `OperationRequest` with that template and `pathParams()` of `mapOf("id" to "..")`,
   then `"."`: `toRequest("https://host/v1")` throws for each.
 
 ## Map a value from outside the SDK with a branch for unknown values
@@ -123,7 +123,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** The old redirect step leaked the 3xx when `recreateRedirectRequest` threw, then closed
   the one it returned on a cycle (`b86a98c`, `796d9b6`); a throwing retry predicate leaked until #13;
   `shouldRedirect` throwing leaked until `RedirectStage` wrapped the hop loop (#282).
-- **Probe.** `HttpPipeline.builder(transport).install(Redirect.builder().shouldRedirect { error("boom") }.build()).build().send(request)`
+- **Probe.** `HttpPipeline.builder(transport).install(Redirect.builder().redirectPredicate { error("boom") }.build()).build().send(request)`
   over a 302 with a close-counting body throws `boom` with one close (at `941cb74`, the old
   redirect step threw with zero closes).
 
@@ -167,8 +167,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   `Io.provider.bufferedSource` reads a wrapped `0` as `-1`.
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
   drain spun until #80 (#14); `bufferErrorBody`'s and `ResponseHandler`'s loops spun until
-  `readNonZero` replaced them (#476).
-- **Probe.** `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
+  `readNonZero`, now `readStrict`, replaced them (#476).
+- **Probe.** `git grep -n 'readStrict' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
   and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists any remaining raw `read(`
   call to inspect for zero-read handling.
 
@@ -205,7 +205,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `java-null-inside-the-release-scope`
 
 - **Rule.** Where Kotlin calls a `fun interface` or SPI a Java class may implement
-  (`PaginationStrategy`, `SseEventMapper`) while it holds a response or stream, it checks each
+  (`PaginationStrategy`, `SseMapper`) while it holds a response or stream, it checks each
   return declared non-null for `null` inside the scope that closes the resource, and fails naming
   the implementation. Kotlin inserts no null check on such a return, so the
   `NullPointerException` or `NoWhenBranchMatchedException` is thrown outside that scope and the
@@ -312,7 +312,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** A redirect forwarded a custom-header key to a foreign host (#228); a challenge hook
   replayed it over `http` (#244); a cross-origin `Link` carried `Authorization` (#268).
 - **Probe.** Through `Redirect` and `Auth` with
-  `ApiKeyAuthenticator.header("apiKey", HttpHeaderName.fromString("X-Api-Key"), "secret")`, a
+  `ApiKeyAuthenticator.header("apiKey", HttpHeaderName.of("X-Api-Key"), "secret")`, a
   `FakeHttpTransport` answering `302` to another host must not receive `X-Api-Key`.
 
 ## Let a secret reach a log, message or toString only through a redactor
@@ -321,7 +321,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Rule.** Pass URLs, headers, credentials and proxy settings to log fields, exceptions or
   `toString` only through `UrlRedactor` or a masking `toString`; override `data class` `toString`,
   and keep folded MDC allow-listed (XCUT-19, TRANSPORT-30 in `docs/product-spec.md`). Unresolvable
-  `Location` values (`REDIR-28`) also use `UrlRedactor.redactUrlValue` — no raw carve-out.
+  `Location` values (`REDIR-28`) also use `UrlRedactor.redact` — no raw carve-out.
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` (#231); `Headers`, `Request` and
   `AuthorizationHeader` printed `Authorization`/`Cookie` (#303); `BearerToken.toString()` printed
   the token until #8.

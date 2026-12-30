@@ -32,10 +32,10 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -94,7 +94,8 @@ class RedirectTest {
     private fun newTransport(
         mode: DriverMode,
         canSendPredicate: (URL) -> Boolean = { true },
-    ): FakeHttpTransport = FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC, canSendPredicate = canSendPredicate)
+    ): FakeHttpTransport =
+        FakeHttpTransport(nonBlocking = mode == DriverMode.ASYNC, canSendPredicate = canSendPredicate)
 
     private fun execute(
         mode: DriverMode,
@@ -145,7 +146,7 @@ class RedirectTest {
     ): Response {
         val headersBuilder = Headers.builder()
         if (location != null) {
-            headersBuilder.addUnsafeNonAscii(headerName.caseSensitiveName, location)
+            headersBuilder.addInbound(headerName.rawName, location)
         }
         return Response.builder()
             .request(req)
@@ -187,7 +188,7 @@ class RedirectTest {
         val method: Method,
         val bodyKind: BodyKind,
         val allowedMethods: Set<Method>,
-        val follow303: Boolean,
+        val followSeeOther: Boolean,
         val outcome: MatrixOutcome,
     )
 
@@ -244,7 +245,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .allowedMethods(row.allowedMethods)
-                        .follow303(row.follow303)
+                        .followSeeOther(row.followSeeOther)
                         .build(),
                 )
                 .build()
@@ -272,7 +273,7 @@ class RedirectTest {
             MatrixOutcome.FOLLOW_PRESERVE -> {
                 val resp = execute(mode, pipeline, request)
                 assertEquals(200, resp.status.code, "mode=$mode row=$row")
-                assertEquals(2, transport.callCount, "mode=$mode row=$row")
+                assertEquals(2, transport.requestCount, "mode=$mode row=$row")
                 assertEquals(row.method, transport.requests[1].method, "mode=$mode row=$row")
                 assertEquals(row.bodyKind != BodyKind.ABSENT, transport.requests[1].body != null, "mode=$mode row=$row")
                 assertEquals(1, firstBody.closeCount, "prior 3xx must close: mode=$mode row=$row")
@@ -281,7 +282,7 @@ class RedirectTest {
             MatrixOutcome.FOLLOW_AS_GET -> {
                 val resp = execute(mode, pipeline, request)
                 assertEquals(200, resp.status.code, "mode=$mode row=$row")
-                assertEquals(2, transport.callCount, "mode=$mode row=$row")
+                assertEquals(2, transport.requestCount, "mode=$mode row=$row")
                 assertEquals(Method.GET, transport.requests[1].method, "mode=$mode row=$row")
                 assertNull(transport.requests[1].body, "303 must drop body: mode=$mode row=$row")
                 assertEquals(1, firstBody.closeCount, "prior 303 must close: mode=$mode row=$row")
@@ -290,7 +291,7 @@ class RedirectTest {
             MatrixOutcome.UNFOLLOWED -> {
                 val resp = execute(mode, pipeline, request)
                 assertEquals(row.status, resp.status.code, "mode=$mode row=$row")
-                assertEquals(1, transport.callCount, "mode=$mode row=$row")
+                assertEquals(1, transport.requestCount, "mode=$mode row=$row")
                 assertEquals(0, firstBody.closeCount, "unfollowed 3xx must remain open: mode=$mode row=$row")
                 resp.close()
             }
@@ -303,16 +304,16 @@ class RedirectTest {
                     err.message.orEmpty().contains("replayable", ignoreCase = true),
                     "error must name replayability: ${err.message}",
                 )
-                assertEquals(1, transport.callCount, "must not re-send non-replayable body: mode=$mode row=$row")
+                assertEquals(1, transport.requestCount, "must not re-send non-replayable body: mode=$mode row=$row")
                 assertEquals(1, firstBody.closeCount, "3xx must close on throw: mode=$mode row=$row")
             }
         }
     }
 
-    // ----------------- 2. 303 via follow303 OR custom predicate (#246, REDIR-5) -----------------
+    // ----------------- 2. 303 via followSeeOther OR custom predicate (#246, REDIR-5) -----------------
 
     @Test
-    fun `303 followed by follow303 or custom predicate re-issues as body-less GET`() {
+    fun `303 followed by followSeeOther or custom predicate re-issues as body-less GET`() {
         forEachDriver { mode ->
             // The same-origin target holds REDIR-7's own strip: a cross-origin hop also loses
             // Authorization to the secret check (REDIR-9), which would hide a 303 rebuild keeping it.
@@ -324,9 +325,9 @@ class RedirectTest {
                         .enqueueSync { req, _ -> okResponse(req) }
                 val redirectBuilder = Redirect.builder()
                 if (viaPredicate) {
-                    redirectBuilder.follow303(false).shouldRedirect { true }
+                    redirectBuilder.followSeeOther(false).redirectPredicate { true }
                 } else {
-                    redirectBuilder.follow303(true)
+                    redirectBuilder.followSeeOther(true)
                 }
                 val pipeline =
                     HttpPipeline.builder(transport)
@@ -355,7 +356,7 @@ class RedirectTest {
                 val resp = execute(mode, pipeline, request)
                 val row = "mode=$mode viaPredicate=$viaPredicate target=$target"
                 assertEquals(200, resp.status.code, row)
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 val second = transport.requests[1]
                 assertEquals(Method.GET, second.method, "303 must always become GET ($row)")
                 assertNull(second.body, "303 must drop body ($row)")
@@ -364,7 +365,10 @@ class RedirectTest {
                     assertEquals("sid=secret", second.headers.get(HttpHeaderName.COOKIE), "REDIR-10 ($row)")
                     assertEquals("Basic proxy", second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
                 } else {
-                    assertNull(second.headers.get(HttpHeaderName.COOKIE), "cross-origin Cookie stripped by SecretCheck")
+                    assertNull(
+                        second.headers.get(HttpHeaderName.COOKIE),
+                        "cross-origin Cookie stripped by OutboundSecretFilter",
+                    )
                     assertNull(second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
                 }
                 assertNull(second.headers.get("Content-Type"))
@@ -395,7 +399,7 @@ class RedirectTest {
         val request = Request.builder().get().url("https://api.example/hop1").build()
         val options = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
         assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
-        assertEquals(2, transport.callCount)
+        assertEquals(2, transport.requestCount)
         assertEquals(0, earlierHookRuns.get(), "hop 1's hook must not fire when the deadline aborts hop 2")
     }
 
@@ -441,7 +445,7 @@ class RedirectTest {
                 .enqueueSync { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .secretHeader(HttpHeaderName.fromString("X-Api-Key"))
+                .addSecretHeader(HttpHeaderName.of("X-Api-Key"))
                 .install(Redirect.builder().build())
                 .build()
         val req =
@@ -471,10 +475,10 @@ class RedirectTest {
                 .enqueueSync { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .trustOrigin("https://partner.example")
+                .addTrustedOrigin("https://partner.example")
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             observedCrossOrigin += ctx.isCrossOrigin
                             true
                         }
@@ -493,7 +497,7 @@ class RedirectTest {
         assertEquals(listOf(false), observedCrossOrigin)
         val second = transport.requests[1]
         assertNull(second.headers.get(HttpHeaderName.AUTHORIZATION), "REDIR-7 always strips Authorization")
-        assertEquals("sid=abc", second.headers.get(HttpHeaderName.COOKIE), "SD-46 keeps Cookie on trustOrigin")
+        assertEquals("sid=abc", second.headers.get(HttpHeaderName.COOKIE), "SD-46 keeps Cookie on addTrustedOrigin")
         assertEquals("Basic px", second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION))
     }
 
@@ -510,7 +514,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .maxHops(4)
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -532,7 +536,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -561,7 +565,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             flags += ctx.isCrossOrigin
                             true
                         }
@@ -600,7 +604,7 @@ class RedirectTest {
                         .enqueueSync { req, _ -> okResponse(req) }
                 val pipeline = HttpPipeline.builder(transport).install(Redirect.builder().build()).build()
                 execute(mode, pipeline, getRequest("https://api.example/v1")).close()
-                assertEquals(2, transport.callCount, "mode=$mode location=$location")
+                assertEquals(2, transport.requestCount, "mode=$mode location=$location")
                 assertEquals(expected, transport.requests[1].url.toExternalForm(), "mode=$mode location=$location")
                 assertNull(transport.requests[1].url.userInfo)
             }
@@ -632,13 +636,13 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/start"))
                 assertEquals(200, resp.status.code, "mode=$mode target=$target")
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 resp.close()
             }
 
             // Non-http(s) schemes are returned unfollowed, open, with redacted WARN log
             for (blocked in blockedSchemes) {
-                val fakeLogger = FakeSlf4jLogger()
+                val fakeLogger = RecordingSlf4jLogger()
                 val body = CloseCountingResponseBody.ofText("blocked")
                 val transport =
                     newTransport(mode)
@@ -649,7 +653,7 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/start"))
                 assertEquals(302, resp.status.code, "mode=$mode blocked=$blocked")
-                assertEquals(1, transport.callCount, "must not follow non-http(s): mode=$mode blocked=$blocked")
+                assertEquals(1, transport.requestCount, "must not follow non-http(s): mode=$mode blocked=$blocked")
                 assertEquals(0, body.closeCount, "unfollowed 302 must remain open")
                 val record = fakeLogger.records.single()
                 assertEquals(Level.WARN, record.level)
@@ -683,7 +687,7 @@ class RedirectTest {
                 val pipeline = HttpPipeline.builder(transport).install(Redirect.builder().build()).build()
                 val resp = execute(mode, pipeline, getRequest(base))
                 assertEquals(200, resp.status.code, "mode=$mode location=$location")
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 assertEquals(expected, transport.requests[1].url.toExternalForm(), "mode=$mode location=$location")
                 resp.close()
             }
@@ -774,7 +778,7 @@ class RedirectTest {
         mode: DriverMode,
         loc: String,
     ) {
-        val fakeLogger = FakeSlf4jLogger()
+        val fakeLogger = RecordingSlf4jLogger()
         val body = CloseCountingResponseBody.ofText("bad-loc")
         val predicateCalled = AtomicBoolean(false)
         val transport =
@@ -785,7 +789,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .logger(ClientLogger.forTesting(fakeLogger))
-                        .shouldRedirect {
+                        .redirectPredicate {
                             predicateCalled.set(true)
                             true
                         }
@@ -795,7 +799,7 @@ class RedirectTest {
 
         val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
         assertEquals(302, resp.status.code, "mode=$mode loc=$loc")
-        assertEquals(1, transport.callCount, "must not follow unresolvable: mode=$mode loc=$loc")
+        assertEquals(1, transport.requestCount, "must not follow unresolvable: mode=$mode loc=$loc")
         assertEquals(0, body.closeCount, "unfollowed 302 must remain open: mode=$mode loc=$loc")
         assertFalse(predicateCalled.get(), "REDIR-21 must not consult predicate on unresolvable loc=$loc")
 
@@ -818,7 +822,7 @@ class RedirectTest {
                 .build()
         val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
         assertEquals(200, resp.status.code, "mode=$mode")
-        assertEquals(2, transport.callCount)
+        assertEquals(2, transport.requestCount)
         assertEquals("http://my_host/ok", transport.requests[1].url.toExternalForm())
         resp.close()
     }
@@ -850,7 +854,7 @@ class RedirectTest {
                 Triple("https://api.example/v 1/page", "next?api_key=SECRET", "next?***"),
             )
         for ((baseUrl, rawLoc, expectedField) in redactionCases) {
-            val fakeLogger = FakeSlf4jLogger()
+            val fakeLogger = RecordingSlf4jLogger()
             val transport =
                 newTransport(mode)
                     .enqueueSync { req, _ -> redirectResponse(req, 302, rawLoc) }
@@ -886,7 +890,7 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/x"))
                 assertEquals(200, resp.status.code, "mode=$mode")
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 assertEquals("https://api.example/v2/x", transport.requests[0].url.toExternalForm())
                 assertEquals("https://api.example/v2/y", transport.requests[1].url.toExternalForm())
                 resp.close()
@@ -917,7 +921,7 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/hop1"))
                 assertEquals(200, resp.status.code, "mode=$mode")
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 assertEquals("https://api.example/hop1?attempt_only=secret", transport.requests[0].url.toExternalForm())
                 assertEquals("hop0-only", transport.requests[0].headers.get("X-Attempt-Only"))
                 assertEquals("kept", transport.requests[1].headers.get("X-From-Call"), "CALL hook header persists")
@@ -943,7 +947,7 @@ class RedirectTest {
                     HttpPipeline.builder(transport)
                         .install(
                             Redirect.builder()
-                                .shouldRedirect {
+                                .redirectPredicate {
                                     count.incrementAndGet()
                                     true
                                 }
@@ -973,7 +977,7 @@ class RedirectTest {
                         .remove(Retry.ID)
                         .install(
                             Redirect.builder()
-                                .shouldRedirect {
+                                .redirectPredicate {
                                     count.incrementAndGet()
                                     true
                                 }
@@ -982,7 +986,7 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
                 assertEquals(code, resp.status.code, "mode=$mode code=$code")
-                assertEquals(1, transport.callCount)
+                assertEquals(1, transport.requestCount)
                 assertEquals(0, count.get(), "predicate must not run on non-redirect status $code")
                 assertEquals(0, body.closeCount)
                 resp.close()
@@ -1013,7 +1017,7 @@ class RedirectTest {
                 .install(
                     Redirect.builder()
                         .maxHops(0)
-                        .shouldRedirect {
+                        .redirectPredicate {
                             count.incrementAndGet()
                             true
                         }
@@ -1022,7 +1026,7 @@ class RedirectTest {
                 .build()
         val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
         assertEquals(302, resp.status.code)
-        assertEquals(1, transport.callCount)
+        assertEquals(1, transport.requestCount)
         assertEquals(0, count.get())
         assertEquals(0, body.closeCount)
         resp.close()
@@ -1051,14 +1055,14 @@ class RedirectTest {
         val resp = execute(mode, pipeline, getRequest("https://api.example/hop0"))
         if (redirects <= 2) {
             assertEquals(200, resp.status.code, "mode=$mode redirects=$redirects")
-            assertEquals(redirects + 1, transport.callCount)
+            assertEquals(redirects + 1, transport.requestCount)
             for (i in 0 until redirects) {
                 assertEquals(1, bodies[i].closeCount)
             }
             assertEquals(0, bodies[redirects].closeCount)
         } else {
             assertEquals(302, resp.status.code, "N+1 returns final 3xx unfollowed: mode=$mode")
-            assertEquals(3, transport.callCount)
+            assertEquals(3, transport.requestCount)
             assertEquals(1, bodies[0].closeCount)
             assertEquals(1, bodies[1].closeCount)
             assertEquals(0, bodies[2].closeCount, "final unfollowed 302 must remain open")
@@ -1071,7 +1075,7 @@ class RedirectTest {
     @Test
     fun `loop detection returns current redirect response with body open`() {
         forEachDriver { mode ->
-            val fakeLogger = FakeSlf4jLogger()
+            val fakeLogger = RecordingSlf4jLogger()
             val firstBody = CloseCountingResponseBody.ofText("hop1")
             val loopBody = CloseCountingResponseBody.ofText("loop")
             val transport =
@@ -1085,7 +1089,7 @@ class RedirectTest {
 
             val resp = execute(mode, pipeline, getRequest("https://api.example/a"))
             assertEquals(302, resp.status.code)
-            assertEquals(2, transport.callCount)
+            assertEquals(2, transport.requestCount)
             assertEquals(1, firstBody.closeCount)
             assertEquals(0, loopBody.closeCount, "loop response must be returned open")
             assertTrue(
@@ -1102,7 +1106,7 @@ class RedirectTest {
     @Test
     fun `looped scheme downgrade with allowSchemeDowngrade does not log downgrade`() {
         forEachDriver { mode ->
-            val fakeLogger = FakeSlf4jLogger()
+            val fakeLogger = RecordingSlf4jLogger()
             val transport =
                 newTransport(mode)
                     .enqueueSync { req, _ -> redirectResponse(req, 302, "https://api.example/secure") }
@@ -1118,7 +1122,7 @@ class RedirectTest {
                     .build()
             val resp = execute(mode, pipeline, getRequest("http://api.example/start"))
             assertEquals(302, resp.status.code)
-            assertEquals(2, transport.callCount)
+            assertEquals(2, transport.requestCount)
             val events = fakeLogger.records.flatMap { it.keyValues }.filter { it.key == "event" }.map { it.value }
             assertTrue("http.redirect.loop_detected" in events)
             assertFalse("http.redirect.scheme_downgrade" in events)
@@ -1129,7 +1133,7 @@ class RedirectTest {
     // ----------------- 12. Predicate context & throw cleanup (#282, REDIR-20, 22) -----------------
 
     @Test
-    fun `custom shouldRedirect predicate overrides default, inspects context, and closes on throw`() {
+    fun `custom redirectPredicate overrides default, inspects context, and closes on throw`() {
         forEachDriver { mode ->
             assertPredicateDeclinesRedirect(mode)
             assertPredicateInspectsContext(mode)
@@ -1144,11 +1148,11 @@ class RedirectTest {
                 .enqueueSync { req, _ -> redirectResponse(req, 302, "https://api.example/v2", body = body) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Redirect.builder().shouldRedirect { false }.build())
+                .install(Redirect.builder().redirectPredicate { false }.build())
                 .build()
         val resp = execute(mode, pipeline, getRequest("https://api.example/v1"))
         assertEquals(302, resp.status.code)
-        assertEquals(1, transport.callCount)
+        assertEquals(1, transport.requestCount)
         assertEquals(0, body.closeCount)
         resp.close()
     }
@@ -1164,7 +1168,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             contexts += Triple(ctx.location.toExternalForm(), ctx.call.hop, ctx.isCrossOrigin)
                             assertTrue(ctx.call.id > 0L)
                             val expectedReq =
@@ -1198,7 +1202,7 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { throw IllegalArgumentException("predicate boom") }
+                        .redirectPredicate { throw IllegalArgumentException("predicate boom") }
                         .build(),
                 )
                 .build()
@@ -1225,13 +1229,13 @@ class RedirectTest {
                 assertFailsWith<IllegalStateException> {
                     execute(mode, pipeline, getRequest("https://api.example/secure"))
                 }
-                assertEquals(1, transport.callCount)
+                assertEquals(1, transport.requestCount)
                 assertEquals(1, body.closeCount)
             }
 
             // Opt-in follows HTTPS -> HTTP and logs WARN with redacted URLs
             run {
-                val fakeLogger = FakeSlf4jLogger()
+                val fakeLogger = RecordingSlf4jLogger()
                 val transport =
                     newTransport(mode)
                         .enqueueSync { req, _ -> redirectResponse(req, 302, "http://api.example/plain?token=SECRET") }
@@ -1247,7 +1251,7 @@ class RedirectTest {
                         .build()
                 val resp = execute(mode, pipeline, getRequest("https://api.example/secure?api_key=SECRET"))
                 assertEquals(200, resp.status.code)
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 val warn = fakeLogger.records.single { it.level == Level.WARN }
                 assertFalse(warn.toString().contains("SECRET"))
                 assertEquals(
@@ -1267,7 +1271,7 @@ class RedirectTest {
                 val pipeline = HttpPipeline.builder(transport).install(Redirect.builder().build()).build()
                 val resp = execute(mode, pipeline, getRequest("http://api.example/a"))
                 assertEquals(200, resp.status.code)
-                assertEquals(2, transport.callCount)
+                assertEquals(2, transport.requestCount)
                 resp.close()
             }
         }
@@ -1296,9 +1300,9 @@ class RedirectTest {
     @Test
     fun `followed hops emit RedirectFollowed event and structured log with redacted URLs`() {
         forEachDriver { mode ->
-            val fakeLogger = FakeSlf4jLogger()
+            val fakeLogger = RecordingSlf4jLogger()
             val followedEvents = mutableListOf<RedirectFollowed>()
-            val customHeader = HttpHeaderName.fromString("X-Redirect-To")
+            val customHeader = HttpHeaderName.of("X-Redirect-To")
             val transport =
                 newTransport(mode)
                     .enqueueSync { req, _ ->
@@ -1312,7 +1316,7 @@ class RedirectTest {
                     .enqueueSync { req, _ -> okResponse(req) }
             val pipeline =
                 HttpPipeline.builder(transport)
-                    .eventSink(redirectFollowedSink(followedEvents))
+                    .addEventSink(redirectFollowedSink(followedEvents))
                     .install(
                         Redirect.builder()
                             .locationHeader(customHeader)
@@ -1337,17 +1341,17 @@ class RedirectTest {
 
     private fun assertRedirectFollowedEventAndLog(
         followedEvents: List<RedirectFollowed>,
-        fakeLogger: FakeSlf4jLogger,
+        fakeLogger: RecordingSlf4jLogger,
     ) {
         assertEquals(1, followedEvents.size)
         val ev = followedEvents.single()
         assertEquals(302, ev.status)
         assertTrue(ev.isCrossOrigin)
-        assertEquals(setOf("Authorization"), ev.removedHeaders)
-        assertEquals("https://api.example/start?token=***", ev.from)
-        assertEquals("https://other.example/next?secret=***", ev.to)
+        assertEquals(setOf("Authorization"), ev.removedHeaderNames)
+        assertEquals("https://api.example/start?token=***", ev.fromUrl)
+        assertEquals("https://other.example/next?secret=***", ev.toUrl)
         assertFailsWith<UnsupportedOperationException> {
-            (ev.removedHeaders as MutableSet<String>).add("X-Mutated")
+            (ev.removedHeaderNames as MutableSet<String>).add("X-Mutated")
         }
 
         val info = fakeLogger.records.single { it.level == Level.INFO }
@@ -1373,7 +1377,7 @@ class RedirectTest {
     }
 
     private fun assertDeadlineExpiredBetweenHops(mode: DriverMode) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val firstBody = CloseCountingResponseBody.ofText("302")
         val attemptHooks = AtomicInteger(0)
         val followedEvents = mutableListOf<RedirectFollowed>()
@@ -1385,10 +1389,10 @@ class RedirectTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .eventSink(hopLifecycleSink(followedEvents, finishedEvents))
+                .addEventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .install(
                     Redirect.builder()
-                        .shouldRedirect {
+                        .redirectPredicate {
                             clock.advance(Duration.ofSeconds(10))
                             true
                         }
@@ -1404,7 +1408,7 @@ class RedirectTest {
         assertFailsWith<DeadlineExceededException>("mode=$mode") {
             execute(mode, pipeline, getRequest("https://api.example/hop0"), options)
         }
-        assertEquals(1, transport.callCount, "hop 1 must not dispatch after call deadline")
+        assertEquals(1, transport.requestCount, "hop 1 must not dispatch after call deadline")
         assertEquals(1, attemptHooks.get(), "hop 1 ATTEMPT hooks must not run")
         assertEquals(1, firstBody.closeCount, "3xx must be closed on deadline expiry")
         assertTrue(followedEvents.isEmpty(), "RedirectFollowed must not emit after deadline")
@@ -1422,11 +1426,11 @@ class RedirectTest {
                 .enqueueSync { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(hopLifecycleSink(followedEvents, finishedEvents))
+                .addEventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .onFailure(Position.CALL) { _, _ -> IOException("mapped-by-call-hook") }
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             if (mode == DriverMode.SYNC) {
                                 Thread.currentThread().interrupt()
                             } else {
@@ -1452,7 +1456,7 @@ class RedirectTest {
         } finally {
             Thread.interrupted()
         }
-        assertEquals(1, transport.callCount, "hop 1 must not dispatch when aborted")
+        assertEquals(1, transport.requestCount, "hop 1 must not dispatch when aborted")
         assertEquals(1, attemptHooks.get(), "hop 1 ATTEMPT hooks must not run")
         assertEquals(1, firstBody.closeCount, "3xx must be closed on abort")
         assertTrue(followedEvents.isEmpty(), "RedirectFollowed must not emit when aborted")
@@ -1471,14 +1475,14 @@ class RedirectTest {
     }
 
     private fun assertAttemptTimeoutStoppedDuringRedirectDecision(mode: DriverMode) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         var observedRemaining: Duration? = null
         var hop1Remaining: Duration? = null
         val transport =
             newTransport(mode)
                 .enqueueSync { req, _ -> redirectResponse(req, 302, "https://api.example/hop1") }
                 .enqueueSync { req, call ->
-                    hop1Remaining = call.remaining()
+                    hop1Remaining = call.remainingTime()
                     okResponse(req)
                 }
         val pipeline =
@@ -1486,9 +1490,9 @@ class RedirectTest {
                 .clock(clock)
                 .install(
                     Redirect.builder()
-                        .shouldRedirect { ctx ->
+                        .redirectPredicate { ctx ->
                             clock.advance(Duration.ofSeconds(2))
-                            observedRemaining = ctx.call.remaining()
+                            observedRemaining = ctx.call.remainingTime()
                             ctx.call.sleep(Duration.ofSeconds(2))
                             true
                         }
@@ -1505,12 +1509,12 @@ class RedirectTest {
         assertEquals(200, resp.status.code, "mode=$mode")
         assertEquals(Duration.ofSeconds(28), observedRemaining, "mode=$mode")
         assertEquals(Duration.ofSeconds(1), hop1Remaining, "mode=$mode")
-        assertEquals(2, transport.callCount)
+        assertEquals(2, transport.requestCount)
         resp.close()
     }
 
     private fun assertAttemptTimeoutStoppedForCallFailureHook(mode: DriverMode) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         var failureHookRemaining: Duration? = null
         val transport =
             newTransport(mode)
@@ -1523,7 +1527,7 @@ class RedirectTest {
                 .remove(Retry.ID)
                 .clock(clock)
                 .onFailure(Position.CALL) { err, call ->
-                    failureHookRemaining = call.remaining()
+                    failureHookRemaining = call.remainingTime()
                     call.sleep(Duration.ofSeconds(2))
                     err
                 }
@@ -1542,7 +1546,7 @@ class RedirectTest {
     }
 
     private fun assertAttemptTimeoutRearmedOnSecondCallProceed(mode: DriverMode) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val transport =
             newTransport(mode)
                 .enqueueSync { req, _ -> okResponse(req, "first") }
@@ -1572,11 +1576,11 @@ class RedirectTest {
                 execute(mode, pipeline, getRequest("https://api.example/reproceed"), options)
             }
         assertTrue(err.isRetryable, "attemptTimeout must raise retryable NetworkException")
-        assertEquals(2, transport.callCount)
+        assertEquals(2, transport.requestCount)
     }
 
     private fun assertParentAttemptDeadlineExpiredBetweenNestedHops(mode: DriverMode) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val firstBody = CloseCountingResponseBody.ofText("302")
         val attemptHooks = AtomicInteger(0)
         val followedEvents = mutableListOf<RedirectFollowed>()
@@ -1589,10 +1593,10 @@ class RedirectTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .clock(clock)
-                .eventSink(hopLifecycleSink(followedEvents, finishedEvents))
+                .addEventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .install(
                     Redirect.builder()
-                        .shouldRedirect {
+                        .redirectPredicate {
                             clock.advance(Duration.ofSeconds(2))
                             true
                         }
@@ -1613,7 +1617,7 @@ class RedirectTest {
         assertFailsWith<NetworkException>("mode=$mode") {
             execute(mode, outer, getRequest("https://api.example/hop0"), options)
         }
-        assertEquals(1, transport.callCount, "hop 1 must not dispatch after parent attemptTimeout")
+        assertEquals(1, transport.requestCount, "hop 1 must not dispatch after parent attemptTimeout")
         assertEquals(1, attemptHooks.get(), "hop 1 ATTEMPT hooks must not run")
         assertEquals(1, firstBody.closeCount, "3xx must be closed on parent attemptTimeout")
         assertTrue(followedEvents.isEmpty(), "RedirectFollowed must not emit after parent attemptTimeout")
@@ -1650,9 +1654,9 @@ class RedirectTest {
         assertEquals(3, defaults.maxHops)
         assertEquals(setOf(Method.GET, Method.HEAD), defaults.allowedMethods)
         assertEquals(HttpHeaderName.LOCATION, defaults.locationHeader)
-        assertFalse(defaults.follow303)
+        assertFalse(defaults.followSeeOther)
         assertFalse(defaults.allowSchemeDowngrade)
-        assertNull(defaults.shouldRedirect)
+        assertNull(defaults.redirectPredicate)
 
         // Negative maxHops rejected
         assertFailsWith<IllegalArgumentException> {
@@ -1674,23 +1678,23 @@ class RedirectTest {
 
         // newBuilder round-trip
         val predicate = RedirectPredicate { false }
-        val customHeader = HttpHeaderName.fromString("X-Next-Location")
+        val customHeader = HttpHeaderName.of("X-Next-Location")
         val customized =
             Redirect.builder()
                 .maxHops(5)
                 .allowedMethods(EnumSet.of(Method.GET, Method.HEAD, Method.POST))
                 .locationHeader(customHeader)
-                .follow303(true)
+                .followSeeOther(true)
                 .allowSchemeDowngrade(true)
-                .shouldRedirect(predicate)
+                .redirectPredicate(predicate)
                 .build()
         val roundTripped = customized.newBuilder().build()
         assertEquals(5, roundTripped.maxHops)
         assertEquals(setOf(Method.GET, Method.HEAD, Method.POST), roundTripped.allowedMethods)
         assertEquals(customHeader, roundTripped.locationHeader)
-        assertTrue(roundTripped.follow303)
+        assertTrue(roundTripped.followSeeOther)
         assertTrue(roundTripped.allowSchemeDowngrade)
-        assertEquals(predicate, roundTripped.shouldRedirect)
+        assertEquals(predicate, roundTripped.redirectPredicate)
 
         // Pipeline describe includes Redirect slot when installed
         val pipeline = HttpPipeline.builder(FakeHttpTransport()).install(customized).build()
@@ -1709,13 +1713,13 @@ class RedirectTest {
             )
         val auth =
             Auth.builder()
-                .authenticator(bearer)
+                .addAuthenticator(bearer)
                 .defaultSecurity(org.dexpace.sdk.core.auth.SecurityRequirement.of("bearer"))
                 .build()
         for (async in listOf(false, true)) {
             val step = AtomicInteger(0)
             val transport =
-                FakeHttpTransport(asyncMode = async).respond { req, _ ->
+                FakeHttpTransport(nonBlocking = async).respond { req, _ ->
                     val nextLoc =
                         when (step.getAndIncrement()) {
                             0 -> "https://a.example/hop1"

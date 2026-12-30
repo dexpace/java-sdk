@@ -36,7 +36,7 @@ class InstallScopeTest {
         val p1 =
             object : HttpPlugin {
                 override val id: String = "acme.p1"
-                override val requires: Set<String> = setOf("acme.p2")
+                override val requiredPlugins: Set<String> = setOf("acme.p2")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     installed.add(id)
@@ -120,28 +120,28 @@ class InstallScopeTest {
     }
 
     @Test
-    fun `secretQueryParameter rejects a blank name inside install as on the application builder`() {
-        // PLUG-17: the install scope's secretQueryParameter works as the application builder's,
+    fun `addSecretQueryParameter rejects a blank name inside install as on the application builder`() {
+        // PLUG-17: the install scope's addSecretQueryParameter works as the application builder's,
         // so the blank name it rejects there fails the build when a plugin registers it.
         val appFailure =
             assertFailsWith<IllegalArgumentException> {
-                HttpPipeline.builder(FakeHttpTransport()).secretQueryParameter(" ")
+                HttpPipeline.builder(FakeHttpTransport()).addSecretQueryParameter(" ")
             }
-        assertEquals("secretQueryParameter name must not be blank", appFailure.message)
+        assertEquals("addSecretQueryParameter name must not be blank", appFailure.message)
 
         val plugin =
             object : HttpPlugin {
                 override val id: String = "acme.blank.secret"
 
                 override fun install(builder: HttpPipeline.Builder) {
-                    builder.secretQueryParameter(" ")
+                    builder.addSecretQueryParameter(" ")
                 }
             }
         val scopeFailure =
             assertFailsWith<IllegalArgumentException> {
                 HttpPipeline.builder(FakeHttpTransport()).install(plugin).build()
             }
-        assertEquals("secretQueryParameter name must not be blank", scopeFailure.message)
+        assertEquals("addSecretQueryParameter name must not be blank", scopeFailure.message)
     }
 
     @Test
@@ -197,6 +197,7 @@ class InstallScopeTest {
                 "configureRedirectSlot" to { b -> b.configureRedirectSlot(null) },
                 "configureRetrySlot" to { b -> b.configureRetrySlot(null) },
                 "configureAuthSlot" to { b -> b.configureAuthSlot(null) },
+                "configureTracingSlot" to { b -> b.configureTracingSlot(null) },
                 "configureLoggingSlot" to { b -> b.configureLoggingSlot(null) },
                 "configureCallSpan" to { b -> b.configureCallSpan(null) },
                 "defaults" to { b -> b.defaults(RequestOptions.EMPTY) },

@@ -8,13 +8,14 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
-import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
-import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 
 /**
@@ -22,12 +23,12 @@ import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
  * (SD-35, SD-36, PLUG-1, PLUG-13, PLUG-14).
  *
  * A plugin identifies itself with a stable reverse-DNS [id] (for example `"com.acme.trace"`),
- * optionally declares a [version], other plugin ids it [requires], and a minimum SDK version
- * [requiresSdk] evaluated by Semantic Versioning 2.0 precedence. Ids beginning with `"dexpace."`
+ * optionally declares a [version], other plugin ids in [requiredPlugins], and a minimum SDK version
+ * [minSdkVersion] evaluated by Semantic Versioning 2.0 precedence. Ids beginning with `"dexpace."`
  * are reserved for the SDK's own built-in plugin classes (PLUG-15).
  *
  * ## Install scope and lifecycle
- * [install] is invoked during [HttpPipeline.Builder.build] in `requires`-topological order
+ * [install] is invoked during [HttpPipeline.Builder.build] in `requiredPlugins`-topological order
  * (Kahn's algorithm breaking ties by lowest entry position) and receives a dedicated per-install
  * scope [HttpPipeline.Builder], never the application's builder (PLUG-17). Only methods that
  * observe or narrow (such as `onRequest`, `onResponse`, `onFailure`, and `intercept`) are permitted
@@ -69,7 +70,7 @@ public interface HttpPlugin {
      * succeeds (PLUG-7). Required plugins are never auto-installed; their [install] methods run
      * before this plugin's [install].
      */
-    public val requires: Set<String>
+    public val requiredPlugins: Set<String>
         get() = emptySet()
 
     /**
@@ -77,7 +78,7 @@ public interface HttpPlugin {
      * Versioning 2.0 string (for example `"0.1.0"` or `"1.0.0-rc.1"`) and compared by SemVer 2.0
      * precedence (PLUG-8).
      */
-    public val requiresSdk: String?
+    public val minSdkVersion: String?
         get() = null
 
     /**
@@ -103,7 +104,8 @@ internal val builtInPluginClasses: Set<Class<*>> =
         Monitor::class.java,
         Redirect::class.java,
         Retry::class.java,
-        SetDate::class.java,
-        ThrowOnHttpError::class.java,
+        DateHeader::class.java,
+        HttpErrorMapping::class.java,
+        Tracing::class.java,
         UserAgent::class.java,
     )

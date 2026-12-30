@@ -26,8 +26,8 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport;
 import org.junit.jupiter.api.Test;
 
 /**
- * Java 8 interoperability checks for {@link Retry}, {@link RetryPredicate}, {@link RetryDelay},
- * {@link RetryContext}, and {@link ServerOverrideRetryPredicate} (PLUG-14, SD-54, SD-55, SD-75).
+ * Java 8 interoperability checks for {@link Retry}, {@link RetryPredicate}, {@link RetryDelayStrategy},
+ * {@link RetryContext}, and {@link ResponseHeaderRetryPredicate} (PLUG-14, SD-54, SD-55, SD-75).
  */
 class RetryJavaTest {
 
@@ -41,21 +41,21 @@ class RetryJavaTest {
                         .maxWait(Duration.ofSeconds(5))
                         .fixedDelay(Duration.ZERO)
                         .retryAfterHeaders(Collections.singletonList(HttpHeaderName.RETRY_AFTER))
-                        .shouldRetry(ctx -> ctx.getResponse() != null && ctx.getResponse().getStatus().getCode() == 503)
-                        .delay(ctx -> Duration.ZERO)
+                        .retryPredicate(ctx -> ctx.getResponse() != null && ctx.getResponse().getStatus().getCode() == 503)
+                        .delayStrategy(ctx -> Duration.ZERO)
                         .idempotencyHeader(HttpHeaderName.IDEMPOTENCY_KEY)
-                        .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
+                        .attemptHeader(HttpHeaderName.of("X-Attempt"))
                         .build();
 
         assertEquals(Retry.ID, retry.getId());
-        assertNotNull(Retry.defaultShouldRetry());
-        assertEquals(HttpHeaderName.X_SHOULD_RETRY, ServerOverrideRetryPredicate.DEFAULT_HEADER_NAME);
+        assertNotNull(Retry.defaultPredicate());
+        assertEquals(HttpHeaderName.X_SHOULD_RETRY, ResponseHeaderRetryPredicate.DEFAULT_HEADER_NAME);
 
-        ServerOverrideRetryPredicate defaultOverride = new ServerOverrideRetryPredicate();
-        ServerOverrideRetryPredicate customHeaderOverride =
-                new ServerOverrideRetryPredicate(HttpHeaderName.fromString("X-Retry"));
-        ServerOverrideRetryPredicate fullOverride =
-                new ServerOverrideRetryPredicate(HttpHeaderName.X_SHOULD_RETRY, ctx -> false);
+        ResponseHeaderRetryPredicate defaultOverride = new ResponseHeaderRetryPredicate();
+        ResponseHeaderRetryPredicate customHeaderOverride =
+                new ResponseHeaderRetryPredicate(HttpHeaderName.of("X-Retry"));
+        ResponseHeaderRetryPredicate fullOverride =
+                new ResponseHeaderRetryPredicate(HttpHeaderName.X_SHOULD_RETRY, ctx -> false);
         assertNotNull(defaultOverride.getDelegate());
         assertNotNull(customHeaderOverride.getHeaderName());
         assertNotNull(fullOverride.getDelegate());
@@ -83,7 +83,7 @@ class RetryJavaTest {
         try (Response res = pipeline.send(req)) {
             assertEquals(200, res.getStatus().getCode());
         }
-        assertEquals(2, transport.getCallCount());
+        assertEquals(2, transport.getRequestCount());
         assertTrue(pipeline.describe().contains(Retry.ID));
     }
 }

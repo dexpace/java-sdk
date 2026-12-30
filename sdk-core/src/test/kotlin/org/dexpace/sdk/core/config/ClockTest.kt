@@ -34,10 +34,10 @@ class ClockTest {
     }
 
     @Test
-    fun `monotonic is non-decreasing between consecutive calls`() {
-        val a = Clock.SYSTEM.monotonic()
-        val b = Clock.SYSTEM.monotonic()
-        val c = Clock.SYSTEM.monotonic()
+    fun `nanoTime is non-decreasing between consecutive calls`() {
+        val a = Clock.SYSTEM.nanoTime()
+        val b = Clock.SYSTEM.nanoTime()
+        val c = Clock.SYSTEM.nanoTime()
 
         assertTrue(b >= a, "monotonic went backwards: $a -> $b")
         assertTrue(c >= b, "monotonic went backwards: $b -> $c")

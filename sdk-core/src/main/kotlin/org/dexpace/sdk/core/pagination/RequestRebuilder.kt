@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.common.QueryParams
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.URL
 
 /**
@@ -60,7 +60,7 @@ internal object RequestRebuilder {
      * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo are dropped
      * (PAGE-23, PAGE-37, SD-44). Returns `null` when [newUrl]'s scheme is not `http` or `https`.
      */
-    fun withUrl(
+    fun buildNextPageRequest(
         request: Request,
         newUrl: URL,
     ): Request? = sanitizeNextPageRequest(request.newBuilder().url(newUrl).build(), request)
@@ -130,7 +130,7 @@ internal object RequestRebuilder {
         source: URL,
         query: String,
     ): URL =
-        UrlParts.rebuildUrl(
+        UrlSyntax.rebuildUrl(
             url = source,
             authority = source.authority,
             atIndex = -1,

@@ -106,7 +106,7 @@ public class SseStream private constructor(
 
     /** Whether the iterator's next event is already parsed, so that pulling it reads nothing. */
     @get:JvmSynthetic
-    internal val hasParsedEvent: Boolean get() = reader.hasParsedEvent
+    internal val hasBufferedEvent: Boolean get() = reader.hasBufferedEvent
 
     /**
      * Closes the stream and the underlying [resource]. Idempotent: only the first call
@@ -120,7 +120,7 @@ public class SseStream private constructor(
             when (state.get()) {
                 STATE_OPEN -> {
                     if (state.compareAndSet(STATE_OPEN, STATE_CLOSED)) {
-                        leakTracker?.closed()
+                        leakTracker?.markClosed()
                         resource.close()
                         return
                     }
@@ -138,7 +138,7 @@ public class SseStream private constructor(
 
     /**
      * Releases [resource] exactly once on an iterator-driven terminal path (clean end-of-stream,
-     * a [SseEventMapper.Result.Done] sentinel from a wrapping [TypedSseStream], or a mid-stream
+     * a [SseMapper.Result.Done] sentinel from a wrapping [TypedSseStream], or a mid-stream
      * reader/mapper failure), where the caller is not the one invoking [close] and a failure to
      * release must not become the iteration's outcome. A close failure is attached to [primary] as
      * a suppressed throwable when an error is in flight; when there is no [primary] to carry it
@@ -174,7 +174,7 @@ public class SseStream private constructor(
     }
 
     private fun closeResourceQuietly(primary: Throwable?) {
-        leakTracker?.closed()
+        leakTracker?.markClosed()
         if (primary != null) {
             val result = closeSuppressing(resource, primary)
             if (result !== primary) {
@@ -187,7 +187,7 @@ public class SseStream private constructor(
         } catch (vm: VirtualMachineError) {
             throw vm
         } catch (closeError: Throwable) {
-            logger.atWarning()
+            logger.atWarn()
                 .event("sse.close.failed")
                 .cause(closeError)
                 .log("Failed to release the SSE response during end-of-stream cleanup")
@@ -244,7 +244,7 @@ public class SseStream private constructor(
          * response body and its connection:
          *
          * ```
-         * SseStream.from(response.body!!.source(), response).use { stream ->
+         * SseStream.of(response.body!!.source(), response).use { stream ->
          *     for (event in stream) { /* handle event */ }
          * }
          * ```
@@ -257,10 +257,10 @@ public class SseStream private constructor(
          *   any other handle, a [close] from another thread does not end a read already blocked.
          */
         @JvmStatic
-        public fun from(
+        public fun of(
             source: BufferedSource,
             resource: Closeable,
-        ): SseStream = fromReader(ServerSentEventReader(source), resource)
+        ): SseStream = of(ServerSentEventReader(source), resource)
 
         /**
          * Opens an [SseStream] over a pre-built [reader], closing [resource] when the stream
@@ -270,7 +270,7 @@ public class SseStream private constructor(
          * @param resource The handle to close when the stream closes.
          */
         @JvmStatic
-        public fun fromReader(
+        public fun of(
             reader: ServerSentEventReader,
             resource: Closeable,
         ): SseStream = SseStream(reader, resource, ClientLogger(SseStream::class.java))
@@ -280,7 +280,7 @@ public class SseStream private constructor(
          * test can assert on the `WARN` emitted when end-of-stream cleanup fails to release.
          */
         @JvmSynthetic
-        internal fun fromReader(
+        internal fun of(
             reader: ServerSentEventReader,
             resource: Closeable,
             logger: ClientLogger,

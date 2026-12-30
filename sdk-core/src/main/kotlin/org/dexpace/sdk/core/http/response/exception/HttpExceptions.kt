@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.http.response.Response
 // action item 3.
 //
 // None of these subclasses sets its own retryable flag: `HttpException.isRetryable` is derived
-// from `RetryUtils.isRetryable(status.code)` (the single source of truth), so the baked flag
+// from `RetryClassifier.isRetryable(status.code)` (the single source of truth), so the baked flag
 // always mirrors the live retry policy — 408 / 429 and the 5xx range except 501 / 505 are
 // retryable, everything else is not. Fallback subclasses (`ClientErrorException`,
 // `ServerErrorException`) get the same per-code classification for free.
@@ -35,8 +35,8 @@ public open class BadRequestException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `401 Unauthorized`. The request lacks valid authentication credentials. Not retryable
@@ -49,8 +49,8 @@ public open class UnauthorizedException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `403 Forbidden`. The server understood the request but refuses to authorize it. Not
@@ -63,8 +63,8 @@ public open class ForbiddenException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `404 Not Found`. The server has no current representation of the target resource. Not
@@ -76,8 +76,8 @@ public open class NotFoundException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `405 Method Not Allowed`. The request method is not supported by the target resource. Not
@@ -89,8 +89,8 @@ public open class MethodNotAllowedException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `408 Request Timeout`. The server timed out waiting for the request. **Retryable** — the
@@ -103,8 +103,8 @@ public open class RequestTimeoutException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `409 Conflict`. The request conflicts with the current state of the target resource
@@ -117,8 +117,8 @@ public open class ConflictException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `410 Gone`. The target resource is no longer available at the origin server and the
@@ -130,8 +130,8 @@ public open class GoneException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `413 Payload Too Large`. The server is refusing to process the request because the
@@ -143,8 +143,8 @@ public open class PayloadTooLargeException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `415 Unsupported Media Type`. The server refuses the request because the payload format
@@ -156,8 +156,8 @@ public open class UnsupportedMediaTypeException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `422 Unprocessable Entity`. The server understands the content type and the syntax of the
@@ -170,8 +170,8 @@ public open class UnprocessableEntityException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `429 Too Many Requests`. The user has sent too many requests in a given amount of time
@@ -185,8 +185,8 @@ public open class TooManyRequestsException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `500 Internal Server Error`. Generic server-side failure with no more specific code
@@ -199,8 +199,8 @@ public open class InternalServerErrorException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `502 Bad Gateway`. An intermediary received an invalid response from an upstream server.
@@ -212,8 +212,8 @@ public open class BadGatewayException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `503 Service Unavailable`. The server is currently unable to handle the request due to
@@ -226,8 +226,8 @@ public open class ServiceUnavailableException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * `504 Gateway Timeout`. An intermediary did not receive a timely response from an upstream
@@ -239,13 +239,13 @@ public open class GatewayTimeoutException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * Fallback for 4xx statuses without a dedicated subclass (402, 406, 411, 414, 416, 417, 418,
  * 421, 423–428, 431, 451). The baked `retryable` flag mirrors
- * [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for the exact
+ * [RetryClassifier.isRetryable][org.dexpace.sdk.core.internal.RetryClassifier.isRetryable] for the exact
  * status code, so these client errors are not retryable. (408 is *not* routed here — it has
  * its own [RequestTimeoutException] so its `retryable = true` is never lost to this fallback.)
  */
@@ -255,12 +255,12 @@ public open class ClientErrorException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)
 
 /**
  * Fallback for 5xx statuses without a dedicated subclass (501, 505–511). The baked `retryable`
- * flag mirrors [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for
+ * flag mirrors [RetryClassifier.isRetryable][org.dexpace.sdk.core.internal.RetryClassifier.isRetryable] for
  * the exact status code: most 5xx codes are retryable, but **501** (Not Implemented) and
  * **505** (HTTP Version Not Supported) are not — the field agrees with the live retry policy
  * for those codes instead of contradicting it.
@@ -271,5 +271,5 @@ public open class ServerErrorException
         response: Response,
         message: String? = null,
         cause: Throwable? = null,
-        value: Any? = null,
-    ) : HttpException(response, message, cause, value)
+        payload: Any? = null,
+    ) : HttpException(response, message, cause, payload)

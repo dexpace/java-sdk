@@ -70,9 +70,9 @@ class ExampleAppTest {
         val serde = JacksonSerde.withDefaults()
 
         subscription.use {
-            activeTls.newTransportTrusting().use { transport ->
+            activeTls.createTrustedTransport().use { transport ->
                 val pipeline = buildPipeline(transport, monitor)
-                val quietPipeline = deriveQuietPipeline(pipeline)
+                val quietPipeline = deriveHealthCheckPipeline(pipeline)
                 assertTrue(pipeline.describe().contains(Retry.ID))
                 assertFalse(quietPipeline.describe().contains(Retry.ID))
 

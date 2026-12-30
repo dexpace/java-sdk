@@ -32,10 +32,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.parsedWith
+import org.dexpace.sdk.core.http.response.parseWith
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.serde.jackson.jsonHandler
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
@@ -58,10 +58,10 @@ import java.time.Duration
  */
 
 /** Header where the sample's [ApiKeyAuthenticator] stamps the API key. */
-public val API_KEY_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-API-Key")
+public val API_KEY_HEADER: HttpHeaderName = HttpHeaderName.of("X-API-Key")
 
 /** Header stamped from the per-call [REQUEST_TAG] attribute by the pipeline's call hook. */
-public val REQUEST_TAG_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Example-Tag")
+public val REQUEST_TAG_HEADER: HttpHeaderName = HttpHeaderName.of("X-Example-Tag")
 
 /** Typed per-call attribute carried via [RequestOptions.Builder.attribute]. */
 public val REQUEST_TAG: AttributeKey<String> =
@@ -96,7 +96,7 @@ public fun installIoProvider() {
 /**
  * Generates a self-signed certificate for `localhost` and starts an HTTPS [MockWebServer] serving it.
  * The matching client trust material is returned alongside so the caller can build a transport
- * that trusts this exact certificate — see [TlsServer.newTransportTrusting].
+ * that trusts this exact certificate — see [TlsServer.createTrustedTransport].
  */
 public fun newTlsServer(): TlsServer {
     val certificate =
@@ -126,7 +126,7 @@ public class TlsServer internal constructor(
      * Builds an [OkHttpTransport] over a BYO [OkHttpClient] that trusts this server's self-signed
      * certificate.
      */
-    public fun newTransportTrusting(): OkHttpTransport {
+    public fun createTrustedTransport(): OkHttpTransport {
         val client =
             OkHttpClient.Builder()
                 // Demo only: trusts a single self-signed certificate so the sample needs no
@@ -154,7 +154,7 @@ public fun buildPipeline(
 ): HttpPipeline {
     val auth =
         Auth.builder()
-            .authenticator(ApiKeyAuthenticator.header("apiKey", API_KEY_HEADER, "example-api-key"))
+            .addAuthenticator(ApiKeyAuthenticator.header("apiKey", API_KEY_HEADER, "example-api-key"))
             .defaultSecurity(SecurityRequirement.of("apiKey"))
             .build()
     val defaults =
@@ -190,7 +190,7 @@ public fun buildPipeline(
  * The derived pipeline shares [base]'s transport and plugin instances (including any [Monitor])
  * without mutating [base].
  */
-public fun deriveQuietPipeline(base: HttpPipeline): HttpPipeline =
+public fun deriveHealthCheckPipeline(base: HttpPipeline): HttpPipeline =
     base.newBuilder()
         .remove(Retry.ID)
         .defaults(
@@ -231,7 +231,7 @@ public fun createUser(
         )
         .use { response ->
             response.throwOnError()
-            response.parsedWith(jsonHandler(serde, User::class.java)).value()
+            response.parseWith(jsonHandler(serde, User::class.java)).value()
         }
 
 /** Issues a GET health probe through [pipeline] and returns its HTTP [Status]. */
@@ -285,9 +285,9 @@ public fun main() {
             enqueueSampleResponses(server)
             server.start()
 
-            tls.newTransportTrusting().use { transport ->
+            tls.createTrustedTransport().use { transport ->
                 val pipeline = buildPipeline(transport, monitor)
-                val quietPipeline = deriveQuietPipeline(pipeline)
+                val quietPipeline = deriveHealthCheckPipeline(pipeline)
                 val usersEndpoint = server.url("/v1/users").toUrl()
                 val healthEndpoint = server.url("/health").toUrl()
                 val payload = CreateUserRequest(name = "Ada Lovelace", email = "ada@example.org")
@@ -296,7 +296,7 @@ public fun main() {
                 println("POST $usersEndpoint -> Created user #${user.id} (${user.name}).")
 
                 val health = checkHealth(quietPipeline, healthEndpoint)
-                println("GET $healthEndpoint -> ${health.code} ${health.statusName.orEmpty()}.")
+                println("GET $healthEndpoint -> ${health.code} ${health.name.orEmpty()}.")
                 println("Observed calls: ${observed.joinToString(", ")}")
             }
         }

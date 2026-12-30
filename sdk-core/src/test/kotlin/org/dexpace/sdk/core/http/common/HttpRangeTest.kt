@@ -56,13 +56,13 @@ class HttpRangeTest {
     }
 
     @Test
-    fun `from(1000) emits open-ended range`() {
-        assertEquals("bytes=1000-", HttpRange.from(1000).toHeaderValue())
+    fun `bytesFrom(1000) emits open-ended range`() {
+        assertEquals("bytes=1000-", HttpRange.bytesFrom(1000).toHeaderValue())
     }
 
     @Test
     fun `from with negative offset is rejected`() {
-        assertFailsWith<IllegalArgumentException> { HttpRange.from(-1) }
+        assertFailsWith<IllegalArgumentException> { HttpRange.bytesFrom(-1) }
     }
 
     @Test
@@ -128,6 +128,6 @@ class HttpRangeTest {
     fun `toString matches toHeaderValue for every factory`() {
         assertEquals(HttpRange.bytes(10, 5).toHeaderValue(), HttpRange.bytes(10, 5).toString())
         assertEquals(HttpRange.suffix(50).toHeaderValue(), HttpRange.suffix(50).toString())
-        assertEquals(HttpRange.from(10).toHeaderValue(), HttpRange.from(10).toString())
+        assertEquals(HttpRange.bytesFrom(10).toHeaderValue(), HttpRange.bytesFrom(10).toString())
     }
 }

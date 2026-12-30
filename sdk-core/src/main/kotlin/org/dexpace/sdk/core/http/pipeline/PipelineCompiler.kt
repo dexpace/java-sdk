@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.SdkInfo
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -31,7 +31,7 @@ internal class InstallScopeState(
     val pluginId: String,
     val entryIndex: Int,
     val targetHandlers: MutableList<RegisteredHandler>,
-    val targetSlots: BuildSlotAccumulator,
+    val targetSlots: PipelineBuildState,
 ) {
     val lock: ReentrantLock = ReentrantLock()
     private var closed: Boolean = false
@@ -63,9 +63,9 @@ internal class InstallScopeState(
         }
     }
 
-    inline fun configureSlot(
+    inline fun mutateBuildState(
         methodName: String,
-        action: (BuildSlotAccumulator) -> Unit,
+        action: (PipelineBuildState) -> Unit,
     ) {
         lock.withLock {
             checkOpen(methodName)
@@ -91,16 +91,17 @@ internal class InstallScopeState(
  * by plugins during their `install()` pass.
  */
 @Suppress("LongParameterList")
-internal class BuildSlotAccumulator(
+internal class PipelineBuildState(
     var redirectSlot: SlotStage?,
     var retrySlot: SlotStage?,
     var authSlot: SlotStage?,
+    var tracingSlot: SlotStage?,
     var loggingSlot: SlotStage?,
     var callSpanLifecycle: CallSpanLifecycle?,
     val propagators: MutableList<ContextPropagator>,
     val eventSinks: MutableList<EventSink>,
     var allowedHeaderNames: Set<String>,
-    var allowedQueryParamNames: Set<String>,
+    var allowedQueryParameterNames: Set<String>,
     val secretHeaders: MutableList<HttpHeaderName>,
     val secretQueryParameters: MutableSet<String>,
 )
@@ -120,22 +121,22 @@ internal class RegisteredHandler(
 
 /**
  * Compiles [HttpPipeline.Builder] entries into an immutable [CallPlan]: validates plugins
- * (reserved ids, `requiresSdk`, missing `requires`, `requires` cycles), executes `install()` in
- * Kahn `requires`-topological order with isolated scopes, resolves handler ordering per
- * `(position, event)`, collects all problems sorted, and formats [HttpPipeline.describe]
- * (SD-35, SD-36, SD-38, SD-39).
+ * (reserved ids, `minSdkVersion`, missing `requiredPlugins`, `requiredPlugins` cycles), executes
+ * `install()` in Kahn `requiredPlugins`-topological order with isolated scopes, resolves handler
+ * ordering per `(position, event)`, collects all problems sorted, and formats
+ * [HttpPipeline.describe] (SD-35, SD-36, SD-38, SD-39).
  */
 internal object PipelineCompiler {
     private class IndexedPlugin(
         val entryIndex: Int,
         val plugin: HttpPlugin,
-        val requires: Set<String>,
+        val requiredPlugins: Set<String>,
     )
 
     private class ResolvedPosition(
         val stage: Stage.PositionStage?,
         val interceptorLabels: List<String>,
-        val eventDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
+        val handlerDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
     )
 
     internal fun compile(
@@ -147,16 +148,17 @@ internal object PipelineCompiler {
         val unmatched = ArrayList<String>()
         val collectedHandlers = ArrayList<RegisteredHandler>()
         val buildSlots =
-            BuildSlotAccumulator(
+            PipelineBuildState(
                 redirectSlot = snapshot.redirectSlot,
                 retrySlot = snapshot.retrySlot,
                 authSlot = snapshot.authSlot,
+                tracingSlot = snapshot.tracingSlot,
                 loggingSlot = snapshot.loggingSlot,
                 callSpanLifecycle = snapshot.callSpanLifecycle,
                 propagators = ArrayList(snapshot.propagators),
                 eventSinks = ArrayList(snapshot.eventSinks),
                 allowedHeaderNames = snapshot.allowedHeaderNames,
-                allowedQueryParamNames = snapshot.allowedQueryParamNames,
+                allowedQueryParameterNames = snapshot.allowedQueryParameterNames,
                 secretHeaders = ArrayList(snapshot.secretHeaders),
                 secretQueryParameters = LinkedHashSet(snapshot.secretQueryParameters),
             )
@@ -195,13 +197,13 @@ internal object PipelineCompiler {
         indexedPlugins: List<IndexedPlugin>,
         callResolved: ResolvedPosition,
         attemptResolved: ResolvedPosition,
-        buildSlots: BuildSlotAccumulator,
+        buildSlots: PipelineBuildState,
         unmatched: List<String>,
     ): CallPlan {
         val compiledSecretHeaders = compileSecretHeaders(buildSlots.secretHeaders)
         val compiledSecretHeaderNames =
-            compiledSecretHeaders.mapTo(HashSet(compiledSecretHeaders.size)) { it.caseInsensitiveName }
-        val compiledSecretQueryParams = UrlParts.normalizeLiteralQueryParamNames(buildSlots.secretQueryParameters)
+            compiledSecretHeaders.mapTo(HashSet(compiledSecretHeaders.size)) { it.canonicalName }
+        val compiledSecretQueryParams = UrlSyntax.normalizeLiteralQueryParamNames(buildSlots.secretQueryParameters)
         val compiledTrustedOrigins =
             if (snapshot.trustedOrigins.isEmpty()) CallPlan.emptyOrigins else snapshot.trustedOrigins.toTypedArray()
         val compiledSinks =
@@ -239,7 +241,7 @@ internal object PipelineCompiler {
             snapshot = snapshot,
             eventSinks = compiledSinks,
             allowedHeaderNames = buildSlots.allowedHeaderNames,
-            allowedQueryParamNames = buildSlots.allowedQueryParamNames,
+            allowedQueryParameterNames = buildSlots.allowedQueryParameterNames,
             secretHeaderNames = compiledSecretHeaderNames,
             secretQueryParamNames = compiledSecretQueryParams,
             trustedOrigins = compiledTrustedOrigins,
@@ -251,7 +253,7 @@ internal object PipelineCompiler {
     private fun canUseFastPath(
         callResolved: ResolvedPosition,
         attemptResolved: ResolvedPosition,
-        buildSlots: BuildSlotAccumulator,
+        buildSlots: PipelineBuildState,
         compiledTrustedOrigins: Array<Origin>,
         transportNonBlocking: Boolean,
     ): Boolean {
@@ -260,6 +262,7 @@ internal object PipelineCompiler {
             buildSlots.redirectSlot != null ||
                 buildSlots.retrySlot != null ||
                 buildSlots.authSlot != null ||
+                buildSlots.tracingSlot != null ||
                 buildSlots.loggingSlot != null
         return !hasHandlers &&
             !hasSlots &&
@@ -272,9 +275,9 @@ internal object PipelineCompiler {
 
     private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> =
         if (registered.isEmpty()) {
-            CallPlan.emptySecretHeaders
+            CallPlan.defaultSecretHeaders
         } else {
-            (SecretCheck.builtInHeaders + registered).toTypedArray()
+            (OutboundSecretFilter.builtInHeaders + registered).toTypedArray()
         }
 
     private fun buildPropagatorArray(registered: List<ContextPropagator>): Array<ContextPropagator> {
@@ -287,7 +290,7 @@ internal object PipelineCompiler {
     private fun extractPlugins(entries: List<BuilderEntry>): List<IndexedPlugin> =
         entries.mapIndexedNotNull { i, entry ->
             if (entry is BuilderEntry.PluginEntry) {
-                IndexedPlugin(i, entry.plugin, LinkedHashSet(entry.plugin.requires))
+                IndexedPlugin(i, entry.plugin, LinkedHashSet(entry.plugin.requiredPlugins))
             } else {
                 null
             }
@@ -322,7 +325,7 @@ internal object PipelineCompiler {
         logger: ClientLogger?,
         problems: MutableList<String>,
         collectedHandlers: MutableList<RegisteredHandler>,
-        buildSlots: BuildSlotAccumulator,
+        buildSlots: PipelineBuildState,
     ) {
         if (indexedPlugins.isEmpty()) {
             return
@@ -336,8 +339,8 @@ internal object PipelineCompiler {
 
         val pluginNodes =
             indexedPlugins.map { indexed ->
-                val validRequires =
-                    indexed.requires.filterTo(LinkedHashSet()) { reqId ->
+                val validRequiredPlugins =
+                    indexed.requiredPlugins.filterTo(LinkedHashSet()) { reqId ->
                         reqId in installedIds && reqId != indexed.plugin.id
                     }
                 OrderResolver.Node(
@@ -347,18 +350,18 @@ internal object PipelineCompiler {
                     entryIndex = indexed.entryIndex,
                     regSeq = 0,
                     beforeIds = emptySet(),
-                    afterIds = validRequires,
+                    afterIds = validRequiredPlugins,
                 )
             }
         val resolution = OrderResolver.resolve(pluginNodes)
         if (resolution.cycleMembers.isNotEmpty()) {
-            problems.add("Plugin requires cycle: " + resolution.cycleMembers.joinToString(", "))
+            problems.add("Plugin requiredPlugins cycle: " + resolution.cycleMembers.joinToString(", "))
         }
 
         for (resolved in resolution.ordered) {
             val indexed = resolved.item
             val pid = indexed.plugin.id
-            if (pid in disqualified || indexed.requires.any { it in disqualified }) {
+            if (pid in disqualified || indexed.requiredPlugins.any { it in disqualified }) {
                 disqualified.add(pid)
                 continue
             }
@@ -389,12 +392,12 @@ internal object PipelineCompiler {
             disqualified.add(plugin.id)
         }
 
-        validateRequiresSdk(plugin, runningSdkVersion, logger, problems, disqualified)
+        validateMinSdkVersion(plugin, runningSdkVersion, logger, problems, disqualified)
 
-        for (reqId in indexed.requires) {
+        for (reqId in indexed.requiredPlugins) {
             val problem =
                 when (reqId) {
-                    plugin.id -> "Plugin requires cycle: ${plugin.id}"
+                    plugin.id -> "Plugin requiredPlugins cycle: ${plugin.id}"
                     !in installedIds -> "Missing required plugin '$reqId' (required by '${plugin.id}')"
                     else -> continue
                 }
@@ -403,28 +406,28 @@ internal object PipelineCompiler {
         }
     }
 
-    private fun validateRequiresSdk(
+    private fun validateMinSdkVersion(
         plugin: HttpPlugin,
         runningSdkVersion: String,
         logger: ClientLogger?,
         problems: MutableList<String>,
         disqualified: MutableSet<String>,
     ) {
-        val minSdk = plugin.requiresSdk ?: return
+        val minSdk = plugin.minSdkVersion ?: return
         val required = SemVer.parseOrNull(minSdk)
         if (required == null) {
-            problems.add("Plugin '${plugin.id}' has malformed requiresSdk '$minSdk'")
+            problems.add("Plugin '${plugin.id}' has malformed minSdkVersion '$minSdk'")
             disqualified.add(plugin.id)
             return
         }
         val running = if (runningSdkVersion == SdkInfo.UNKNOWN) null else SemVer.parseOrNull(runningSdkVersion)
         if (running == null) {
-            logger?.atWarning()
-                ?.event("http.pipeline.requires_sdk_skipped")
+            logger?.atWarn()
+                ?.event("http.pipeline.min_sdk_version_skipped")
                 ?.field("plugin.id", plugin.id)
-                ?.field("requires.sdk", minSdk)
+                ?.field("min.sdk.version", minSdk)
                 ?.log(
-                    "Skipping requiresSdk check for plugin '${plugin.id}' (requires SDK $minSdk): " +
+                    "Skipping minSdkVersion check for plugin '${plugin.id}' (requires SDK $minSdk): " +
                         "running SDK version is $runningSdkVersion",
                 )
             return
@@ -447,7 +450,7 @@ internal object PipelineCompiler {
         val reqRes = resolveKind<RequestHook>(position, HandlerKind.ON_REQUEST, handlers, problems, unmatched)
         val respRes = resolveKind<ResponseHook>(position, HandlerKind.ON_RESPONSE, handlers, problems, unmatched)
         val failRes = resolveKind<FailureHook>(position, HandlerKind.ON_FAILURE, handlers, problems, unmatched)
-        val eventDescriptions =
+        val handlerDescriptions =
             listOf(
                 HandlerKind.INTERCEPT to interceptRes.asAny(),
                 HandlerKind.ON_REQUEST to reqRes.asAny(),
@@ -457,7 +460,7 @@ internal object PipelineCompiler {
                 .map { (kind, resolved) -> "${position.name}.${kind.displayName}" to resolved }
 
         val stage =
-            if (eventDescriptions.isEmpty()) {
+            if (handlerDescriptions.isEmpty()) {
                 null
             } else {
                 Stage.PositionStage(
@@ -471,7 +474,7 @@ internal object PipelineCompiler {
         return ResolvedPosition(
             stage = stage,
             interceptorLabels = interceptRes.map { it.label },
-            eventDescriptions = eventDescriptions,
+            handlerDescriptions = handlerDescriptions,
         )
     }
 
@@ -535,19 +538,20 @@ internal object PipelineCompiler {
     private fun buildStageArray(
         callStage: Stage.PositionStage?,
         attemptStage: Stage.PositionStage?,
-        slots: BuildSlotAccumulator,
+        slots: PipelineBuildState,
     ): Array<Stage> =
         buildList<Stage> {
             if (callStage != null) {
                 add(callStage)
             }
             slots.redirectSlot?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
-            add(Stage.SlotDescriptor(SlotKind.RETRY, slots.retrySlot ?: SingleAttemptStage))
+            add(Stage.SlotDescriptor(SlotKind.RETRY, slots.retrySlot ?: AttemptDeadlineStage))
             if (attemptStage != null) {
                 add(attemptStage)
             }
             slots.authSlot?.let { add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
-            add(Stage.SecretCheckStage)
+            add(Stage.OutboundSecretFilterStage)
+            slots.tracingSlot?.let { add(Stage.SlotDescriptor(SlotKind.TRACING, it)) }
             slots.loggingSlot?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
             add(Stage.TransportStage)
         }.toTypedArray()
@@ -558,7 +562,7 @@ internal object PipelineCompiler {
         indexedPlugins: List<IndexedPlugin>,
         callResolved: ResolvedPosition,
         attemptResolved: ResolvedPosition,
-        slots: BuildSlotAccumulator,
+        slots: PipelineBuildState,
         compiledSecretHeaders: Array<HttpHeaderName>,
         unmatched: List<String>,
         transportNonBlocking: Boolean,
@@ -571,8 +575,8 @@ internal object PipelineCompiler {
             append("  executor: ").appendLine(if (snapshot.executor != null) "configured" else "none")
             append("  scheduler: ").appendLine(if (snapshot.scheduler != null) "configured" else "none")
             appendPluginsDescription(indexedPlugins)
-            appendEventsDescription(callResolved.eventDescriptions)
-            appendEventsDescription(attemptResolved.eventDescriptions)
+            appendHandlersDescription(callResolved.handlerDescriptions)
+            appendHandlersDescription(attemptResolved.handlerDescriptions)
             appendInterceptorsDescription(callResolved.interceptorLabels, attemptResolved.interceptorLabels)
             appendSlotsAndUnmatched(slots, unmatched)
             appendWarningsDescription(indexedPlugins)
@@ -584,7 +588,7 @@ internal object PipelineCompiler {
                 },
             )
             append("  secret headers: ")
-                .appendLine(compiledSecretHeaders.map { it.caseSensitiveName }.sorted().joinToString(", "))
+                .appendLine(compiledSecretHeaders.map { it.rawName }.sorted().joinToString(", "))
             append("  secret query parameters: ").appendLine(
                 if (slots.secretQueryParameters.isEmpty()) {
                     "none"
@@ -605,15 +609,15 @@ internal object PipelineCompiler {
         for (indexed in indexedPlugins) {
             val plugin = indexed.plugin
             val versionText = plugin.version ?: "none"
-            val requiresText = indexed.requires.sorted().joinToString(", ", "[", "]")
-            appendLine("    - ${plugin.id} (version=$versionText, requires=$requiresText)")
+            val requiredPluginsText = indexed.requiredPlugins.sorted().joinToString(", ", "[", "]")
+            appendLine("    - ${plugin.id} (version=$versionText, requiredPlugins=$requiredPluginsText)")
         }
     }
 
-    private fun StringBuilder.appendEventsDescription(
-        eventDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
+    private fun StringBuilder.appendHandlersDescription(
+        handlerDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
     ) {
-        for ((header, ordered) in eventDescriptions) {
+        for ((header, ordered) in handlerDescriptions) {
             appendLine("  $header:")
             for (resolved in ordered) {
                 appendLine("    - ${resolved.label} (${resolved.reason})")
@@ -639,7 +643,7 @@ internal object PipelineCompiler {
     }
 
     private fun StringBuilder.appendSlotsAndUnmatched(
-        slots: BuildSlotAccumulator,
+        slots: PipelineBuildState,
         unmatched: List<String>,
     ) {
         val activeSlots =
@@ -647,6 +651,7 @@ internal object PipelineCompiler {
                 slots.redirectSlot?.let { "Redirect: ${it.description}" },
                 slots.retrySlot?.let { "Retry: ${it.description}" },
                 slots.authSlot?.let { "Auth: ${it.description}" },
+                slots.tracingSlot?.let { "Tracing: ${it.description}" },
                 slots.loggingSlot?.let { "Logging: ${it.description}" },
             )
         append("  slots: ").appendLine(if (activeSlots.isEmpty()) "none" else activeSlots.joinToString(", "))
@@ -664,8 +669,8 @@ internal object PipelineCompiler {
         if (idempotency.headerName != retry.idempotencyHeader) {
             appendLine("  warnings:")
             appendLine(
-                "    - Idempotency header '${idempotency.headerName.caseSensitiveName}' differs from " +
-                    "Retry idempotencyHeader '${retry.idempotencyHeader.caseSensitiveName}'",
+                "    - Idempotency header '${idempotency.headerName.rawName}' differs from " +
+                    "Retry idempotencyHeader '${retry.idempotencyHeader.rawName}'",
             )
         }
     }
@@ -674,10 +679,18 @@ internal object PipelineCompiler {
 /**
  * Names a transport's class for `describe()`. A lambda's class name carries a per-run suffix (a
  * hidden class's address, `$$Lambda/0x…`, or a JDK 8 sequence and hash), so it is cut back to the
- * class that wrote the lambda, keeping the description deterministic (PIPE-50).
+ * class that wrote the lambda, keeping the description deterministic (PIPE-50). Guards against
+ * JDK 8's `Class.getSimpleName()` throwing `InternalError: Malformed class name` on deeply nested
+ * `$`-encoded class names (such as Scala objects).
  */
 internal fun describeTransportClass(transportClass: Class<*>): String {
-    val name = transportClass.simpleName.ifEmpty { transportClass.name }
+    val simple =
+        try {
+            transportClass.simpleName
+        } catch (_: InternalError) {
+            ""
+        }
+    val name = simple.ifEmpty { transportClass.name }
     val lambda = name.indexOf(LAMBDA_CLASS_MARKER)
     return if (lambda >= 0) name.substring(0, lambda) + " lambda" else name
 }

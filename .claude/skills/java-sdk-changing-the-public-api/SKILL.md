@@ -42,7 +42,7 @@ dump does not show to `CLAUDE.md`'s "Conventions" and "Things That Will Bite You
   (`java-sdk-shipping-prs`), the section naming each break with what a caller writes instead
   (`references/api-lessons.md#dump-removals-listed-as-breaking`).
 - **`ServiceLoader` SPI.** A registered class needs a public no-arg constructor, which a Kotlin
-  `object` lacks, so `sdk-io-okio3` registers the shim `OkioIoProviderLoader` in
+  `object` lacks, so `sdk-io-okio3` registers the shim `OkioIoServiceProvider` in
   `sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider`. It is
   `internal` (public in bytecode) and absent from the dump, so `apiCheck` misses a rename the
   file does not follow, which `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.io.IoTest'`

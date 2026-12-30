@@ -56,7 +56,7 @@ public class LinkHeaderPaginationStrategy<T>
         override fun parse(
             response: Response,
             initialRequest: Request,
-        ): PageInfo<T> {
+        ): PageResult<T> {
             val items = itemsExtractor.extract(response)
             // Some servers emit multiple `Link` headers (one per link-value) instead of a single
             // comma-separated header. Joining the values with ',' normalizes both wire shapes into
@@ -67,13 +67,13 @@ public class LinkHeaderPaginationStrategy<T>
             // A `rel="next"` target resolveNextUrl refuses ends the stream (null) rather than
             // aborting iteration.
             val nextUrl = if (nextUrlString.isNullOrEmpty()) null else resolveNextUrl(response, nextUrlString)
-            val nextRequest = nextUrl?.let { RequestRebuilder.withUrl(initialRequest, it) }
-            return PageInfo(items = items, nextRequest = nextRequest)
+            val nextRequest = nextUrl?.let { RequestRebuilder.buildNextPageRequest(initialRequest, it) }
+            return PageResult(items = items, nextRequest = nextRequest)
         }
 
         /**
          * Resolves [nextUrlString] against the originating page's response URL via SD-59's shared
-         * RFC 3986 resolver ([UrlResolver.resolveFollowableLink]), returning `null` on any
+         * RFC 3986 resolver ([UrlResolver.resolveHttpTarget]), returning `null` on any
          * unresolvable, non-`http(s)`, empty-host, or out-of-range-port target (PAGE-19).
          *
          * Returns the raw resolved URL (with userinfo intact) so origin comparison runs before
@@ -83,7 +83,7 @@ public class LinkHeaderPaginationStrategy<T>
             response: Response,
             nextUrlString: String,
         ): URL? =
-            when (val result = UrlResolver.resolveFollowableLink(response.request.url, nextUrlString.trim())) {
+            when (val result = UrlResolver.resolveHttpTarget(response.request.url, nextUrlString.trim())) {
                 is UrlResolver.LinkResolution.Resolved -> result.rawUrl
                 is UrlResolver.LinkResolution.Unresolvable -> null
             }

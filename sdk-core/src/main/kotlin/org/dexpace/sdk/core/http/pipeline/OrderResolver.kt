@@ -13,7 +13,7 @@ import java.util.PriorityQueue
  * Deterministic topological ordering resolver using Kahn's algorithm with a smallest-key
  * tie-breaker (SD-35, SD-38, PLUG-5, PLUG-6).
  *
- * Shared by both handler ordering (keyed by `(entryIndex, registrationSeq)`) and plugin `requires`
+ * Shared by both handler ordering (keyed by `(entryIndex, registrationSeq)`) and plugin `requiredPlugins`
  * install ordering (keyed by `(entryIndex, 0)`).
  */
 internal object OrderResolver {
@@ -103,7 +103,7 @@ internal object OrderResolver {
                 // Kahn leaves every node downstream of a cycle unordered too; name only those on one.
                 val unordered = BooleanArray(n) { inDegree[it] > 0 }
                 (0 until n)
-                    .filter { unordered[it] && reachesItself(it, adj, unordered) }
+                    .filter { unordered[it] && isOnCycle(it, adj, unordered) }
                     .map { nodes[it].label }
                     .sorted()
             } else {
@@ -113,7 +113,7 @@ internal object OrderResolver {
     }
 
     /** Whether [start] lies on a cycle of edges among the [unordered] nodes. */
-    private fun reachesItself(
+    private fun isOnCycle(
         start: Int,
         adj: Array<LinkedHashSet<Int>>,
         unordered: BooleanArray,

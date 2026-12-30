@@ -62,26 +62,26 @@ end-to-end usage sample), and `sdk-benchmarks` (JMH benchmarks and JDK 21 per-ca
 | `sdk-io-okio3` | Okio 3.x implementation of `IoProvider` — the only I/O adapter today. | 8 |
 | `sdk-async-coroutines` | Kotlin coroutines adapter: `suspend` extensions (`sendAwait`, `serverSentEvents`), MDC propagation. | 8 |
 | `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter (`sendMono`, `serverSentEvents`, `toFlux`) with backpressure. | 8 |
-| `sdk-async-netty` | Netty `Future` adapter (`sendNetty`) with bidirectional cancellation. | 8 |
+| `sdk-async-netty` | Netty `Future` adapter (`sendNettyFuture`) with bidirectional cancellation. | 8 |
 | `sdk-transport-okhttp` | OkHttp 5.x `HttpTransport` transport (blocking `execute`; `executeAsync` stays `null`). | 8 |
 | `sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) `HttpTransport` transport (sync + async). | **11** |
 | `sdk-serde-jackson` | Jackson 2.18 `Serde` implementation + `Tristate<T>` ser/de. | 8 |
 
 Key `sdk-core` packages (`org.dexpace.sdk.core.*`): `client` (`HttpTransport`, `Sender`, `Call`,
-`ProxyOptions`, `TimedWait`, `TransportFailures`), `http.request` / `http.response` (+`.exception`) /
+`ProxyOptions`, `TimedCondition`, `TransportFailures`), `http.request` / `http.response` (+`.exception`) /
 `http.common` (immutable models), `http.sse` (WHATWG Server-Sent Events with push-based
 `ServerSentEventParser`), `http.pipeline` (+`.plugins`, `.events` — unified plugin-based `HttpPipeline`,
-`HttpPlugin`, `Position` (`CALL`/`ATTEMPT`), `Order`, hooks & `Interceptor`, `SecretCheck`, built-in plugins
-`Redirect`, `Retry`, `Auth`, `Logging`, `Monitor`, `Idempotency`, `SetDate`, `ThrowOnHttpError`, `UserAgent`,
+`HttpPlugin`, `Position` (`CALL`/`ATTEMPT`), `Order`, hooks & `Interceptor`, `OutboundSecretFilter`, built-in plugins
+`Redirect`, `Retry`, `Auth`, `Tracing`, `Logging`, `Monitor`, `Idempotency`, `DateHeader`, `HttpErrorMapping`, `UserAgent`,
 and `CoreEvents`), `auth` (credentials, `Authenticator`s, `SecurityRequirement`, RFC 7235 challenges, Digest),
-`pagination` (unified paging: `Page` (raw per-page `Response`, `Closeable`) / `PageInfo`,
+`pagination` (unified paging: `Page` (raw per-page `Response`, `Closeable`) / `PageResult`,
 `Paginator`/`AsyncPaginator` with item- and page-level views, the auto-closing `CloseablePages`
 view returned by `byPage()`, `PagedIterable`, 3 strategies, internal `PageWalker` driver),
-`operation` (`OperationParams`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
-`OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`, `HeaderValueRedactor`, `LeakDetector`,
-`Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readNonZero`),
+`operation` (`OperationRequest`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
+`OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`, `UrlHeaderRedactor`, `LeakDetector`,
+`Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readStrict`),
 `config` (`Configuration`, `Clock`), `internal` (shared internal helpers such as `Closeables`, `Futures`,
-`UrlResolver`, `UrlParts`, `OutboundHeaderPolicy`, `RetryUtils`, `DateTimeRfc1123`). The full package map
+`UrlResolver`, `UrlSyntax`, `OutboundHeaderPolicy`, `RetryClassifier`, `HttpDateFormat`). The full package map
 with highlights is in `README.md`.
 
 `docs/` (read before structural changes): `product-spec.md` (normative; see "The spec is in charge"),
@@ -140,7 +140,7 @@ Layered, from the bottom up:
    `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` is
    a distinct file-backed type so transports can stream directly from disk without buffering the
    payload in memory.
-3. **Logging bodies** — internal `LoggableRequestBody` (`TeeSink` mirror via `TeeSink.Tap` into a
+3. **Logging bodies** — internal `ObservedRequestBody` (`TeeSink` mirror via `TeeSink.Tap` into a
    `ReentrantLock`-guarded `BoundedPreviewBuffer` with lock-free `AtomicLong` byte counting once full) and
    `ObservedResponseBody` (record-as-read observer with no read-ahead, preview snapshot, and race-safe
    consumed-once/close-once guards).
@@ -149,8 +149,8 @@ Layered, from the bottom up:
    across both sync and async drivers and side/forked calls.
 5. **Unified plugin pipeline (`http.pipeline`)** — one immutable `HttpPipeline` (implementing `Sender`,
    compiled once into a `CallPlan`) driven by one engine (`SyncDriver` / `AsyncDriver`) with fixed shape:
-   `CALL` hooks/interceptors → `Redirect` → `Retry` → `ATTEMPT` hooks/interceptors → `Auth` → `SecretCheck` →
-   `Logging` → `HttpTransport`. `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by
+   `CALL` hooks/interceptors → `Redirect` → `Retry` → `ATTEMPT` hooks/interceptors → `Auth` → `OutboundSecretFilter` →
+   `Tracing` → `Logging` → `HttpTransport`. `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by
    default; `Sender.of(transport)` builds an empty pipeline; `asTransport()` nests one pipeline inside
    another. Lifecycle events (`CoreEvents`) are observed through `Monitor` or `EventSink`. See
    `docs/pipelines.md` before touching it.
@@ -178,7 +178,7 @@ Layered, from the bottom up:
 - **Blocking calls respect `Thread.interrupt()`** — catch `InterruptedException`, restore the interrupt
   flag, throw `InterruptedIOException` (or add the interrupt as suppressed). See `docs/architecture.md`
   (Cancellation).
-- **Immutable data + private constructor + `Builder` implementing `Builder<T>`**, `newBuilder()` pre-filled,
+- **Immutable data + private constructor + `Builder` implementing `SdkBuilder<T>`**, `newBuilder()` pre-filled,
   `@JvmOverloads`/`@JvmStatic` for Java callers.
 - **Explicit-API strict mode** on every main source set: every declaration needs an explicit visibility and
   public declarations need explicit return types (`= apply { … }` builder methods must declare the return

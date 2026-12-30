@@ -14,7 +14,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test

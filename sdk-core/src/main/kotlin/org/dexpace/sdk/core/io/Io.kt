@@ -186,7 +186,7 @@ public object Io {
      * Idempotent when called with the same instance — re-installing the exact provider that
      * is already installed is a no-op. Installing a **different** [IoProvider] when one is
      * already installed throws [IllegalStateException]; use
-     * `org.dexpace.sdk.core.testing.withProvider` (test-fixtures artifact) for scoped
+     * `org.dexpace.sdk.core.testing.withIoProvider` (test-fixtures artifact) for scoped
      * overrides instead of double-installing.
      *
      * All installs are serialized under a [ReentrantLock]: the first install succeeds
@@ -209,7 +209,7 @@ public object Io {
                 "An IoProvider ($existingName) is " +
                     "already installed; refusing to overwrite with a different provider " +
                     "($providerName). " +
-                    "Use withProvider { ... } from org.dexpace.sdk.core.testing for scoped overrides."
+                    "Use withIoProvider { ... } from org.dexpace.sdk.core.testing for scoped overrides."
             }
             warnIfReplacingResolvedProvider(provider)
             installed = provider
@@ -232,10 +232,10 @@ public object Io {
     private fun warnIfReplacingResolvedProvider(incoming: IoProvider) {
         if (installed != null) return
         val previouslyResolved = resolved ?: return
-        // Compare through underlying so a ServiceLoader-registered shim and the singleton it
+        // Compare through canonicalProvider so a ServiceLoader-registered shim and the singleton it
         // delegates to (installed explicitly) are recognised as the same implementation.
-        if (!resolvedReturned || previouslyResolved.underlying === incoming.underlying) return
-        logger.atWarning()
+        if (!resolvedReturned || previouslyResolved.canonicalProvider === incoming.canonicalProvider) return
+        logger.atWarn()
             .event("io.provider.install_after_resolve")
             .field("resolved", previouslyResolved::class.qualifiedName ?: previouslyResolved::class.toString())
             .field("installed", incoming::class.qualifiedName ?: incoming::class.toString())
@@ -249,7 +249,7 @@ public object Io {
 
     /**
      * Swaps the installed provider without checking for conflicts. Intended as an `internal`
-     * seam for the test-fixtures `org.dexpace.sdk.core.testing.withProvider` helper; not part
+     * seam for the test-fixtures `org.dexpace.sdk.core.testing.withIoProvider` helper; not part
      * of the public API.
      *
      * Also clears any cached ServiceLoader-resolved provider (and its handed-out flag) so tests

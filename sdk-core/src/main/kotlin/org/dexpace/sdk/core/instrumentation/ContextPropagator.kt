@@ -11,17 +11,17 @@ package org.dexpace.sdk.core.instrumentation
  * SPI for carrying thread-bound context across asynchronous thread hops (SD-47, CALL-10).
  *
  * On `sendAsync`, the pipeline invokes [capture] once on the calling thread for every registered
- * propagator and restores the resulting [Restorer]s around each engine execution segment on the
+ * propagator and restores the resulting [ContextSnapshot]s around each engine execution segment on the
  * executing thread. Blocking `send` captures nothing.
  *
- * Implementations whose [capture] finds nothing to carry SHOULD return a shared [Restorer] that
+ * Implementations whose [capture] finds nothing to carry SHOULD return a shared [ContextSnapshot] that
  * installs that empty state without per-call allocation.
  */
 public fun interface ContextPropagator {
     /**
-     * Captures the calling thread's context into an immutable, shareable [Restorer].
+     * Captures the calling thread's context into an immutable, shareable [ContextSnapshot].
      */
-    public fun capture(): Restorer
+    public fun capture(): ContextSnapshot
 }
 
 /**
@@ -33,7 +33,7 @@ public fun interface ContextPropagator {
  * prior context, install the captured context, and return a [ContextScope] that puts the prior
  * context back when closed.
  */
-public fun interface Restorer {
+public fun interface ContextSnapshot {
     /**
      * Saves the executing thread's current context, installs the captured context, and returns a
      * [ContextScope] whose [ContextScope.close] restores the prior context.
@@ -42,7 +42,7 @@ public fun interface Restorer {
 }
 
 /**
- * Scope handle returned by [Restorer.restore] and [CapturedContext.restore] (SD-47).
+ * Scope handle returned by [ContextSnapshot.restore] and [CapturedContext.restore] (SD-47).
  *
  * Closing the scope restores the executing thread's prior context. Unlike raw [AutoCloseable],
  * [close] declares no checked exception so Java callers can use `try`-with-resources without a

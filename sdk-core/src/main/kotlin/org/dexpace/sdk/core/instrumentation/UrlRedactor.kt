@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.URL
 
 /**
@@ -91,7 +91,7 @@ public object UrlRedactor {
     ): String =
         try {
             val authority = url.authority
-            val atIndex = UrlParts.userinfoEndIndex(authority)
+            val atIndex = UrlSyntax.userinfoEndIndex(authority)
             if (isMalformedUrl(url, authority, atIndex)) {
                 MALFORMED
             } else {
@@ -101,7 +101,7 @@ public object UrlRedactor {
                     if (!needsParams) {
                         emptySet()
                     } else {
-                        UrlParts.normalizeLiteralQueryParamNames(secretQueryParams)
+                        UrlSyntax.normalizeLiteralQueryParamNames(secretQueryParams)
                     }
                 redactValidated(url, authority, atIndex, allowedLower, secretLower)
             }
@@ -113,7 +113,7 @@ public object UrlRedactor {
 
     /**
      * Variant of [redact] for callers whose [allowedLower] and [secretLower] sets are already
-     * normalized via [UrlParts.normalizeLiteralQueryParamNames], avoiding per-URL set copying and
+     * normalized via [UrlSyntax.normalizeLiteralQueryParamNames], avoiding per-URL set copying and
      * lower-casing on hot paths.
      */
     @JvmSynthetic
@@ -124,7 +124,7 @@ public object UrlRedactor {
     ): String =
         try {
             val authority = url.authority
-            val atIndex = UrlParts.userinfoEndIndex(authority)
+            val atIndex = UrlSyntax.userinfoEndIndex(authority)
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), URLs whose
             // non-empty authority fuses into a non-slash path (RFC 3986 §3.3 `path-abempty`),
             // authorities containing `?`/`#`/`/`/`\`, whitespace, or controls, invalid bracketed or
@@ -176,10 +176,10 @@ public object UrlRedactor {
         authority: String?,
         atIndex: Int,
     ): Boolean =
-        UrlParts.hasMalformedAuthorityOrPath(url) ||
+        UrlSyntax.hasMalformedAuthorityOrPath(url) ||
             (
                 !authority.isNullOrEmpty() &&
-                    UrlParts.hasInvalidAuthorityColon(
+                    UrlSyntax.hasInvalidAuthorityColon(
                         authority,
                         atIndex + 1,
                         authority.length,
@@ -207,13 +207,13 @@ public object UrlRedactor {
      */
     @JvmStatic
     @JvmOverloads
-    public fun redactUrlValue(
+    public fun redact(
         value: String,
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
-    ): String = redactUrlValue(value, allowedQueryParams, emptySet())
+    ): String = redact(value, allowedQueryParams, emptySet())
 
     @JvmSynthetic
-    internal fun redactUrlValue(
+    internal fun redact(
         rawValue: String,
         allowedQueryParams: Set<String>,
         secretQueryParams: Set<String>,
@@ -224,18 +224,18 @@ public object UrlRedactor {
             if (!needsParams) {
                 emptySet()
             } else {
-                UrlParts.normalizeLiteralQueryParamNames(secretQueryParams)
+                UrlSyntax.normalizeLiteralQueryParamNames(secretQueryParams)
             }
-        return redactUrlValuePreNormalized(rawValue, allowedLower, secretLower)
+        return redactPreNormalized(rawValue, allowedLower, secretLower)
     }
 
     /**
-     * Variant of [redactUrlValue] for callers whose [allowedLower] and [secretLower] sets are
-     * already normalized via [UrlParts.normalizeLiteralQueryParamNames], avoiding per-value set
+     * Variant of [redact] for callers whose [allowedLower] and [secretLower] sets are
+     * already normalized via [UrlSyntax.normalizeLiteralQueryParamNames], avoiding per-value set
      * copying and lower-casing on hot paths.
      */
     @JvmSynthetic
-    internal fun redactUrlValuePreNormalized(
+    internal fun redactPreNormalized(
         rawValue: String,
         allowedLower: Set<String>,
         secretLower: Set<String>,
@@ -251,7 +251,7 @@ public object UrlRedactor {
         if (allowedQueryParams === DEFAULT_ALLOWED) {
             return DEFAULT_ALLOWED
         }
-        val normalized = UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
+        val normalized = UrlSyntax.normalizeLiteralQueryParamNames(allowedQueryParams)
         return if (normalized == DEFAULT_ALLOWED) DEFAULT_ALLOWED else normalized
     }
 
@@ -307,7 +307,7 @@ public object UrlRedactor {
                     rejectUnmaskedAt = value.startsWith("//"),
                     backslashEndsAuthority = !value.startsWith("//"),
                 )
-            schemeSep > 0 && UrlParts.isValidScheme(base, schemeSep) ->
+            schemeSep > 0 && UrlSyntax.isValidScheme(base, schemeSep) ->
                 redactUnparseableSchemeAuthority(base, schemeSep, suffix)
             colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
             leadingSlashes == 0 -> redactNoLeadingSlashUnparseable(base, colon, suffix)
@@ -325,7 +325,7 @@ public object UrlRedactor {
         val hasUnmaskedCustomSchemeAt =
             masked == base &&
                 colon > 0 &&
-                UrlParts.isValidScheme(base, colon) &&
+                UrlSyntax.isValidScheme(base, colon) &&
                 base.indexOf('@', colon + 1) >= 0
         return if (hasUnmaskedCustomSchemeAt) MALFORMED else masked + suffix
     }
@@ -362,7 +362,7 @@ public object UrlRedactor {
             base = base,
             authStart = authStart,
             suffix = suffix,
-            rejectUnmaskedAt = UrlParts.isHttpScheme(scheme),
+            rejectUnmaskedAt = UrlSyntax.isHttpScheme(scheme),
         )
     }
 
@@ -374,7 +374,7 @@ public object UrlRedactor {
         backslashEndsAuthority: Boolean = false,
     ): String {
         val authEnd = findAuthorityEnd(base, authStart, backslashEndsAuthority)
-        if (authEnd <= authStart || UrlParts.hasAuthorityDelimiter(base, authStart, authEnd)) {
+        if (authEnd <= authStart || UrlSyntax.hasAuthorityDelimiter(base, authStart, authEnd)) {
             return MALFORMED
         }
         val atIndex = base.lastIndexOf('@', authEnd - 1)
@@ -384,7 +384,7 @@ public object UrlRedactor {
         val hasLeakedCreds =
             (rejectUnmaskedAt && !hasMaskedUserinfo && base.indexOf('@', authStart) >= 0) ||
                 (stoppedAtBackslash && base.indexOf('@', authEnd) >= 0) ||
-                UrlParts.hasInvalidAuthorityColon(base, hostStart, authEnd)
+                UrlSyntax.hasInvalidAuthorityColon(base, hostStart, authEnd)
         if (hasLeakedCreds) {
             return MALFORMED
         }
@@ -407,9 +407,9 @@ public object UrlRedactor {
     }
 
     private fun isAuthorityRequiredScheme(scheme: String): Boolean =
-        UrlParts.isHttpScheme(scheme) ||
-            UrlParts.asciiEqualsIgnoreCase(scheme, "ws") ||
-            UrlParts.asciiEqualsIgnoreCase(scheme, "wss")
+        UrlSyntax.isHttpScheme(scheme) ||
+            UrlSyntax.asciiEqualsIgnoreCase(scheme, "ws") ||
+            UrlSyntax.asciiEqualsIgnoreCase(scheme, "wss")
 
     private fun maskAuthorityUserinfo(
         base: String,
@@ -530,7 +530,7 @@ public object UrlRedactor {
         val value = pair.substring(eq + 1)
         out.append(encodedName)
         out.append('=')
-        val normalizedName = UrlParts.normalizeQueryParamName(encodedName)
+        val normalizedName = UrlSyntax.normalizeQueryParamName(encodedName)
         if (
             normalizedName in allowedNormalized &&
             normalizedName !in secretNormalized &&

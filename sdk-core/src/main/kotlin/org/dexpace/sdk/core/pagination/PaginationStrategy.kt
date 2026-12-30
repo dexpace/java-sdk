@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 
 /**
- * Parses a [Response] into a [PageInfo] and uses the [initialRequest] as a template for
+ * Parses a [Response] into a [PageResult] and uses the [initialRequest] as a template for
  * building the next page's request.
  *
  * `PaginationStrategy` is the seam that lets the [Paginator] support any wire convention —
@@ -34,7 +34,7 @@ import org.dexpace.sdk.core.http.response.Response
  */
 public fun interface PaginationStrategy<T> {
     /**
-     * Parses [response] into a [PageInfo] of items. Uses [initialRequest] as a template for
+     * Parses [response] into a [PageResult] of items. Uses [initialRequest] as a template for
      * the next page's URL/headers/method/body, mutating only what the wire convention
      * demands (e.g. swapping the cursor query param, replacing the URL with a
      * `Link: rel="next"` value).
@@ -46,11 +46,11 @@ public fun interface PaginationStrategy<T> {
      * @param response Response returned by the transport for the previous page's request.
      * @param initialRequest Request template used to build the first page; reused as the
      *   scaffold for subsequent pages so headers/method/body are preserved.
-     * @return The parsed [PageInfo]. Never `null`; a `null` [PageInfo.nextRequest] signals
+     * @return The parsed [PageResult]. Never `null`; a `null` [PageResult.nextRequest] signals
      *   end of stream.
      */
     public fun parse(
         response: Response,
         initialRequest: Request,
-    ): PageInfo<T>
+    ): PageResult<T>
 }

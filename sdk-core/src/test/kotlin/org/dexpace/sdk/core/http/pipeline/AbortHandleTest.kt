@@ -18,14 +18,14 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.buffered
+import org.dexpace.sdk.core.http.response.buffer
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.response.fireAbortHandle
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -144,7 +144,7 @@ class AbortHandleTest {
             val aborts = AtomicInteger()
             val pipeline =
                 HttpPipeline.builder(countingTransport(aborts))
-                    .intercept(Position.CALL) { req, chain -> chain.call.send(req) }
+                    .intercept(Position.CALL) { req, chain -> chain.call.sendSubrequest(req) }
                     .build()
             val response = send(pipeline, sampleReq)
             response.fireAbortHandle()
@@ -161,7 +161,7 @@ class AbortHandleTest {
             val rebuilt =
                 HttpPipeline.builder(countingTransport(aborts))
                     .intercept(Position.CALL) { req, chain ->
-                        chain.call.send(req).newBuilder().addHeader("X-Side", "1").build()
+                        chain.call.sendSubrequest(req).newBuilder().addHeader("X-Side", "1").build()
                     }.build()
             val foreign =
                 HttpPipeline.builder(countingTransport(AtomicInteger()))
@@ -179,7 +179,7 @@ class AbortHandleTest {
 
     @Test
     fun `a side response sent in place of an expired attempt is delivered with its exchange live`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val sideAborts = AtomicInteger()
         val transport =
             FakeHttpTransport().respond { req, call ->
@@ -200,7 +200,7 @@ class AbortHandleTest {
                     try {
                         chain.proceed(req)
                     } catch (_: NetworkException) {
-                        chain.call.send(req)
+                        chain.call.sendSubrequest(req)
                     }
                 }.build()
         val options = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(1)).maxRetries(0).build()
@@ -221,7 +221,7 @@ class AbortHandleTest {
                 HttpPipeline.builder(countingTransport(exchangeAborts))
                     .intercept(Position.CALL) { req, chain ->
                         chain.call.onAbort { callAborts.incrementAndGet() }
-                        chain.call.send(req)
+                        chain.call.sendSubrequest(req)
                     }.build()
             val response = send(pipeline, sampleReq)
             response.fireAbortHandle()
@@ -238,7 +238,7 @@ class AbortHandleTest {
             HttpPipeline.builder(countingTransport(aborts))
                 .intercept(Position.CALL) { req, chain ->
                     chain.call.onAbort { aborts.incrementAndGet() }
-                    chain.call.send(req)
+                    chain.call.sendSubrequest(req)
                 }.build()
         val response = pipeline.send(sampleReq)
         val handle = response.abortHandle
@@ -263,7 +263,7 @@ class AbortHandleTest {
                 HttpPipeline.builder(transport)
                     .intercept(Position.CALL) { req, chain ->
                         val main = chain.proceed(req)
-                        chain.call.send(req).newBuilder().body(main.body).build()
+                        chain.call.sendSubrequest(req).newBuilder().body(main.body).build()
                     }.build()
             send(pipeline, sampleReq).fireAbortHandle()
             assertEquals(1, mainAborts.get(), driver)
@@ -304,7 +304,7 @@ class AbortHandleTest {
                     chain.call.onAbort { deliveries.add(-delivery) }
                     // As an ETag cache answers a 304: the network's response with the kept body.
                     val network = chain.proceed(req)
-                    val kept = cachedBody ?: checkNotNull(network.buffered(MAX_BUFFERED).body).also { cachedBody = it }
+                    val kept = cachedBody ?: checkNotNull(network.buffer(MAX_BUFFERED).body).also { cachedBody = it }
                     network.newBuilder().body(kept).build()
                 }.build()
         // Read but not closed, as `response.body.string()` leaves it.
@@ -363,7 +363,7 @@ class AbortHandleTest {
             val aborts = AtomicInteger()
             val nested =
                 HttpPipeline.builder(countingTransport(aborts))
-                    .intercept(Position.CALL) { req, chain -> chain.call.send(req) }
+                    .intercept(Position.CALL) { req, chain -> chain.call.sendSubrequest(req) }
                     .build()
             val response = send(HttpPipeline.builder(nested.asTransport()).build(), sampleReq)
             response.fireAbortHandle()
@@ -380,14 +380,14 @@ class AbortHandleTest {
                 val aborted = ArrayList<Int>()
                 val sends = AtomicInteger()
                 val transport =
-                    FakeHttpTransport(asyncMode = isAsync).respond { _, call ->
+                    FakeHttpTransport(nonBlocking = isAsync).respond { _, call ->
                         val send = sends.incrementAndGet()
                         call.onAbort { aborted.add(send) }
                         shared
                     }
                 val builder = HttpPipeline.builder(transport)
                 if (hasSink) {
-                    builder.eventSink(allObservingSink)
+                    builder.addEventSink(allObservingSink)
                 }
                 val pipeline = builder.build()
                 // Never closed, as a caller may leave a response with no body.

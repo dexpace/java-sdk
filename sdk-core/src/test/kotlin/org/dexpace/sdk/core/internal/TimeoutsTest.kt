@@ -26,7 +26,7 @@ class TimeoutsTest {
                 Duration.ofSeconds(Long.MAX_VALUE) to Long.MAX_VALUE,
             )
         for ((duration, millis) in cases) {
-            assertEquals(millis, ceilMillisAtLeastOne(duration), "$duration")
+            assertEquals(millis, toPositiveMillis(duration), "$duration")
         }
     }
 }

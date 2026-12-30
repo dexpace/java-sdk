@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.PercentEncoding.decodeComponent
@@ -20,7 +21,6 @@ import java.net.SocketAddress
 import java.net.URI
 import java.util.Collections
 import java.util.regex.Pattern
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Runtime carrier for HTTP proxy configuration.
@@ -64,8 +64,8 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *
  * The previous API used a `listOf("*")` sentinel value in [nonProxyHosts] to signal
  * "bypass the proxy for every host". That sentinel has been replaced by the explicit
- * [bypassAllHosts] flag. Callers that previously checked `nonProxyHosts == listOf("*")`
- * must now check `bypassAllHosts == true` instead. The [nonProxyHosts] list is now a
+ * [isBypassAllHosts] flag. Callers that previously checked `nonProxyHosts == listOf("*")`
+ * must now check `isBypassAllHosts == true` instead. The [nonProxyHosts] list is now a
  * real host-pattern allow-list and `"*"` in it is treated as a glob matching any host,
  * not as the bypass-all sentinel.
  */
@@ -94,7 +94,7 @@ public class ProxyOptions private constructor(
      * without a proxy. When constructing [ProxyOptions] directly, set this flag rather
      * than placing `"*"` in [nonProxyHosts].
      */
-    public val bypassAllHosts: Boolean,
+    public val isBypassAllHosts: Boolean,
 ) {
     /** Unmodifiable copy of the configured non-proxy host glob patterns. */
     public val nonProxyHosts: List<String> =
@@ -110,11 +110,11 @@ public class ProxyOptions private constructor(
     /**
      * Returns `true` if [host] should bypass the proxy.
      *
-     * Short-circuits immediately when [bypassAllHosts] is set. Otherwise checks whether
+     * Short-circuits immediately when [isBypassAllHosts] is set. Otherwise checks whether
      * [host] matches any of the configured [nonProxyHosts] glob patterns.
      */
     public fun bypassesProxy(host: String): Boolean =
-        bypassAllHosts || nonProxyPatterns.any { it.matcher(host).matches() }
+        isBypassAllHosts || nonProxyPatterns.any { it.matcher(host).matches() }
 
     /**
      * Returns a [ProxySelector] that routes through this proxy for non-bypassed hosts and returns
@@ -178,7 +178,7 @@ public class ProxyOptions private constructor(
         private var username: String? = null
         private var password: String? = null
         private var challengeHandler: ChallengeHandler? = null
-        private var bypassAllHosts: Boolean = false
+        private var isBypassAllHosts: Boolean = false
 
         private constructor(source: ProxyOptions) : this() {
             type = source.type
@@ -187,7 +187,7 @@ public class ProxyOptions private constructor(
             username = source.username
             password = source.password
             challengeHandler = source.challengeHandler
-            bypassAllHosts = source.bypassAllHosts
+            isBypassAllHosts = source.isBypassAllHosts
         }
 
         /** Sets the proxy protocol [Type]. Required before [build]. */
@@ -209,7 +209,7 @@ public class ProxyOptions private constructor(
         public fun challengeHandler(value: ChallengeHandler?): Builder = apply { challengeHandler = value }
 
         /** Sets whether to bypass the proxy for every host regardless of [nonProxyHosts]. */
-        public fun bypassAllHosts(value: Boolean): Builder = apply { bypassAllHosts = value }
+        public fun bypassAllHosts(value: Boolean): Builder = apply { isBypassAllHosts = value }
 
         /**
          * Materializes the immutable [ProxyOptions].
@@ -230,7 +230,7 @@ public class ProxyOptions private constructor(
                 username = username,
                 password = password,
                 challengeHandler = challengeHandler,
-                bypassAllHosts = bypassAllHosts,
+                isBypassAllHosts = isBypassAllHosts,
             )
         }
 
@@ -343,7 +343,7 @@ public class ProxyOptions private constructor(
                 try {
                     URI(url)
                 } catch (t: Exception) {
-                    logger.atWarning()
+                    logger.atWarn()
                         .event("proxy.config.invalid")
                         .field("url", url)
                         .cause(t)
@@ -353,7 +353,7 @@ public class ProxyOptions private constructor(
 
             val host = uri.host
             if (host.isNullOrEmpty()) {
-                logger.atWarning()
+                logger.atWarn()
                     .event("proxy.config.invalid")
                     .field("url", url)
                     .log("Proxy URL has no host; ignoring")
@@ -365,7 +365,7 @@ public class ProxyOptions private constructor(
             // guess defaults (80/443) because the request's target scheme is unrelated to the
             // proxy's listen port.
             if (rawPort !in 0..MAX_PORT) {
-                logger.atWarning()
+                logger.atWarn()
                     .event("proxy.config.invalid")
                     .field("url", url)
                     .field("port", rawPort)
@@ -417,7 +417,7 @@ public class ProxyOptions private constructor(
                     .password(pass)
                     .build()
             } catch (t: IllegalArgumentException) {
-                logger.atWarning()
+                logger.atWarn()
                     .event("proxy.config.invalid")
                     .field("host", host)
                     .field("port", port)
@@ -470,14 +470,14 @@ public class ProxyOptions private constructor(
             if (raw == null) return null
             val n = raw.toIntOrNull()
             if (n == null) {
-                logger.atWarning()
+                logger.atWarn()
                     .event("proxy.config.invalid")
                     .field("port", raw)
                     .log("Proxy port is not numeric; ignoring")
                 return null
             }
             if (n !in 0..MAX_PORT) {
-                logger.atWarning()
+                logger.atWarn()
                     .event("proxy.config.invalid")
                     .field("port", n)
                     .log("Proxy port out of range; ignoring")
@@ -506,6 +506,6 @@ public class ProxyOptions private constructor(
         }
 
         // Note: the previous BYPASS_ALL sentinel (listOf("*")) has been replaced by the
-        // explicit bypassAllHosts: Boolean field on ProxyOptions. See the class-level KDoc.
+        // explicit isBypassAllHosts: Boolean field on ProxyOptions. See the class-level KDoc.
     }
 }

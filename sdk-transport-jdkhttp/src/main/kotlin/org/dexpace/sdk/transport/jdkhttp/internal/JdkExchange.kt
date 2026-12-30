@@ -19,22 +19,22 @@ import java.util.concurrent.CompletableFuture
 import javax.net.ssl.SSLSession
 
 /**
- * One blocking exchange sent with `HttpClient.sendAsync`, whose [head] completes once the response's headers
+ * One blocking exchange sent with `HttpClient.sendAsync`, whose [responseFuture] completes once the response's headers
  * arrive (TRANSPORT-31).
  *
  * The future `sendAsync` returns completes on `ForkJoinPool.commonPool()`, so a caller waiting on it would also
  * wait for a free thread of that pool, which the application may keep busy or be blocking on this very call. The
  * client asks the body subscriber for the body as soon as it has read the headers, on a thread of its own, so
- * [head] completes there. A failure before that, an unreadable `Content-Length` included, and a response the client
+ * [responseFuture] completes there. A failure before that, an unreadable `Content-Length` included, and a response the client
  * returns without calling the handler (an unanswered `CONNECT` 407), still arrive through that future.
  *
- * Whatever ends the wait first settles [head]; a response that arrives afterwards is closed (TRANSPORT-36).
+ * Whatever ends the wait first settles [responseFuture]; a response that arrives afterwards is closed (TRANSPORT-36).
  */
 internal class JdkExchange(
     val request: HttpRequest,
     private val supportsNativeCancel: Boolean,
 ) : HttpResponse.BodyHandler<InputStream> {
-    val head: CompletableFuture<HttpResponse<InputStream>> = CompletableFuture()
+    val responseFuture: CompletableFuture<HttpResponse<InputStream>> = CompletableFuture()
 
     @Volatile
     private var inFlight: CompletableFuture<HttpResponse<InputStream>>? = null
@@ -43,44 +43,45 @@ internal class JdkExchange(
         val sent = client.sendAsync(request, this)
         inFlight = sent
         sent.whenComplete { response, error ->
-            BodyPublishers.release(request, hasResponse = response != null)
+            JdkRequestBodyAdapter.release(request, hasResponse = response != null)
             when {
-                error != null -> head.completeExceptionally(error)
+                error != null -> responseFuture.completeExceptionally(error)
                 response == null ->
-                    head.completeExceptionally(IllegalStateException("JDK client delivered null response"))
+                    responseFuture.completeExceptionally(IllegalStateException("JDK client delivered null response"))
                 else -> deliver(response)
             }
         }
     }
 
     override fun apply(info: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<InputStream> =
-        DiscardingBodySubscriber { body -> deliver(ArrivedResponse(request, info, body)) }
+        DrainOnCloseBodySubscriber { body -> deliver(EarlyHttpResponse(request, info, body)) }
 
     /**
-     * Ends the exchange: fails [head] with [cause] and, on JDK 16 and later, cancels the exchange, or closes the
+     * Ends the exchange: fails [responseFuture] with [cause] and, on JDK 16 and later, cancels the exchange, or closes the
      * response body when the headers have arrived.
      */
     fun abort(cause: Throwable) {
-        if (head.completeExceptionally(cause)) {
+        if (responseFuture.completeExceptionally(cause)) {
             if (supportsNativeCancel) {
                 inFlight?.cancel(true)
             }
         } else {
-            closeQuietly(arrivedBody())
+            closeQuietly(completedResponseBody())
         }
     }
 
     private fun deliver(arrived: HttpResponse<InputStream>) {
         // The handler and the future both deliver a response; only one that lost to a failure is nobody's.
-        if (!head.complete(arrived) && arrivedBody() !== arrived.body()) {
+        if (!responseFuture.complete(arrived) && completedResponseBody() !== arrived.body()) {
             closeQuietly(arrived.body())
         }
     }
 
-    private fun arrivedBody(): InputStream? = if (head.isCompletedExceptionally) null else head.getNow(null)?.body()
+    private fun completedResponseBody(): InputStream? =
+        if (responseFuture.isCompletedExceptionally) null else responseFuture.getNow(null)?.body()
 
     /** The response as its headers describe it, before the client completes the one it returns. */
-    private class ArrivedResponse(
+    private class EarlyHttpResponse(
         private val request: HttpRequest,
         private val info: HttpResponse.ResponseInfo,
         private val body: InputStream,

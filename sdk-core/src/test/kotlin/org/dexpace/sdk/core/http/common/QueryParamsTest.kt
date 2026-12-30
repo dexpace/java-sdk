@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class QueryParamsTest {
     @Test
     fun `empty params have no entries`() {
-        val params = QueryParams.empty()
+        val params = QueryParams.EMPTY
         assertTrue(params.isEmpty())
         assertEquals(0, params.size())
         assertTrue(params.names().isEmpty())
@@ -290,8 +290,8 @@ class QueryParamsTest {
         assertFalse(params.contains("a"))
         assertTrue(params.isEmpty())
         assertEquals("", params.encode())
-        assertEquals(QueryParams.empty(), params)
-        assertEquals(QueryParams.empty().hashCode(), params.hashCode())
+        assertEquals(QueryParams.EMPTY, params)
+        assertEquals(QueryParams.EMPTY.hashCode(), params.hashCode())
     }
 
     @Test

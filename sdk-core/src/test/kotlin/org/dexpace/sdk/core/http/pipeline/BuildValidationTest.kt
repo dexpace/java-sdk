@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.event.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -120,12 +120,12 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `requiresSdk against unknown SDK version logs one WARN naming the plugin and succeeds`() {
-        val fakeSlf4j = FakeSlf4jLogger("test.pipeline.build", threshold = Level.TRACE)
+    fun `minSdkVersion against unknown SDK version logs one WARN naming the plugin and succeeds`() {
+        val fakeSlf4j = RecordingSlf4jLogger("test.pipeline.build", threshold = Level.TRACE)
         val plugin =
             object : HttpPlugin {
                 override val id: String = "acme.needsSdk"
-                override val requiresSdk: String = "99.0.0"
+                override val minSdkVersion: String = "99.0.0"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -150,11 +150,11 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `requiresSdk evaluates by SemVer precedence so pre-release fails release requirement`() {
+    fun `minSdkVersion evaluates by SemVer precedence so pre-release fails release requirement`() {
         val pluginRequiringRelease =
             object : HttpPlugin {
                 override val id: String = "acme.releaseOnly"
-                override val requiresSdk: String = "0.0.1"
+                override val minSdkVersion: String = "0.0.1"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -181,7 +181,7 @@ class BuildValidationTest {
         val pluginRequiringPatch2 =
             object : HttpPlugin {
                 override val id: String = "acme.patch2"
-                override val requiresSdk: String = "0.0.2"
+                override val minSdkVersion: String = "0.0.2"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -195,7 +195,7 @@ class BuildValidationTest {
         val pluginWithBuildMeta =
             object : HttpPlugin {
                 override val id: String = "acme.buildMeta"
-                override val requiresSdk: String = "1.0.0+meta.1"
+                override val minSdkVersion: String = "1.0.0+meta.1"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -207,11 +207,11 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `malformed requiresSdk fails build even when running SDK version is unknown`() {
+    fun `malformed minSdkVersion fails build even when running SDK version is unknown`() {
         val badPlugin =
             object : HttpPlugin {
                 override val id: String = "acme.malformedSdk"
-                override val requiresSdk: String = "1.x"
+                override val minSdkVersion: String = "1.x"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -226,11 +226,11 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `self-requiring plugin fails build as a requires cycle`() {
+    fun `self-requiring plugin fails build as a requiredPlugins cycle`() {
         val selfReq =
             object : HttpPlugin {
                 override val id: String = "acme.self"
-                override val requires: Set<String> = setOf("acme.self")
+                override val requiredPlugins: Set<String> = setOf("acme.self")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -240,7 +240,7 @@ class BuildValidationTest {
             assertFailsWith<IllegalStateException> {
                 HttpPipeline.builder(FakeHttpTransport()).install(selfReq).build()
             }
-        assertTrue(ex.message!!.contains("requires cycle"))
+        assertTrue(ex.message!!.contains("requiredPlugins cycle"))
         assertTrue(ex.message!!.contains("acme.self"))
     }
 
@@ -249,7 +249,7 @@ class BuildValidationTest {
         val missingReq =
             object : HttpPlugin {
                 override val id: String = "acme.missingConsumer"
-                override val requires: Set<String> = setOf("acme.notInstalled")
+                override val requiredPlugins: Set<String> = setOf("acme.notInstalled")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -258,7 +258,7 @@ class BuildValidationTest {
         val reqCycleA =
             object : HttpPlugin {
                 override val id: String = "acme.reqA"
-                override val requires: Set<String> = setOf("acme.reqB")
+                override val requiredPlugins: Set<String> = setOf("acme.reqB")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -267,7 +267,7 @@ class BuildValidationTest {
         val reqCycleB =
             object : HttpPlugin {
                 override val id: String = "acme.reqB"
-                override val requires: Set<String> = setOf("acme.reqA")
+                override val requiredPlugins: Set<String> = setOf("acme.reqA")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -292,7 +292,7 @@ class BuildValidationTest {
         val tooOldSdk =
             object : HttpPlugin {
                 override val id: String = "acme.tooOld"
-                override val requiresSdk: String = "2.0.0"
+                override val minSdkVersion: String = "2.0.0"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -301,7 +301,7 @@ class BuildValidationTest {
         val malformedSdk =
             object : HttpPlugin {
                 override val id: String = "acme.badVer"
-                override val requiresSdk: String = "1.x"
+                override val minSdkVersion: String = "1.x"
 
                 override fun install(builder: HttpPipeline.Builder) {
                     // no-op
@@ -344,7 +344,7 @@ class BuildValidationTest {
         )
         assertTrue(
             problemLines.any {
-                it.contains("requires cycle") && it.contains("acme.reqA") && it.contains("acme.reqB")
+                it.contains("requiredPlugins cycle") && it.contains("acme.reqA") && it.contains("acme.reqB")
             },
         )
         assertTrue(
@@ -357,7 +357,7 @@ class BuildValidationTest {
     }
 
     @Test
-    fun `mutating HttpPlugin requires set after build does not alter built pipeline`() {
+    fun `mutating HttpPlugin requiredPlugins set after build does not alter built pipeline`() {
         val mutableReqs = mutableSetOf("acme.dep")
         val dep =
             object : HttpPlugin {
@@ -368,7 +368,7 @@ class BuildValidationTest {
         val consumer =
             object : HttpPlugin {
                 override val id: String = "acme.consumer"
-                override val requires: Set<String> = mutableReqs
+                override val requiredPlugins: Set<String> = mutableReqs
 
                 override fun install(builder: HttpPipeline.Builder) = Unit
             }

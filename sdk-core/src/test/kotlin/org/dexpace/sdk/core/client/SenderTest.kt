@@ -17,8 +17,8 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FutureSender
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.StubAsyncSender
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -295,7 +295,10 @@ class SenderTest {
 
         // 2. Underlying sendAsync completes with a foreign CancellationException
         val innerCancel = CancellationException("foreign-inner-cancel")
-        val customSender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(innerCancel) } }
+        val customSender =
+            StubAsyncSender {
+                CompletableFuture<Response>().apply { completeExceptionally(innerCancel) }
+            }
         val innerFuture =
             customSender.sendAsync(
                 sampleReq,
@@ -315,7 +318,7 @@ class SenderTest {
         val c1 = object : java.util.concurrent.CompletionException() {}
         val c2 = java.util.concurrent.CompletionException(c1)
         c1.initCause(c2)
-        val cyclicSender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(c1) } }
+        val cyclicSender = StubAsyncSender { CompletableFuture<Response>().apply { completeExceptionally(c1) } }
         val cyclicFuture =
             cyclicSender.sendAsync(sampleReq, ResponseHandler { it.status.code }, RequestOptions.EMPTY, direct)
         val cyclicEx = assertFailsWith<ExecutionException> { cyclicFuture.get(5, TimeUnit.SECONDS) }
@@ -326,7 +329,7 @@ class SenderTest {
     @Timeout(30)
     fun `a handler result the caller no longer awaits is closed`() {
         // The caller cancels while the handler runs: the Closeable it then returns has no receiver,
-        // so it is closed, as SdkTask closes its orphan (ASYNC-5).
+        // so it is closed, as ClaimableFutureTask closes its orphan (ASYNC-5).
         val pool = Executors.newSingleThreadExecutor()
         try {
             val handlerRunning = CountDownLatch(1)
@@ -579,7 +582,7 @@ class SenderTest {
         assertSame(
             overflow,
             assertFailsWith<InternalError> {
-                FutureSender { refusesGetNow }.sendAsync(
+                StubAsyncSender { refusesGetNow }.sendAsync(
                     sampleReq,
                     ResponseHandler { result },
                     RequestOptions.EMPTY,
@@ -663,7 +666,7 @@ class SenderTest {
         val pending = CompletableFuture<Response>()
         val outer = AtomicReference<CompletableFuture<Response>>()
         outer.set(
-            FutureSender { pending }.sendAsync(
+            StubAsyncSender { pending }.sendAsync(
                 sampleReq,
                 ResponseHandler { response ->
                     assertTrue(outer.get().cancel(false))
@@ -683,7 +686,7 @@ class SenderTest {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.
         val sendFailure = IOException("connection reset")
-        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sendFailure) } }
+        val sender = StubAsyncSender { CompletableFuture<Response>().apply { completeExceptionally(sendFailure) } }
         val future =
             sender.sendAsync(
                 sampleReq,
@@ -705,7 +708,7 @@ class SenderTest {
             val pending = CompletableFuture<Response>()
             val handlerThread = AtomicReference<Thread>()
             val future =
-                FutureSender { pending }.sendAsync(
+                StubAsyncSender { pending }.sendAsync(
                     sampleReq,
                     ResponseHandler {
                         handlerThread.set(Thread.currentThread())
@@ -742,7 +745,7 @@ class SenderTest {
             }
         val pending = CompletableFuture<Response>()
         val future =
-            FutureSender { pending }.sendAsync(
+            StubAsyncSender { pending }.sendAsync(
                 sampleReq,
                 ResponseHandler<Int> { throw overflow },
                 RequestOptions.EMPTY,
@@ -817,7 +820,7 @@ class SenderTest {
             }
 
         val future =
-            FutureSender { completesDuringAttach }.sendAsync(
+            StubAsyncSender { completesDuringAttach }.sendAsync(
                 sampleReq,
                 ResponseHandler { it.status.code },
                 RequestOptions.EMPTY,
@@ -834,7 +837,7 @@ class SenderTest {
         // ASYNC-1: a send with no response completes through the failure channel; it runs no handler,
         // so the executor is not asked and its failure cannot take that failure's place.
         val future =
-            FutureSender { CompletableFuture<Response>().apply { complete(null) } }.sendAsync(
+            StubAsyncSender { CompletableFuture<Response>().apply { complete(null) } }.sendAsync(
                 sampleReq,
                 ResponseHandler { it.status.code },
                 RequestOptions.EMPTY,
@@ -848,7 +851,7 @@ class SenderTest {
 
     /** A Sender whose sendAsync returns an already-completed future holding [response]. */
     private fun completedSender(response: Response): Sender =
-        FutureSender { CompletableFuture.completedFuture(response) }
+        StubAsyncSender { CompletableFuture.completedFuture(response) }
 
     @Test
     fun `a response arriving after the caller cancelled is closed when the send ignored the cancel`() {
@@ -859,7 +862,7 @@ class SenderTest {
                 override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
             }
         val handled = AtomicBoolean(false)
-        val sender = FutureSender { inner }
+        val sender = StubAsyncSender { inner }
         val future =
             sender.sendAsync(
                 sampleReq,

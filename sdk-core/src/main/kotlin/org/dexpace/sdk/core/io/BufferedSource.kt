@@ -34,7 +34,7 @@ public interface BufferedSource : Source {
 
     /** Returns true when no more bytes are available. May block waiting on the source. */
     @Throws(IOException::class)
-    public fun exhausted(): Boolean
+    public fun isExhausted(): Boolean
 
     /** Reads a single byte. Throws `EOFException` if the source is exhausted. */
     @Throws(IOException::class)

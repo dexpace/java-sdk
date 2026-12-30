@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.auth.AuthChallengeParser
 import org.dexpace.sdk.core.auth.Authenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
@@ -21,7 +22,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Origin
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.Suspensions
-import org.dexpace.sdk.core.http.pipeline.asReturnedByJava
+import org.dexpace.sdk.core.http.pipeline.asNullable
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.events.AuthChallenged
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -29,13 +30,12 @@ import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.net.URL
 import java.util.Collections
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Built-in pipeline plugin that owns the Auth runtime slot (SD-43, SD-56, AUTH-1..7, AUTH-27..33,
@@ -60,7 +60,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *    with [IllegalStateException] before any authenticator runs if the URL scheme is not `https`
  *    (case-insensitive). The same guard applies to challenge replays (AUTH-31).
  * 3. **Registration order (AUTH-40):** authenticators in a multi-scheme selected alternative run
- *    in the order they were registered with [Builder.authenticator], not the requirement map's key
+ *    in the order they were registered with [Builder.addAuthenticator], not the requirement map's key
  *    order, so signers registered last see every header earlier authenticators wrote.
  * 4. **Single replay on 401 (AUTH-30..33):** a `401` with `WWW-Authenticate` on a trusted request
  *    consults selected authenticators' `onChallengeAsync` (falling back to `onChallenge`) in
@@ -87,11 +87,11 @@ public class Auth private constructor(
         for (authenticator in orderedAuthenticators) {
             val headersCopy = ArrayList(authenticator.secretHeaders)
             for (header in headersCopy) {
-                builder.secretHeader(header)
+                builder.addSecretHeader(header)
             }
             val queryParamsCopy = ArrayList(authenticator.secretQueryParameters)
             for (param in queryParamsCopy) {
-                builder.secretQueryParameter(param)
+                builder.addSecretQueryParameter(param)
             }
         }
         builder.configureAuthSlot(
@@ -125,7 +125,7 @@ public class Auth private constructor(
          * A registered authenticator runs only for calls whose security requirement names its scheme
          * (see [defaultSecurity]). An authenticator with a blank scheme fails [build].
          */
-        public fun authenticator(value: Authenticator): Builder =
+        public fun addAuthenticator(value: Authenticator): Builder =
             apply {
                 authenticators[value.scheme] = value
             }
@@ -276,7 +276,7 @@ internal class AuthStage(
         url: URL,
         selected: List<SelectedAuthenticator>,
     ) {
-        check(UrlParts.asciiEqualsIgnoreCase(url.protocol, HTTPS_SCHEME)) {
+        check(UrlSyntax.asciiEqualsIgnoreCase(url.protocol, HTTPS_SCHEME)) {
             val schemes = selected.joinToString(", ") { it.authenticator.scheme }
             "Refusing to attach credentials for scheme(s) [$schemes] over non-HTTPS URL scheme '${url.protocol}'"
         }
@@ -324,7 +324,7 @@ internal class AuthStage(
         request: Request,
         call: Call,
         scopes: List<String>,
-    ): Request? = asReturnedByJava(authenticator.authenticate(request, call, scopes))
+    ): Request? = asNullable(authenticator.authenticate(request, call, scopes))
 
     @Throws(IOException::class)
     private suspend fun handleChallenge(
@@ -401,7 +401,7 @@ internal class AuthStage(
             emitAuthChallenged(call, scheme, isReplayed = false, reason = REASON_UNTRUSTED_ORIGIN)
             return original401
         }
-        if (!UrlParts.asciiEqualsIgnoreCase(replacement.url.protocol, HTTPS_SCHEME)) {
+        if (!UrlSyntax.asciiEqualsIgnoreCase(replacement.url.protocol, HTTPS_SCHEME)) {
             val error =
                 IllegalStateException(
                     "Refusing to replay credentials for scheme [$scheme] over non-HTTPS URL scheme " +

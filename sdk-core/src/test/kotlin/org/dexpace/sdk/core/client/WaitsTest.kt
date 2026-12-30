@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.awaitCondition
 import java.io.IOException
@@ -34,22 +34,22 @@ import kotlin.test.assertTrue
 class WaitsTest {
     @Test
     fun `sleep completes in time, handles zero and negative durations, and enforces call and attempt deadlines`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), clock)
 
         call.sleep(Duration.ZERO)
         call.sleep(Duration.ofMillis(-5))
-        assertEquals(0L, clock.monotonic())
+        assertEquals(0L, clock.nanoTime())
 
         call.sleep(Duration.ofSeconds(4))
-        assertEquals(Duration.ofSeconds(4).toNanos(), clock.monotonic())
+        assertEquals(Duration.ofSeconds(4).toNanos(), clock.nanoTime())
 
         // Exceeding call deadline sleeps to deadline and throws DeadlineExceededException
         assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(10)) }
-        assertEquals(Duration.ofSeconds(10).toNanos(), clock.monotonic())
+        assertEquals(Duration.ofSeconds(10).toNanos(), clock.nanoTime())
 
         // Attempt deadline with call time left throws retryable NetworkException
-        val attemptClock = FixedClock()
+        val attemptClock = ManualClock()
         val attemptCall =
             Call(
                 Call.nextId(),
@@ -62,14 +62,14 @@ class WaitsTest {
         attemptCall.startAttemptDeadline()
         val netEx = assertFailsWith<NetworkException> { attemptCall.sleep(Duration.ofSeconds(5)) }
         assertTrue(netEx.isRetryable)
-        assertEquals(Duration.ofSeconds(2).toNanos(), attemptClock.monotonic())
+        assertEquals(Duration.ofSeconds(2).toNanos(), attemptClock.nanoTime())
     }
 
     @Test
     fun `a deadline read once keeps its kind however the attempt deadline changes after`() {
         // CALL-5: withEarliestDeadline returns (ownerClock, ownerDeadlineNanos, isCallDeadline) from
         // one reading, so stopping or starting an attempt deadline after cannot rename it.
-        val clock = FixedClock()
+        val clock = ManualClock()
         val options =
             RequestOptions.builder().timeout(
                 Duration.ofMillis(400),
@@ -105,11 +105,11 @@ class WaitsTest {
     }
 
     @Test
-    fun `cross-clock child near Long MAX_VALUE preserves parent deadline in remaining, sleep, and awaitUntil`() {
+    fun `cross-clock child near MAX_VALUE preserves parent deadline in remainingTime, sleep, and awaitCondition`() {
         // CALL-4, CALL-5, CFG-16: evaluating each deadline on its owner clock avoids lossy projection
         // onto a child clock whose monotonic counter is near Long.MAX_VALUE.
         for (childReading in listOf(Long.MAX_VALUE, Long.MAX_VALUE - 1L, Long.MAX_VALUE - 1_000_000L)) {
-            val parentClock = FixedClock()
+            val parentClock = ManualClock()
             val parentOpts = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
             val parent = Call(Call.nextId(), parentOpts, parentClock)
             val slept = ArrayList<Duration>()
@@ -122,30 +122,34 @@ class WaitsTest {
                 ) { childReading }
             val child = Call(Call.nextId(), RequestOptions.EMPTY, childClock, parent = parent)
 
-            assertEquals(Duration.ofSeconds(10), child.remaining(), "childClock=$childReading: full 10s remaining")
+            assertEquals(Duration.ofSeconds(10), child.remainingTime(), "childClock=$childReading: full 10s remaining")
             child.withEarliestDeadline { ownerClock, ownerDeadline, isCall ->
                 assertSame(parentClock, ownerClock)
                 assertEquals(Duration.ofSeconds(10).toNanos(), ownerDeadline)
                 assertTrue(isCall, "childClock=$childReading: parent call deadline must stay classified as call")
             }
 
-            // awaitUntil must receive the full 10s remaining and succeed without false deadline failure.
+            // awaitCondition must receive the full 10s remaining and succeed without false deadline failure.
             val seenWaitArgs = ArrayList<Duration>()
-            child.awaitUntil { rem ->
+            child.awaitCondition { rem ->
                 seenWaitArgs.add(rem)
                 true
             }
-            assertEquals(listOf(Duration.ofSeconds(10)), seenWaitArgs, "childClock=$childReading: awaitUntil budget")
+            assertEquals(listOf(Duration.ofSeconds(10)), seenWaitArgs, "childClock=$childReading: wait budget")
 
             // Sleep within parent budget succeeds and advances parent clock by 3s.
             child.sleep(Duration.ofSeconds(3))
             assertEquals(listOf(Duration.ofSeconds(3)), slept, "childClock=$childReading: sleep 3s")
-            assertEquals(Duration.ofSeconds(7), child.remaining(), "childClock=$childReading: 7s left after 3s sleep")
+            assertEquals(
+                Duration.ofSeconds(7),
+                child.remainingTime(),
+                "childClock=$childReading: 7s left after 3s sleep",
+            )
 
-            // Exceeding parent budget during awaitUntil throws DeadlineExceededException, never attempt timeout.
+            // Exceeding parent budget during awaitCondition throws DeadlineExceededException, never attempt timeout.
             val expiredInAwait =
                 assertFailsWith<DeadlineExceededException> {
-                    child.awaitUntil { rem ->
+                    child.awaitCondition { rem ->
                         assertEquals(Duration.ofSeconds(7), rem)
                         parentClock.advance(Duration.ofSeconds(7))
                         false
@@ -177,7 +181,7 @@ class WaitsTest {
             val timeout = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
             assertEquals(
                 inForce,
-                Call(Call.nextId(), timeout, clock).hasAnyDeadlineInForce(),
+                Call(Call.nextId(), timeout, clock).hasActiveDeadline(),
                 "a 1000 ns call deadline from $nanosBeforeTheEnd ns before Long.MAX_VALUE",
             )
             val attemptTimeout = RequestOptions.builder().attemptTimeout(Duration.ofNanos(1_000L)).build()
@@ -185,7 +189,7 @@ class WaitsTest {
             call.startAttemptDeadline()
             assertEquals(
                 inForce,
-                call.hasAnyDeadlineInForce(),
+                call.hasActiveDeadline(),
                 "a 1000 ns attempt deadline from $nanosBeforeTheEnd ns before Long.MAX_VALUE",
             )
         }
@@ -198,7 +202,7 @@ class WaitsTest {
         // reads it, so the deadline can stop in between; its wait is then unbounded, even on a clock
         // reading below zero or one that does not move, where a timed get ending early once read as
         // the deadline passed. The wait holds until its future completes, without a timed get.
-        for (clock in listOf(fakeClock { -5_000_000_000L }, FixedClock())) {
+        for (clock in listOf(fakeClock { -5_000_000_000L }, ManualClock())) {
             val call = Call(Call.nextId(), RequestOptions.EMPTY, clock)
             val future =
                 object : CompletableFuture<String>() {
@@ -439,7 +443,7 @@ class WaitsTest {
             object : Clock {
                 override fun now(): java.time.Instant = Clock.SYSTEM.now()
 
-                override fun monotonic(): Long = System.nanoTime()
+                override fun nanoTime(): Long = System.nanoTime()
 
                 override fun sleep(duration: Duration) {
                     sleeps.add(duration.toNanos())
@@ -661,7 +665,7 @@ class WaitsTest {
                                         )
                                     }.exceptionOrNull()
                                 val began = if (stopped) call.attemptDeadlineNanos else call.callDeadlineNanos
-                                ended.set(thrown to call.clock.monotonic() - began)
+                                ended.set(thrown to call.clock.nanoTime() - began)
                                 thrown?.let { throw it }
                             }
                             return call.descend(nextStage, request, chainAttributes)
@@ -708,8 +712,8 @@ class WaitsTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(30)
-    fun `an awaitUntil follows an attempt deadline stopped or re-armed while it waits`() {
-        // CALL-5 and CALL-8: awaitUntil reads the clock each round, so an attempt deadline stopped while
+    fun `awaitCondition follows an attempt deadline stopped or re-armed while it waits`() {
+        // CALL-5 and CALL-8: awaitCondition reads the clock each round, so an attempt deadline stopped while
         // it waits leaves the call deadline to end it, and one re-armed ends it at its new end.
         val options =
             RequestOptions.builder().timeout(
@@ -728,7 +732,7 @@ class WaitsTest {
 
                 val thrown =
                     runCatching {
-                        call.awaitUntil { left ->
+                        call.awaitCondition { left ->
                             Thread.sleep(minOf(left.toMillis(), 10L))
                             false
                         }
@@ -904,11 +908,11 @@ class WaitsTest {
 
     @Test
     fun `sleep on cancelled call fails immediately without sleeping`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val call = Call(Call.nextId(), RequestOptions.EMPTY, clock)
         call.cancel()
         assertFailsWith<InterruptedIOException> { call.sleep(Duration.ofSeconds(5)) }
-        assertEquals(0L, clock.monotonic())
+        assertEquals(0L, clock.nanoTime())
     }
 
     @Test
@@ -926,7 +930,7 @@ class WaitsTest {
 
     @Test
     fun `await unwraps errors, wraps foreign cancel, and keeps timed-out future running`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
 
         // Normal completion
@@ -995,13 +999,13 @@ class WaitsTest {
     }
 
     @Test
-    fun `awaitUntil repeats until true, passes non-negative remaining, and stops at deadline or cancel`() {
-        val clock = FixedClock()
+    fun `awaitCondition repeats until true, passes non-negative remainingTime, and stops at deadline or cancel`() {
+        val clock = ManualClock()
         val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
 
         // Returns true on 2nd call
         val attempts = AtomicInteger(0)
-        call.awaitUntil { rem ->
+        call.awaitCondition { rem ->
             assertTrue(!rem.isNegative, "remaining must never be negative")
             if (attempts.incrementAndGet() == 1) {
                 clock.advance(Duration.ofSeconds(1))
@@ -1015,7 +1019,7 @@ class WaitsTest {
 
         // Never succeeds -> throws DeadlineExceededException when clock passes deadline
         assertFailsWith<DeadlineExceededException> {
-            call.awaitUntil { _ ->
+            call.awaitCondition { _ ->
                 clock.advance(Duration.ofSeconds(2))
                 false
             }
@@ -1023,17 +1027,17 @@ class WaitsTest {
 
         // Unbounded wait receives Duration.ofNanos(Long.MAX_VALUE)
         val unbounded = Call(Call.nextId(), RequestOptions.EMPTY, clock)
-        unbounded.awaitUntil { rem ->
+        unbounded.awaitCondition { rem ->
             assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
             true
         }
 
         // Throwing wait propagates unchanged
         val boom = IllegalArgumentException("bad wait")
-        assertSame(boom, assertFailsWith<IllegalArgumentException> { unbounded.awaitUntil { throw boom } })
+        assertSame(boom, assertFailsWith<IllegalArgumentException> { unbounded.awaitCondition { throw boom } })
 
         // NONE passes unbounded duration and returns on true
-        Call.NONE.awaitUntil { rem ->
+        Call.NONE.awaitCondition { rem ->
             assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
             true
         }
@@ -1070,8 +1074,8 @@ class WaitsTest {
             org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
                 org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
             }
-        // Normal sleep + await + awaitUntil inside an async pipeline call
-        val clock = FixedClock()
+        // Normal sleep + await + awaitCondition inside an async pipeline call
+        val clock = ManualClock()
         val pipeline =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
                 .clock(clock)
@@ -1080,12 +1084,12 @@ class WaitsTest {
                     chain.call.sleep(Duration.ofMillis(10))
                     val v = chain.call.await(CompletableFuture.completedFuture("ok"))
                     assertEquals("ok", v)
-                    chain.call.awaitUntil { true }
+                    chain.call.awaitCondition { true }
                     chain.proceed(r)
                 }
                 .build()
         pipeline.sendAsync(req).get(5, TimeUnit.SECONDS).close()
-        assertEquals(Duration.ofMillis(10).toNanos(), clock.monotonic())
+        assertEquals(Duration.ofMillis(10).toNanos(), clock.nanoTime())
 
         // Deadline exceeded during call.sleep inside sendAsync -> DeadlineExceededException
         val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(5)).build()
@@ -1139,8 +1143,8 @@ class WaitsTest {
     }
 
     @Test
-    fun `FixedClock call await and awaitStageBlocking throw DeadlineExceededException when only call timeout is set`() {
-        val clock = FixedClock()
+    fun `ManualClock await and awaitStageBlocking throw DeadlineExceededException with only call timeout`() {
+        val clock = ManualClock()
         val call =
             Call(
                 id = 101L,
@@ -1155,7 +1159,7 @@ class WaitsTest {
         assertFalse(call.isCancelled, "call deadline abort must not set isCancelled")
         assertTrue((call.flags and Call.FLAG_CALL_DEADLINE) != 0, "call deadline abort must set FLAG_CALL_DEADLINE")
 
-        val clock2 = FixedClock()
+        val clock2 = ManualClock()
         val neverStage = CompletableFuture<String>()
         val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
         try {
@@ -1190,14 +1194,14 @@ class WaitsTest {
     }
 
     @Test
-    fun `cross-clock child awaitUntil re-reads owner clock after spurious wake`() {
+    fun `cross-clock child awaitCondition re-reads owner clock after spurious wake`() {
         val nearMax = Long.MAX_VALUE - 1_000_000L
-        val parentClock = FixedClock()
+        val parentClock = ManualClock()
         val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), parentClock)
         val child = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = parent)
         val rounds = AtomicInteger(0)
         val observedRemaining = ArrayList<Duration>()
-        child.awaitUntil { rem ->
+        child.awaitCondition { rem ->
             observedRemaining.add(rem)
             if (rounds.incrementAndGet() == 1) {
                 parentClock.advance(Duration.ofSeconds(1))
@@ -1213,7 +1217,7 @@ class WaitsTest {
     @Test
     fun `cross-clock child sleep loops on owner clock until parent deadline expires`() {
         val nearMax = Long.MAX_VALUE - 1_000_000L
-        val parentClock = FixedClock()
+        val parentClock = ManualClock()
         val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), parentClock)
         val slept = ArrayList<Duration>()
         val childClock =
@@ -1226,13 +1230,13 @@ class WaitsTest {
         val child = Call(Call.nextId(), RequestOptions.EMPTY, childClock, parent = parent)
         assertFailsWith<DeadlineExceededException> { child.sleep(Duration.ofSeconds(10)) }
         assertEquals(3, slept.size, "early-waking sleep must repeat until owner clock reaches deadline: $slept")
-        assertEquals(Duration.ofSeconds(5).toNanos(), parentClock.monotonic())
+        assertEquals(Duration.ofSeconds(5).toNanos(), parentClock.nanoTime())
     }
 
     @Test
     fun `cross-clock child await repeats timed future get on owner clock after early timeout`() {
         val nearMax = Long.MAX_VALUE - 1_000_000L
-        val parentClock = FixedClock()
+        val parentClock = ManualClock()
         val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), parentClock)
         val child = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = parent)
         val getBounds = ArrayList<Long>()
@@ -1271,8 +1275,8 @@ class WaitsTest {
     @Test
     fun `cross-clock tie between child attempt deadline and parent call deadline picks parent call deadline`() {
         // Call.withCrossClockEarliestDeadline: call deadline must win exact ties across clocks.
-        val parentClock = FixedClock()
-        val childBase = FixedClock().apply { advance(Duration.ofHours(1)) }
+        val parentClock = ManualClock()
+        val childBase = ManualClock().apply { advance(Duration.ofHours(1)) }
         val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), parentClock)
         val childClock =
             fakeClock(
@@ -1280,7 +1284,7 @@ class WaitsTest {
                     parentClock.advance(d)
                     childBase.advance(d)
                 },
-            ) { childBase.monotonic() }
+            ) { childBase.nanoTime() }
         val child =
             Call(
                 Call.nextId(),
@@ -1345,7 +1349,7 @@ class WaitsTest {
         req: org.dexpace.sdk.core.http.request.Request,
         parentOpts: RequestOptions,
     ) {
-        val outerClock = FixedClock()
+        val outerClock = ManualClock()
         val seenTimeouts = ArrayList<Long>()
         val gets = AtomicInteger(0)
         val stage =
@@ -1363,7 +1367,7 @@ class WaitsTest {
             }
         val slot = awaitStageSlot("cross-clock-blocking-stage", stage)
         val leaf =
-            org.dexpace.sdk.core.testing.FakeHttpTransport(asyncMode = true).enqueueHandler { r, _ ->
+            org.dexpace.sdk.core.testing.FakeHttpTransport(nonBlocking = true).enqueueHandler { r, _ ->
                 CompletableFuture.completedFuture(org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r))
             }
         val inner =
@@ -1393,10 +1397,10 @@ class WaitsTest {
         req: org.dexpace.sdk.core.http.request.Request,
         parentOpts: RequestOptions,
     ) {
-        val outerClock = FixedClock()
+        val outerClock = ManualClock()
         val scheduler = ManualScheduler()
         val pending = CompletableFuture<org.dexpace.sdk.core.http.response.Response>()
-        val leaf = org.dexpace.sdk.core.testing.FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> pending }
+        val leaf = org.dexpace.sdk.core.testing.FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> pending }
         val inner =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(leaf)
                 .clock(fakeClock { nearMax })
@@ -1425,7 +1429,7 @@ class WaitsTest {
         req: org.dexpace.sdk.core.http.request.Request,
         parentOpts: RequestOptions,
     ) {
-        val outerClock = FixedClock()
+        val outerClock = ManualClock()
         val scheduler = ManualScheduler()
         val delaySlot =
             object : org.dexpace.sdk.core.http.pipeline.SlotStage {
@@ -1442,7 +1446,7 @@ class WaitsTest {
                 }
             }
         val leaf =
-            org.dexpace.sdk.core.testing.FakeHttpTransport(asyncMode = true).enqueueHandler { r, _ ->
+            org.dexpace.sdk.core.testing.FakeHttpTransport(nonBlocking = true).enqueueHandler { r, _ ->
                 CompletableFuture.completedFuture(org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r))
             }
         val inner =
@@ -1503,7 +1507,7 @@ private class TimesOutEarlyStage<T> : CompletableFuture<T>() {
     }
 }
 
-/** A clock whose [monotonic] reading [reads] gives and whose sleep is [sleeps]. */
+/** A clock whose [nanoTime] reading [reads] gives and whose sleep is [sleeps]. */
 private fun fakeClock(
     sleeps: (Duration) -> Unit = Clock.SYSTEM::sleep,
     reads: () -> Long,
@@ -1511,7 +1515,7 @@ private fun fakeClock(
     object : Clock {
         override fun now(): java.time.Instant = Clock.SYSTEM.now()
 
-        override fun monotonic(): Long = reads()
+        override fun nanoTime(): Long = reads()
 
         override fun sleep(duration: Duration) = sleeps(duration)
     }
@@ -1585,7 +1589,7 @@ private class StopsAttemptAtRead(
 
     override fun now(): java.time.Instant = Clock.SYSTEM.now()
 
-    override fun monotonic(): Long {
+    override fun nanoTime(): Long {
         val atSite =
             Thread.currentThread().stackTrace.any {
                 "${it.className.substringAfterLast('.')}.${it.methodName}" == site

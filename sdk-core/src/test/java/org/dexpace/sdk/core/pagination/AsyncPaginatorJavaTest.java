@@ -25,7 +25,7 @@ import org.dexpace.sdk.core.http.response.Status;
 import org.dexpace.sdk.core.io.Io;
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody;
 import org.dexpace.sdk.core.testing.FakeHttpTransport;
-import org.dexpace.sdk.io.OkioIoProvider;
+import org.dexpace.sdk.io.okio.OkioIoProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +52,7 @@ class AsyncPaginatorJavaTest {
         assertNull(sender.executor(), "the sender must have no executor for this case");
         Request request = Request.builder().method(Method.GET).url(new URL("https://api.example/items")).build();
         PaginationStrategy<String> onePage =
-                (response, initial) -> new PageInfo<>(Collections.singletonList("item"), null);
+                (response, initial) -> new PageResult<>(Collections.singletonList("item"), null);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             List<String> items =

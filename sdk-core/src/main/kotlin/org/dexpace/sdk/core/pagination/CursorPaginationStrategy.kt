@@ -55,7 +55,7 @@ public fun interface CursorExtractor<T> {
  * @param T Element type extracted from the response.
  * @property extractor Reads the items and next cursor from the response in a single pass.
  *   Called once per page; must drain the response body synchronously and return both pieces.
- * @property cursorQueryParam Query parameter name used to send the cursor (default
+ * @property cursorParam Query parameter name used to send the cursor (default
  *   `"cursor"`). Servers vary; common alternatives include `"after"`, `"next"`,
  *   `"pageCursor"`.
  */
@@ -63,20 +63,20 @@ public class CursorPaginationStrategy<T>
     @JvmOverloads
     constructor(
         private val extractor: CursorExtractor<T>,
-        private val cursorQueryParam: String = "cursor",
+        private val cursorParam: String = "cursor",
     ) : PaginationStrategy<T> {
         override fun parse(
             response: Response,
             initialRequest: Request,
-        ): PageInfo<T> {
+        ): PageResult<T> {
             val result = extractor.extract(response)
             val nextCursor = result.nextCursor
             val nextRequest =
                 if (!nextCursor.isNullOrEmpty()) {
-                    RequestRebuilder.withQueryParam(initialRequest, cursorQueryParam, nextCursor)
+                    RequestRebuilder.withQueryParam(initialRequest, cursorParam, nextCursor)
                 } else {
                     null
                 }
-            return PageInfo(items = result.items, nextRequest = nextRequest)
+            return PageResult(items = result.items, nextRequest = nextRequest)
         }
     }

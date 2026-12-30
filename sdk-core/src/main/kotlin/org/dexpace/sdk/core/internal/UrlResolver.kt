@@ -45,7 +45,7 @@ internal object UrlResolver {
      * `java.net.URL` refuses the resulting spelling (e.g. an unparseable port or unknown scheme),
      * when a relative reference holds a colon in its first path segment, or when a non-network-path
      * relative reference is resolved against a malformed [base]
-     * ([UrlParts.hasMalformedAuthorityOrPath] is `true`).
+     * ([UrlSyntax.hasMalformedAuthorityOrPath] is `true`).
      *
      * Absolute references (those beginning with a valid RFC 3986 scheme followed by `':'`) are
      * parsed as written without dot-segment removal (REDIR-14). Relative references — including
@@ -75,16 +75,16 @@ internal object UrlResolver {
      * `http`/`https` link:
      * 1. [resolveReference] succeeds (`java.net.URL` accepts the resolved spelling and, for
      *    non-network-path relative references, [base] is not malformed under
-     *    [UrlParts.hasMalformedAuthorityOrPath]).
+     *    [UrlSyntax.hasMalformedAuthorityOrPath]).
      * 2. `java.net.URI` accepts the resolved text with userinfo still present (rejecting spaces,
      *    backslashes, and other characters outside `URI` syntax identically across JDK versions).
      * 3. The scheme is `http` or `https` (REDIR-31).
-     * 4. After stripping userinfo via [UrlParts.stripUserinfo], the host is non-empty and any
+     * 4. After stripping userinfo via [UrlSyntax.stripUserinfo], the host is non-empty and any
      *    explicit port is in `1..65535`.
      * 5. When [transport] is non-null, [HttpTransport.canSend] returns `true` for the stripped URL.
      */
     @Suppress("ReturnCount")
-    internal fun resolveFollowableLink(
+    internal fun resolveHttpTarget(
         base: URL,
         reference: String,
         transport: HttpTransport? = null,
@@ -95,12 +95,12 @@ internal object UrlResolver {
         } catch (_: URISyntaxException) {
             return LinkResolution.Unresolvable("URISyntaxException")
         }
-        if (!UrlParts.isHttpScheme(resolved.protocol)) {
+        if (!UrlSyntax.isHttpScheme(resolved.protocol)) {
             return LinkResolution.Unresolvable("UnsupportedScheme")
         }
         val stripped =
             try {
-                UrlParts.stripUserinfo(resolved)
+                UrlSyntax.stripUserinfo(resolved)
             } catch (_: MalformedURLException) {
                 return LinkResolution.Unresolvable("MalformedURLException")
             }
@@ -132,7 +132,7 @@ internal object UrlResolver {
         if (beforeQuery.startsWith(NETWORK_PATH_PREFIX)) {
             return resolveNetworkPath(base.protocol, beforeQuery, refQuery, refFragment)
         }
-        if (UrlParts.hasMalformedAuthorityOrPath(base)) {
+        if (UrlSyntax.hasMalformedAuthorityOrPath(base)) {
             return null
         }
         val targetPath =
@@ -171,11 +171,11 @@ internal object UrlResolver {
         query: String?,
         fragment: String?,
     ): URL {
-        // Build empty/absent-authority results directly via UrlParts.withoutAuthority rather than
+        // Build empty/absent-authority results directly via UrlSyntax.withoutAuthority rather than
         // string-assembling `scheme://` or `scheme:` onto a path (which would promote a non-slash
         // path or a `//`-prefixed path from `////h/p` into an authority host).
         if (authority.isNullOrEmpty()) {
-            return UrlParts.withoutAuthority(protocol = protocol, path = path, query = query, ref = fragment)
+            return UrlSyntax.withoutAuthority(protocol = protocol, path = path, query = query, ref = fragment)
         }
         return URL(assembleUrl(protocol, authority, path, query, fragment))
     }
@@ -280,7 +280,7 @@ internal object UrlResolver {
 
     private fun hasScheme(ref: String): Boolean {
         val colon = ref.indexOf(':')
-        return colon > 0 && UrlParts.isValidScheme(ref, colon)
+        return colon > 0 && UrlSyntax.isValidScheme(ref, colon)
     }
 
     private fun hasColonInFirstSegment(ref: String): Boolean {

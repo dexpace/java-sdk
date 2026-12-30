@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -15,7 +16,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.internal.checkRequired
 import java.io.Closeable
 import java.io.IOException
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Immutable HTTP response produced by a transport.
@@ -35,7 +35,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * @property request Request that produced this response.
  * @property protocol Wire protocol negotiated for the exchange.
  * @property status Parsed HTTP status.
- * @property message Reason phrase from the status line, or `null` if absent.
+ * @property reasonPhrase Reason phrase from the status line, or `null` if absent.
  * @property headers Response headers; may be empty but never `null`.
  * @property body Response body, or `null` for status codes without a payload (e.g. 204).
  */
@@ -44,13 +44,13 @@ public data class Response private constructor(
     val request: Request,
     val protocol: Protocol,
     val status: Status,
-    val message: String?,
+    val reasonPhrase: String?,
     val headers: Headers,
     val body: ResponseBody?,
 ) : Closeable {
     /**
      * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
-     * [ForeignExchange] when that call got the response elsewhere, or a transport's [Runnable] on
+     * [CompositeAbortHandle] when that call got the response elsewhere, or a transport's [Runnable] on
      * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Declared in the class
      * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
      */
@@ -67,7 +67,7 @@ public data class Response private constructor(
     public val isInformational: Boolean get() = status.isInformational
 
     /** True when [status] is in the 2xx success range. */
-    public val isSuccessful: Boolean get() = status.isSuccess
+    public val isSuccessful: Boolean get() = status.isSuccessful
 
     /** True when [status] is in the 3xx redirect range. */
     public val isRedirect: Boolean get() = status.isRedirect
@@ -119,7 +119,7 @@ public data class Response private constructor(
         private var request: Request? = null
         private var protocol: Protocol? = null
         private var status: Status? = null
-        private var message: String? = null
+        private var reasonPhrase: String? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: ResponseBody? = null
         private var source: Response? = null
@@ -138,7 +138,7 @@ public data class Response private constructor(
             request = response.request
             protocol = response.protocol
             status = response.status
-            message = response.message
+            reasonPhrase = response.reasonPhrase
             headersBuilder = response.headers.newBuilder()
             body = response.body
             source = response
@@ -163,9 +163,9 @@ public data class Response private constructor(
             }
 
         /** Sets the HTTP reason phrase. */
-        public fun message(message: String): Builder =
+        public fun reasonPhrase(reasonPhrase: String): Builder =
             apply {
-                this.message = message
+                this.reasonPhrase = reasonPhrase
             }
 
         /** Adds a header with the specified name and value. */
@@ -238,7 +238,7 @@ public data class Response private constructor(
                 request = checkRequired("request", request),
                 protocol = checkRequired("protocol", protocol),
                 status = checkRequired("status", status),
-                message = message,
+                reasonPhrase = reasonPhrase,
                 headers = headersBuilder.build(),
                 body = body,
             ).also { copy ->

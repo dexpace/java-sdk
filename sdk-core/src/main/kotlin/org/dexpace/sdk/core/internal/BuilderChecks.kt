@@ -7,13 +7,13 @@
 
 package org.dexpace.sdk.core.internal
 
-import org.dexpace.sdk.core.Builder
 import org.dexpace.sdk.core.InternalDexpaceApi
+import org.dexpace.sdk.core.SdkBuilder
 
 /**
  * Asserts that a required builder field [value] has been set, returning it non-null.
  *
- * Builders that materialize an immutable value in [Builder.build] use this to validate
+ * Builders that materialize an immutable value in [SdkBuilder.build] use this to validate
  * mandatory inputs in one uniform place. When [value] is `null` it throws
  * [IllegalStateException] with the message `"<name> is required"`, where [name] is the
  * caller-supplied field name (typically the builder property, e.g. `"method"`); when

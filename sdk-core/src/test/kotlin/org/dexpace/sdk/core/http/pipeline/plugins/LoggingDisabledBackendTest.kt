@@ -24,8 +24,9 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingTracer
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -58,10 +59,10 @@ class LoggingDisabledBackendTest {
         val responseBody: ResponseBody,
     )
 
-    private fun bodyLogging(fake: FakeSlf4jLogger): Logging =
+    private fun bodyLogging(fake: RecordingSlf4jLogger): Logging =
         Logging.builder()
             .level(HttpLogLevel.BODY_AND_HEADERS)
-            .readAheadPreview(true)
+            .enableReadAheadPreview(true)
             .logger(ClientLogger.forTesting(fake))
             .build()
 
@@ -71,7 +72,7 @@ class LoggingDisabledBackendTest {
     ): Response = Response.builder().request(request).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
 
     private fun exchange(
-        fake: FakeSlf4jLogger,
+        fake: RecordingSlf4jLogger,
         responseBody: ResponseBody = CloseCountingResponseBody.ofText("ok"),
     ): Exchange {
         val sent = AtomicReference<RequestBody?>()
@@ -88,21 +89,21 @@ class LoggingDisabledBackendTest {
 
     @Test
     fun `a backend with INFO and WARN off leaves both bodies as they were`() {
-        val exchange = exchange(FakeSlf4jLogger(threshold = Level.ERROR))
+        val exchange = exchange(RecordingSlf4jLogger(threshold = Level.ERROR))
         assertSame(exchange.requestBody, exchange.sentBody)
         assertSame(exchange.responseBody, exchange.deliveredBody)
     }
 
     @Test
     fun `a backend with INFO on wraps both bodies for their previews`() {
-        val exchange = exchange(FakeSlf4jLogger(threshold = Level.INFO))
+        val exchange = exchange(RecordingSlf4jLogger(threshold = Level.INFO))
         assertNotSame(exchange.requestBody, exchange.sentBody)
         assertNotSame(exchange.responseBody, exchange.deliveredBody)
     }
 
     @Test
     fun `a backend with only WARN on emits no INFO event and reads no body ahead`() {
-        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        val fake = RecordingSlf4jLogger(threshold = Level.WARN)
         // Short and of known length, so read-ahead would preview it were INFO on.
         val responseBody = SourceCountingBody("ok")
 
@@ -114,7 +115,7 @@ class LoggingDisabledBackendTest {
 
     @Test
     fun `a backend with only WARN on still logs a failed exchange with its request body preview`() {
-        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        val fake = RecordingSlf4jLogger(threshold = Level.WARN)
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 // The request is sent, so its body is written, before the exchange fails.
@@ -137,7 +138,7 @@ class LoggingDisabledBackendTest {
 
     @Test
     fun `a backend with only WARN on still logs a response body read error`() {
-        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        val fake = RecordingSlf4jLogger(threshold = Level.WARN)
         val boom = IOException("read reset")
         val transport =
             FakeHttpTransport().respond { req, _ ->
@@ -159,11 +160,11 @@ class LoggingDisabledBackendTest {
 
     @Test
     fun `a backend with INFO and WARN off and no tracer skips LoggingStage and never reads the clock`() {
-        val fake = FakeSlf4jLogger(threshold = Level.ERROR)
+        val fake = RecordingSlf4jLogger(threshold = Level.ERROR)
         val clockReads = AtomicInteger(0)
         val countingClock =
             object : org.dexpace.sdk.core.config.Clock {
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     clockReads.incrementAndGet()
                     return 0L
                 }
@@ -192,12 +193,12 @@ class LoggingDisabledBackendTest {
 
     @Test
     fun `a backend with INFO and WARN off still opens spans when a tracer is configured without reading the clock`() {
-        val fake = FakeSlf4jLogger(threshold = Level.ERROR)
+        val fake = RecordingSlf4jLogger(threshold = Level.ERROR)
         val clockReads = AtomicInteger(0)
         val spansStarted = AtomicInteger(0)
         val countingClock =
             object : org.dexpace.sdk.core.config.Clock {
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     clockReads.incrementAndGet()
                     return 0L
                 }
@@ -223,10 +224,10 @@ class LoggingDisabledBackendTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(countingClock)
+                .install(Tracing.create(tracer))
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)
-                        .tracer(tracer)
                         .logger(ClientLogger.forTesting(fake))
                         .build(),
                 )
@@ -239,6 +240,89 @@ class LoggingDisabledBackendTest {
         assertEquals(2, spansStarted.get(), "call span and attempt span must open when tracer is configured")
         assertEquals(0, clockReads.get(), "PIPE-56: clock must not be read when no log event with duration can emit")
         assertEquals(emptyList(), fake.records)
+    }
+
+    @Test
+    fun `backend turned off between isActiveFor and execute skips wrapping, clock reads, and logging`() {
+        val delegate = RecordingSlf4jLogger(threshold = Level.INFO)
+        val checks = AtomicInteger(0)
+        // Returns true once for LoggingStage.isActiveFor, then disables INFO and WARN before execute runs.
+        val flippingLogger =
+            object : org.slf4j.Logger by delegate {
+                override fun isEnabledForLevel(level: Level): Boolean =
+                    checks.incrementAndGet() == 1 && (level == Level.INFO || level == Level.WARN)
+            }
+        val clockReads = AtomicInteger(0)
+        val countingClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun nanoTime(): Long {
+                    clockReads.incrementAndGet()
+                    return 0L
+                }
+
+                override fun now(): java.time.Instant = java.time.Instant.EPOCH
+
+                override fun sleep(duration: java.time.Duration) {}
+            }
+        val sentBody = AtomicReference<RequestBody?>()
+        val responseBody = CloseCountingResponseBody.ofText("ok")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                sentBody.set(req.body)
+                respondWith(req, responseBody)
+            }
+        val logging =
+            Logging.builder()
+                .level(HttpLogLevel.BODY_AND_HEADERS)
+                .enableReadAheadPreview(true)
+                .logger(ClientLogger.forTesting(flippingLogger))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).clock(countingClock).install(logging).build()
+        val requestBody = oneShotBody("payload")
+        val request = Request.builder().method(Method.POST).url(items).body(requestBody).build()
+
+        pipeline.send(request).use { response ->
+            assertEquals(Status.OK, response.status)
+            assertSame(responseBody, response.body, "response body must not be wrapped when backend turned off")
+        }
+
+        assertSame(requestBody, sentBody.get(), "request body must not be wrapped when backend turned off")
+        assertEquals(0, clockReads.get(), "clock must not be read when logger becomes disabled before execute")
+        assertEquals(emptyList(), delegate.records)
+        assertEquals(3, checks.get(), "expected 1 check in isActiveFor plus INFO+WARN checks in execute")
+    }
+
+    @Test
+    fun `a backend that throws when asked its level still ends every span once`() {
+        val failure = IllegalStateException("backend closed")
+        val throwingLogger =
+            object : org.slf4j.Logger by RecordingSlf4jLogger() {
+                override fun isEnabledForLevel(level: Level): Boolean = throw failure
+            }
+        val tracer = RecordingTracer()
+        val transport = FakeHttpTransport().respond { _, _ -> error("the request must not be sent") }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(tracer))
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(throwingLogger))
+                        .build(),
+                )
+                .build()
+
+        val thrown =
+            assertFailsWith<IllegalStateException> {
+                pipeline.send(Request.builder().method(Method.GET).url(items).build())
+            }
+
+        assertSame(failure, thrown)
+        assertEquals(2, tracer.spans.size, "one call span and one attempt span")
+        for (span in tracer.spans) {
+            assertEquals(1, span.endCount, "${span.name} span must end once")
+            assertSame(failure, span.endError, "${span.name} span must end with the failure")
+        }
     }
 
     private fun oneShotBody(text: String): RequestBody =

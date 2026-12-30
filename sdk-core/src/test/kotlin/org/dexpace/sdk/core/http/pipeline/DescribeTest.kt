@@ -14,12 +14,17 @@ import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualScheduler
 import java.util.concurrent.CompletableFuture
@@ -90,7 +95,7 @@ class DescribeTest {
     fun `golden text 2 - default pipeline installs Redirect and Retry`() {
         val pipeline = HttpPipeline.builder(BlockingFakeTransport()).build()
         val expectedSlots =
-            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+            "Redirect: maxHops=3, followSeeOther=false, allowSchemeDowngrade=false, " +
                 "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
                 "idempotencyHeader=Idempotency-Key)"
         val expected =
@@ -100,8 +105,8 @@ class DescribeTest {
               executor: none
               scheduler: none
               plugins:
-                - dexpace.redirect (version=none, requires=[])
-                - dexpace.retry (version=none, requires=[])
+                - dexpace.redirect (version=none, requiredPlugins=[])
+                - dexpace.retry (version=none, requiredPlugins=[])
               interceptors (hold threads): none
               slots: $expectedSlots
               trusted origins: call trust root only
@@ -117,7 +122,7 @@ class DescribeTest {
         val plantedKey = "PLANTED_DESCRIBE_SECRET_9918"
         val pipeline = buildConfiguredMismatchPipeline(plantedKey)
         val expectedSlots =
-            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+            "Redirect: maxHops=3, followSeeOther=false, allowSchemeDowngrade=false, " +
                 "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
                 "idempotencyHeader=Idempotency-Key), " +
                 "Auth: authenticators=[ApiKeyAuthenticator(scheme=apiKey, header=X-Api-Key)], defaultSecurity=none"
@@ -128,12 +133,12 @@ class DescribeTest {
               executor: configured
               scheduler: configured
               plugins:
-                - dexpace.redirect (version=none, requires=[])
-                - dexpace.retry (version=none, requires=[])
-                - dexpace.idempotency (version=none, requires=[])
-                - dexpace.auth (version=none, requires=[])
-                - acme.metrics (version=2.0.0, requires=[acme.trace])
-                - acme.trace (version=1.2.0, requires=[])
+                - dexpace.redirect (version=none, requiredPlugins=[])
+                - dexpace.retry (version=none, requiredPlugins=[])
+                - dexpace.idempotency (version=none, requiredPlugins=[])
+                - dexpace.auth (version=none, requiredPlugins=[])
+                - acme.metrics (version=2.0.0, requiredPlugins=[acme.trace])
+                - acme.trace (version=1.2.0, requiredPlugins=[])
               CALL.intercept:
                 - acme.metrics (entry order)
               CALL.onRequest:
@@ -202,8 +207,8 @@ class DescribeTest {
               executor: none
               scheduler: none
               plugins:
-                - acme.alpha (version=2.0.0, requires=[])
-                - acme.gamma (version=none, requires=[])
+                - acme.alpha (version=2.0.0, requiredPlugins=[])
+                - acme.gamma (version=none, requiredPlugins=[])
               CALL.onRequest:
                 - acme.alpha (entry order)
                 - acme.gamma (entry order)
@@ -223,21 +228,21 @@ class DescribeTest {
     fun `idempotency header mismatch warning is absent when headers match case-insensitively or Retry is removed`() {
         val matchingCase =
             HttpPipeline.builder(BlockingFakeTransport())
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("idempotency-key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("idempotency-key")).build())
                 .build()
         assertFalse(matchingCase.describe().contains("warnings:"), "case-only difference must not warn")
 
         val matchingCustom =
             HttpPipeline.builder(BlockingFakeTransport())
-                .install(Retry.builder().idempotencyHeader(HttpHeaderName.fromString("X-Idem")).build())
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("x-idem")).build())
+                .install(Retry.builder().idempotencyHeader(HttpHeaderName.of("X-Idem")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("x-idem")).build())
                 .build()
         assertFalse(matchingCustom.describe().contains("warnings:"), "matching custom headers must not warn")
 
         val noRetry =
             HttpPipeline.builder(BlockingFakeTransport())
                 .remove(Retry.ID)
-                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("X-Custom-Key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.of("X-Custom-Key")).build())
                 .build()
         assertFalse(noRetry.describe().contains("warnings:"), "absent Retry must not emit mismatch warning")
     }
@@ -250,10 +255,10 @@ class DescribeTest {
             "Expected non-blocking transport line:\n${nonBlocking.describe()}",
         )
 
-        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build()
+        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(nonBlocking = true)).build()
         assertTrue(
             fakeNonBlocking.describe().contains("transport: FakeHttpTransport (non-blocking)"),
-            "Expected FakeHttpTransport(asyncMode = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
+            "Expected FakeHttpTransport(nonBlocking = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
         )
 
         val fakeBlocking = HttpPipeline.builder(FakeHttpTransport()).build()
@@ -284,7 +289,7 @@ class DescribeTest {
             object : HttpPlugin {
                 override val id: String = "acme.metrics"
                 override val version: String = "2.0.0"
-                override val requires: Set<String> = setOf("acme.trace")
+                override val requiredPlugins: Set<String> = setOf("acme.trace")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     builder.intercept(Position.CALL) { req, chain -> chain.proceed(req) }
@@ -294,8 +299,8 @@ class DescribeTest {
             }
         val apiKeyAuth =
             Auth.builder()
-                .authenticator(
-                    ApiKeyAuthenticator.header("apiKey", HttpHeaderName.fromString("X-Api-Key"), plantedKey),
+                .addAuthenticator(
+                    ApiKeyAuthenticator.header("apiKey", HttpHeaderName.of("X-Api-Key"), plantedKey),
                 )
                 .build()
         return HttpPipeline.builder(BlockingFakeTransport())
@@ -328,9 +333,52 @@ class DescribeTest {
         val transport = HttpTransport { _, _ -> error("not called") }
         assertTrue(transport.javaClass.name.contains("\$\$Lambda"), transport.javaClass.name)
 
-        val described = HttpPipeline.builder(transport).build().describe()
+        val builder = HttpPipeline.builder(transport)
+        val pipeline = builder.build()
 
-        val line = described.lines().first { it.trimStart().startsWith("transport:") }
+        val line = pipeline.describe().lines().first { it.trimStart().startsWith("transport:") }
         assertEquals("  transport: DescribeTest lambda (blocking)", line)
+        assertEquals("HttpPipeline(transport=DescribeTest lambda)", pipeline.toString())
+        assertEquals("HttpPipeline.Builder(transport=DescribeTest lambda)", builder.toString())
+    }
+
+    @Test
+    fun `Tracing slot appears before Logging in describe and uses deterministic configured marker`() {
+        class LocalNamedTracer : Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): Span = Span.NOOP
+        }
+        val namedTracer = LocalNamedTracer()
+        val anonTracer =
+            object : Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): Span = Span.NOOP
+            }
+
+        assertEquals("Tracing.Builder(tracer=none)", Tracing.builder().toString())
+        assertEquals("Tracing.Builder(tracer=configured)", Tracing.builder().tracer(namedTracer).toString())
+        assertEquals("Tracing.Builder(tracer=configured)", Tracing.builder().tracer(anonTracer).toString())
+        assertEquals("Tracing(tracer=configured)", Tracing.create(namedTracer).toString())
+        assertEquals("Tracing(tracer=configured)", Tracing.create(anonTracer).toString())
+
+        for (tracer in listOf(namedTracer, anonTracer)) {
+            val described =
+                HttpPipeline.builder(BlockingFakeTransport())
+                    .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+                    .install(Tracing.create(tracer))
+                    .build()
+                    .describe()
+            val slotsLine = described.lines().first { it.trimStart().startsWith("slots:") }
+            val tracingIdx = slotsLine.indexOf("Tracing: tracer=configured")
+            val loggingIdx = slotsLine.indexOf("Logging: level=HEADERS")
+            assertTrue(tracingIdx >= 0, "expected Tracing slot in:\n$described")
+            assertTrue(loggingIdx >= 0, "expected Logging slot in:\n$described")
+            assertTrue(tracingIdx < loggingIdx, "Tracing must appear before Logging in:\n$slotsLine")
+            assertFalse(described.contains("\$\$Lambda"), "describe() must not leak lambda class suffix:\n$described")
+        }
     }
 }

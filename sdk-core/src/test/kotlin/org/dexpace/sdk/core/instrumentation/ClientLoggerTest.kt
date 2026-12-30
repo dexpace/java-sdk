@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.event.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 class ClientLoggerTest {
     @Test
     fun `atError returns enabled event when ERROR is enabled and NOOP otherwise`() {
-        val fake = FakeSlf4jLogger(threshold = Level.ERROR)
+        val fake = RecordingSlf4jLogger(threshold = Level.ERROR)
         val logger = ClientLogger.forTesting(fake)
         assertNotSame(LoggingEvent.NOOP, logger.atError())
 
@@ -29,18 +29,18 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `atWarning returns enabled event when WARN is enabled and NOOP otherwise`() {
-        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+    fun `atWarn returns enabled event when WARN is enabled and NOOP otherwise`() {
+        val fake = RecordingSlf4jLogger(threshold = Level.WARN)
         val logger = ClientLogger.forTesting(fake)
-        assertNotSame(LoggingEvent.NOOP, logger.atWarning())
+        assertNotSame(LoggingEvent.NOOP, logger.atWarn())
 
         fake.setThreshold(Level.ERROR)
-        assertSame(LoggingEvent.NOOP, logger.atWarning())
+        assertSame(LoggingEvent.NOOP, logger.atWarn())
     }
 
     @Test
     fun `atInfo returns enabled event when INFO is enabled and NOOP otherwise`() {
-        val fake = FakeSlf4jLogger(threshold = Level.INFO)
+        val fake = RecordingSlf4jLogger(threshold = Level.INFO)
         val logger = ClientLogger.forTesting(fake)
         assertNotSame(LoggingEvent.NOOP, logger.atInfo())
 
@@ -49,27 +49,27 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `atVerbose returns enabled event when DEBUG is enabled and NOOP otherwise`() {
-        val fake = FakeSlf4jLogger(threshold = Level.DEBUG)
+    fun `atDebug returns enabled event when DEBUG is enabled and NOOP otherwise`() {
+        val fake = RecordingSlf4jLogger(threshold = Level.DEBUG)
         val logger = ClientLogger.forTesting(fake)
-        assertNotSame(LoggingEvent.NOOP, logger.atVerbose())
+        assertNotSame(LoggingEvent.NOOP, logger.atDebug())
 
         fake.setThreshold(Level.INFO)
-        assertSame(LoggingEvent.NOOP, logger.atVerbose())
+        assertSame(LoggingEvent.NOOP, logger.atDebug())
     }
 
     @Test
-    fun `canLog reflects underlying SLF4J threshold for each level`() {
-        val fake = FakeSlf4jLogger(threshold = Level.INFO)
+    fun `isEnabled reflects underlying SLF4J threshold for each level`() {
+        val fake = RecordingSlf4jLogger(threshold = Level.INFO)
         val logger = ClientLogger.forTesting(fake)
 
-        assertTrue(logger.canLog(LogLevel.ERROR))
-        assertTrue(logger.canLog(LogLevel.WARNING))
-        assertTrue(logger.canLog(LogLevel.INFO))
-        assertFalse(logger.canLog(LogLevel.VERBOSE))
+        assertTrue(logger.isEnabled(LogLevel.ERROR))
+        assertTrue(logger.isEnabled(LogLevel.WARN))
+        assertTrue(logger.isEnabled(LogLevel.INFO))
+        assertFalse(logger.isEnabled(LogLevel.DEBUG))
 
         fake.setThreshold(Level.DEBUG)
-        assertTrue(logger.canLog(LogLevel.VERBOSE))
+        assertTrue(logger.isEnabled(LogLevel.DEBUG))
     }
 
     @Test
@@ -101,7 +101,7 @@ class ClientLoggerTest {
 
     @Test
     fun `globalContext flows into every event`() {
-        val fake = FakeSlf4jLogger(threshold = Level.DEBUG)
+        val fake = RecordingSlf4jLogger(threshold = Level.DEBUG)
         val logger =
             ClientLogger.forTesting(
                 fake,
@@ -109,7 +109,7 @@ class ClientLoggerTest {
             )
 
         logger.atInfo().log("hello")
-        logger.atVerbose().log("world")
+        logger.atDebug().log("world")
 
         assertEquals(2, fake.records.size)
         for (rec in fake.records) {
@@ -120,14 +120,14 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `VERBOSE maps to SLF4J DEBUG`() {
-        val fake = FakeSlf4jLogger(threshold = Level.TRACE)
+    fun `DEBUG maps to SLF4J DEBUG`() {
+        val fake = RecordingSlf4jLogger(threshold = Level.TRACE)
         val logger = ClientLogger.forTesting(fake)
 
         logger.atError().log("e")
-        logger.atWarning().log("w")
+        logger.atWarn().log("w")
         logger.atInfo().log("i")
-        logger.atVerbose().log("v")
+        logger.atDebug().log("v")
 
         assertEquals(
             listOf(Level.ERROR, Level.WARN, Level.INFO, Level.DEBUG),

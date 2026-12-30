@@ -71,12 +71,12 @@ public class DigestChallengeHandler
          */
         private val nonceCounters = ConcurrentHashMap<String, AtomicLong>()
 
-        override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean = pickChallenge(challenges) != null
+        override fun canHandle(challenges: List<AuthChallenge>): Boolean = pickChallenge(challenges) != null
 
         override fun handleChallenges(
             method: Method,
             uri: URI,
-            challenges: List<AuthenticateChallenge>,
+            challenges: List<AuthChallenge>,
             isProxy: Boolean,
         ): AuthorizationHeader? {
             val (challenge, algorithm) = pickChallenge(challenges) ?: return null
@@ -99,9 +99,7 @@ public class DigestChallengeHandler
          * the [preferredAlgorithms] priority ordering — independent of the order challenges
          * arrived in — so SHA-256 wins over MD5 even when MD5 appears first in the header.
          */
-        private fun pickChallenge(
-            challenges: List<AuthenticateChallenge>,
-        ): Pair<AuthenticateChallenge, DigestAlgorithm>? {
+        private fun pickChallenge(challenges: List<AuthChallenge>): Pair<AuthChallenge, DigestAlgorithm>? {
             // Find all challenges that match Digest with a satisfiable qop/realm/nonce
             // — we'll filter by algorithm preference below.
             val candidates = challenges.mapNotNull(::toCandidate)
@@ -118,7 +116,7 @@ public class DigestChallengeHandler
          * a supported `qop`. Its algorithm is then resolved — an absent `algorithm` parameter
          * defaults to MD5 (RFC 7616 §3.3), and an unsupported one is declined.
          */
-        private fun toCandidate(challenge: AuthenticateChallenge): Pair<AuthenticateChallenge, DigestAlgorithm>? {
+        private fun toCandidate(challenge: AuthChallenge): Pair<AuthChallenge, DigestAlgorithm>? {
             val isInvalidChallenge =
                 !challenge.scheme.equals("Digest", ignoreCase = true) ||
                     challenge.parameters["realm"] == null ||
@@ -131,7 +129,7 @@ public class DigestChallengeHandler
 
             val algorithmName = challenge.parameters["algorithm"] ?: return challenge to DigestAlgorithm.MD5
 
-            return DigestAlgorithm.fromString(algorithmName)?.let {
+            return DigestAlgorithm.parse(algorithmName)?.let {
                 challenge to it
             }
         }
@@ -144,7 +142,7 @@ public class DigestChallengeHandler
         private fun buildAuthorization(
             method: Method,
             uri: URI,
-            challenge: AuthenticateChallenge,
+            challenge: AuthChallenge,
             algorithm: DigestAlgorithm,
         ): String {
             val realm = challenge.parameters["realm"] ?: error("Digest challenge missing realm")
@@ -157,7 +155,7 @@ public class DigestChallengeHandler
             val charset = resolveCharset(challenge.parameters["charset"])
 
             val ha1 = computeHa1(algorithm, realm, nonce, cnonce, charset)
-            val ha2 = computeHa2(algorithm, method.method, uriValue, charset)
+            val ha2 = computeHa2(algorithm, method.token, uriValue, charset)
             val response =
                 if (qop != null) {
                     // RFC 7616 §3.4.1 — qop variant
@@ -184,7 +182,7 @@ public class DigestChallengeHandler
                 }
                 append(", ")
                 appendQuoted("response", response)
-                append(", algorithm=").append(algorithm.headerName)
+                append(", algorithm=").append(algorithm.wireName)
                 if (opaque != null) {
                     append(", ")
                     appendQuoted("opaque", opaque)
@@ -201,7 +199,7 @@ public class DigestChallengeHandler
             charset: Charset,
         ): String {
             val base = hash(algorithm, "$username:$realm:$password", charset)
-            return if (algorithm.sessionVariant) hash(algorithm, "$base:$nonce:$cnonce", charset) else base
+            return if (algorithm.isSessionVariant) hash(algorithm, "$base:$nonce:$cnonce", charset) else base
         }
 
         /** HA2 = H(method:uri) for qop=auth (RFC 7616 §3.4.3). */
@@ -229,10 +227,10 @@ public class DigestChallengeHandler
         ): String {
             val md =
                 try {
-                    MessageDigest.getInstance(algorithm.javaName)
+                    MessageDigest.getInstance(algorithm.jcaAlgorithm)
                 } catch (e: NoSuchAlgorithmException) {
                     throw IllegalStateException(
-                        "Digest algorithm '${algorithm.javaName}' is not available on this JVM",
+                        "Digest algorithm '${algorithm.jcaAlgorithm}' is not available on this JVM",
                         e,
                     )
                 }

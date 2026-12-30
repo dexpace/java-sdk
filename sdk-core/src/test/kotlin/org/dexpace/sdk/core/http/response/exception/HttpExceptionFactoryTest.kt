@@ -15,10 +15,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -50,7 +50,7 @@ class HttpExceptionFactoryTest {
             assertEquals(
                 expectedClass,
                 ex.javaClass,
-                "factory must dispatch status ${status.code} (${status.statusName}) to ${expectedClass.simpleName}",
+                "factory must dispatch status ${status.code} (${status.name}) to ${expectedClass.simpleName}",
             )
             assertEquals(expectedRetryable, ex.isRetryable, "${status.code} retryable flag mismatch")
             assertEquals(status, ex.status)
@@ -73,31 +73,31 @@ class HttpExceptionFactoryTest {
     }
 
     @Test
-    fun `unknown 5xx status maps to ServerErrorException with RetryUtils-derived retryable`() {
+    fun `unknown 5xx status maps to ServerErrorException with RetryClassifier-derived retryable`() {
         // 501 and 505 dispatch to the 5xx fallback, but their baked retryable flag must mirror
-        // RetryUtils (which excludes 501/505) — NOT the old blanket "5xx is retryable" rule.
+        // RetryClassifier (which excludes 501/505) — NOT the old blanket "5xx is retryable" rule.
         val notImpl = HttpExceptionFactory.fromResponse(response(Status.NOT_IMPLEMENTED))
         assertTrue(notImpl is ServerErrorException, "501 should be ServerErrorException")
-        assertEquals(false, notImpl.isRetryable, "501 must not be retryable (RetryUtils excludes it)")
-        assertEquals(RetryUtils.isRetryable(Status.NOT_IMPLEMENTED.code), notImpl.isRetryable)
+        assertEquals(false, notImpl.isRetryable, "501 must not be retryable (RetryClassifier excludes it)")
+        assertEquals(RetryClassifier.isRetryable(Status.NOT_IMPLEMENTED.code), notImpl.isRetryable)
 
         val versionBad = HttpExceptionFactory.fromResponse(response(Status.HTTP_VERSION_NOT_SUPPORTED))
         assertTrue(versionBad is ServerErrorException, "505 should be ServerErrorException")
-        assertEquals(false, versionBad.isRetryable, "505 must not be retryable (RetryUtils excludes it)")
-        assertEquals(RetryUtils.isRetryable(Status.HTTP_VERSION_NOT_SUPPORTED.code), versionBad.isRetryable)
+        assertEquals(false, versionBad.isRetryable, "505 must not be retryable (RetryClassifier excludes it)")
+        assertEquals(RetryClassifier.isRetryable(Status.HTTP_VERSION_NOT_SUPPORTED.code), versionBad.isRetryable)
     }
 
     @Test
     fun `408 maps to RequestTimeoutException and is retryable`() {
         val ex = HttpExceptionFactory.fromResponse(response(Status.REQUEST_TIMEOUT))
         assertTrue(ex is RequestTimeoutException, "408 should map to RequestTimeoutException, not the 4xx fallback")
-        assertEquals(true, ex.isRetryable, "408 must be retryable per RetryUtils")
-        assertEquals(RetryUtils.isRetryable(Status.REQUEST_TIMEOUT.code), ex.isRetryable)
+        assertEquals(true, ex.isRetryable, "408 must be retryable per RetryClassifier")
+        assertEquals(RetryClassifier.isRetryable(Status.REQUEST_TIMEOUT.code), ex.isRetryable)
         assertEquals(Status.REQUEST_TIMEOUT, ex.status)
     }
 
     @Test
-    fun `baked retryable flag equals RetryUtils for a representative status sweep`() {
+    fun `baked retryable flag equals RetryClassifier for a representative status sweep`() {
         // The whole point of the unification: the flag the exception carries must never
         // disagree with the live policy for any status the factory can produce.
         val sweep =
@@ -130,9 +130,9 @@ class HttpExceptionFactoryTest {
         for (status in sweep) {
             val ex = HttpExceptionFactory.fromResponse(response(status))
             assertEquals(
-                RetryUtils.isRetryable(status.code),
+                RetryClassifier.isRetryable(status.code),
                 ex.isRetryable,
-                "baked retryable for ${status.code} (${status.statusName}) must equal RetryUtils.isRetryable",
+                "baked retryable for ${status.code} (${status.name}) must equal RetryClassifier.isRetryable",
             )
         }
     }
@@ -156,7 +156,7 @@ class HttpExceptionFactoryTest {
         }
     }
 
-    // ---- 4. Retryable flag per subclass -------------------------------------------------
+    // ---- 4. RetryClassifiable flag per subclass -------------------------------------------------
 
     @Test
     fun `retryable flag matches the canonical retryable status set`() {
@@ -182,7 +182,7 @@ class HttpExceptionFactoryTest {
         assertEquals(true, GatewayTimeoutException(response(Status.GATEWAY_TIMEOUT)).isRetryable)
 
         // 501 routes through the 5xx fallback but is NOT retryable — the baked flag now
-        // mirrors RetryUtils instead of the old blanket 5xx rule.
+        // mirrors RetryClassifier instead of the old blanket 5xx rule.
         assertEquals(false, ServerErrorException(response(Status.NOT_IMPLEMENTED)).isRetryable)
         assertEquals(false, ServerErrorException(response(Status.HTTP_VERSION_NOT_SUPPORTED)).isRetryable)
     }
@@ -193,74 +193,74 @@ class HttpExceptionFactoryTest {
         assertEquals(true, ex.isRetryable)
     }
 
-    // ---- 4b. Retryable interface + error-body value slot --------------------------------
+    // ---- 4b. RetryClassifiable interface + error-body payload slot --------------------------------
 
     @Test
-    fun `HttpException and NetworkException both implement Retryable`() {
+    fun `HttpException and NetworkException both implement RetryClassifiable`() {
         val http: Throwable = HttpExceptionFactory.fromResponse(response(Status.SERVICE_UNAVAILABLE))
         val net: Throwable = NetworkException("connect failed")
-        // Both surface their retry classification through the shared Retryable seam, so the
+        // Both surface their retry classification through the shared RetryClassifiable seam, so the
         // retry classifier can key off the interface instead of matching concrete types.
-        assertTrue(Retryable::class.java.isInstance(http), "HttpException must implement Retryable")
-        assertTrue(Retryable::class.java.isInstance(net), "NetworkException must implement Retryable")
-        assertEquals(true, (http as Retryable).isRetryable)
-        assertEquals(true, (net as Retryable).isRetryable)
+        assertTrue(RetryClassifiable::class.java.isInstance(http), "HttpException must implement RetryClassifiable")
+        assertTrue(RetryClassifiable::class.java.isInstance(net), "NetworkException must implement RetryClassifiable")
+        assertEquals(true, (http as RetryClassifiable).isRetryable)
+        assertEquals(true, (net as RetryClassifiable).isRetryable)
     }
 
     @Test
-    fun `factory-produced exception carries a null value slot by default`() {
+    fun `factory-produced exception carries a null payload slot by default`() {
         // The deserialized error-body slot exists for the generated layer to populate; the
         // factory leaves it null because sdk-core does not parse bodies.
         val ex = HttpExceptionFactory.fromResponse(response(Status.BAD_REQUEST))
-        assertNull(ex.value, "value slot must default to null")
+        assertNull(ex.payload, "payload slot must default to null")
     }
 
     @Test
-    fun `value slot round-trips a deserialized error payload`() {
+    fun `payload slot round-trips a deserialized error body`() {
         val payload = mapOf("code" to "rate_limited", "message" to "slow down")
         val ex =
             object : HttpException(
                 status = Status.TOO_MANY_REQUESTS,
                 headers = Headers.Builder().build(),
                 body = null,
-                value = payload,
+                payload = payload,
             ) {}
-        assertSame(payload, ex.value, "value must be carried through as the same instance")
+        assertSame(payload, ex.payload, "value must be carried through as the same instance")
         assertEquals(true, ex.isRetryable, "429 is retryable")
     }
 
-    // ---- 5. bodySnapshot() behavior -----------------------------------------------------
+    // ---- 5. peekBody() behavior -----------------------------------------------------
 
     @Test
-    fun `bodySnapshot returns null when body is null`() {
+    fun `peekBody returns null when body is null`() {
         val ex = HttpExceptionFactory.fromResponse(response(Status.BAD_REQUEST, body = null))
-        assertNull(ex.bodySnapshot(), "snapshot must be null when body is null")
+        assertNull(ex.peekBody(), "snapshot must be null when body is null")
     }
 
     @Test
-    fun `bodySnapshot returns up to maxBytes without consuming the body`() {
+    fun `peekBody returns up to maxBytes without consuming the body`() {
         val payload = "{\"error\":\"rate-limited\"}"
         val payloadBytes = payload.toByteArray(Charsets.UTF_8)
         val readCount = AtomicInteger(0)
         val body = countingBody(payloadBytes, readCount)
         val ex = HttpExceptionFactory.fromResponse(response(Status.TOO_MANY_REQUESTS, body = body))
 
-        val snapshot = ex.bodySnapshot()
+        val snapshot = ex.peekBody()
         assertNotNull(snapshot)
         assertContentEquals(payloadBytes, snapshot)
 
         // The primary source must still hold every byte — the snapshot used peek().
         val primary = body.source().readByteArray()
-        assertContentEquals(payloadBytes, primary, "body source must still be intact after bodySnapshot()")
+        assertContentEquals(payloadBytes, primary, "body source must still be intact after peekBody()")
     }
 
     @Test
-    fun `bodySnapshot caps at maxBytes when body is longer`() {
+    fun `peekBody caps at maxBytes when body is longer`() {
         val payload = ByteArray(8192) { it.toByte() }
         val body = countingBody(payload, AtomicInteger(0))
         val ex = HttpExceptionFactory.fromResponse(response(Status.INTERNAL_SERVER_ERROR, body = body))
 
-        val capped = ex.bodySnapshot(maxBytes = 32)
+        val capped = ex.peekBody(maxBytes = 32)
         assertNotNull(capped)
         assertEquals(32, capped.size)
         assertContentEquals(payload.copyOfRange(0, 32), capped)
@@ -272,19 +272,19 @@ class HttpExceptionFactoryTest {
     }
 
     @Test
-    fun `bodySnapshot returns empty array for zero cap`() {
+    fun `peekBody returns empty array for zero cap`() {
         val body = countingBody("hello".toByteArray(), AtomicInteger(0))
         val ex = HttpExceptionFactory.fromResponse(response(Status.BAD_REQUEST, body = body))
-        val empty = ex.bodySnapshot(maxBytes = 0)
+        val empty = ex.peekBody(maxBytes = 0)
         assertNotNull(empty)
         assertEquals(0, empty.size)
     }
 
     @Test
-    fun `bodySnapshot rejects negative maxBytes`() {
+    fun `peekBody rejects negative maxBytes`() {
         val body = countingBody("x".toByteArray(), AtomicInteger(0))
         val ex = HttpExceptionFactory.fromResponse(response(Status.BAD_REQUEST, body = body))
-        assertFailsWith<IllegalArgumentException> { ex.bodySnapshot(maxBytes = -1) }
+        assertFailsWith<IllegalArgumentException> { ex.peekBody(maxBytes = -1) }
     }
 
     // ---- 6. Header / status passthrough -------------------------------------------------
@@ -404,6 +404,39 @@ class HttpExceptionFactoryTest {
         val expectedClass: Class<out HttpException>,
         val expectedRetryable: Boolean,
     )
+
+    @Test
+    fun `all HttpException subclasses accept named payload parameter`() {
+        val r400 = response(Status.BAD_REQUEST)
+        val r500 = response(Status.INTERNAL_SERVER_ERROR)
+        val samples: List<HttpException> =
+            listOf(
+                BadRequestException(r400, payload = "bad"),
+                UnauthorizedException(response(Status.UNAUTHORIZED), payload = "unauth"),
+                ForbiddenException(response(Status.FORBIDDEN), payload = "forbid"),
+                NotFoundException(response(Status.NOT_FOUND), payload = "missing"),
+                MethodNotAllowedException(response(Status.METHOD_NOT_ALLOWED), payload = "method"),
+                RequestTimeoutException(response(Status.REQUEST_TIMEOUT), payload = "timeout"),
+                ConflictException(response(Status.CONFLICT), payload = "conflict"),
+                GoneException(response(Status.GONE), payload = "gone"),
+                PayloadTooLargeException(response(Status.PAYLOAD_TOO_LARGE), payload = "large"),
+                UnsupportedMediaTypeException(response(Status.UNSUPPORTED_MEDIA_TYPE), payload = "media"),
+                UnprocessableEntityException(response(Status.UNPROCESSABLE_ENTITY), payload = "entity"),
+                TooManyRequestsException(response(Status.TOO_MANY_REQUESTS), payload = "rate"),
+                ClientErrorException(response(Status.IM_A_TEAPOT), payload = "client"),
+                InternalServerErrorException(r500, payload = "ise"),
+                BadGatewayException(response(Status.BAD_GATEWAY), payload = "gw"),
+                ServiceUnavailableException(response(Status.SERVICE_UNAVAILABLE), payload = "unavail"),
+                GatewayTimeoutException(response(Status.GATEWAY_TIMEOUT), payload = "gwto"),
+                ServerErrorException(response(Status.NOT_IMPLEMENTED), payload = "server"),
+            )
+        assertEquals(18, samples.size)
+        for (ex in samples) {
+            assertNotNull(ex.payload, "${ex.javaClass.simpleName}.payload must carry named payload argument")
+        }
+        assertEquals("bad", samples.first().payload)
+        assertEquals("server", samples.last().payload)
+    }
 
     private val canonicalStatusCases: List<DispatchCase> =
         listOf(

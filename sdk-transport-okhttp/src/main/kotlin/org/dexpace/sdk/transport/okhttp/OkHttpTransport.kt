@@ -12,6 +12,7 @@ import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okio.AsyncTimeout
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
@@ -21,9 +22,9 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
-import org.dexpace.sdk.core.internal.UrlParts
-import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.internal.toPositiveMillis
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
@@ -37,7 +38,6 @@ import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call as OkCall
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * OkHttp 5.x implementation of [HttpTransport].
@@ -45,7 +45,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * Implements blocking [execute] only; [HttpTransport.executeAsync] stays `null` because OkHttp's
  * dispatcher imposes a per-host concurrency cap and spins up a second thread per call. For each
  * attempt, [execute] checks [TransportFailures.checkBeforeSend], registers `okCall.cancel()` on
- * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remaining] is
+ * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remainingTime] is
  * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
  * timeout.
  *
@@ -54,7 +54,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * (where the pipeline's check closes the response) or when a timeout or cross-thread `onAbort`
  * cancels the call. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
  * [InterruptedException] with the interrupt flag cleared; this transport catches it and throws
- * [TransportFailures.interrupted], restoring the flag.
+ * [TransportFailures.classifyInterrupted], restoring the flag.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [OkHttpClient]. [close] is a no-op because the
@@ -85,7 +85,7 @@ public class OkHttpTransport private constructor(
 
     /**
      * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
-     * [Call.remaining] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
+     * [Call.remainingTime] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
      * keep OkHttp's read timeout (SD-30).
      */
     @Throws(IOException::class)
@@ -107,7 +107,7 @@ public class OkHttpTransport private constructor(
             } catch (e: IOException) {
                 exited = true
                 timedOut = exitWatchdog(watchdog)
-                if (!okCall.isCanceled() && isBrokenConnection(e)) {
+                if (!okCall.isCanceled() && isStaleOrResetConnection(e)) {
                     // OkHttp checks no pooled connection before a GET, and a server closes its idle ones together,
                     // so each retry would otherwise pick the next dead one.
                     client.connectionPool.evictAll()
@@ -118,7 +118,7 @@ public class OkHttpTransport private constructor(
                 // cleared when interrupted before/during connect (#564).
                 exited = true
                 exitWatchdog(watchdog)
-                throw TransportFailures.interrupted(e, call)
+                throw TransportFailures.classifyInterrupted(e, call)
             } finally {
                 if (!exited) {
                     timedOut = exitWatchdog(watchdog)
@@ -144,16 +144,16 @@ public class OkHttpTransport private constructor(
      * cannot misread path or authority text as another host or userinfo.
      */
     override fun canSend(url: URL): Boolean =
-        !UrlParts.hasMalformedAuthorityOrPath(url) && url.toExternalForm().toHttpUrlOrNull() != null
+        !UrlSyntax.hasMalformedAuthorityOrPath(url) && url.toExternalForm().toHttpUrlOrNull() != null
 
     private fun armHeaderWatchdog(
         okCall: OkCall,
         call: Call,
     ): HeaderTimeout? {
-        val remaining = call.remaining() ?: return null
+        val remaining = call.remainingTime() ?: return null
         return HeaderTimeout(okCall).apply {
             // Okio's AsyncTimeout reads 0 as "no timeout" and rejects a negative one (SD-30).
-            timeout(ceilMillisAtLeastOne(remaining), TimeUnit.MILLISECONDS)
+            timeout(toPositiveMillis(remaining), TimeUnit.MILLISECONDS)
             enter()
         }
     }
@@ -183,7 +183,7 @@ public class OkHttpTransport private constructor(
      * does: an end of stream, or a reset or a broken pipe, for which the JDK throws [SocketException] itself.
      * A timeout, an unknown host, a refused connection (a subclass) and a bad certificate do not say so.
      */
-    private fun isBrokenConnection(error: IOException): Boolean =
+    private fun isStaleOrResetConnection(error: IOException): Boolean =
         error !is InterruptedIOException &&
             generateSequence<Throwable>(error) { it.cause }
                 .any { it is EOFException || it.javaClass == SocketException::class.java }
@@ -236,7 +236,7 @@ public class OkHttpTransport private constructor(
         try {
             client.dispatcher.executorService.shutdown()
         } catch (e: SecurityException) {
-            log.atWarning()
+            log.atWarn()
                 .event("okhttp.close.dispatcher.shutdown.denied")
                 .cause(e)
                 .log("OkHttp dispatcher executor refused shutdown")
@@ -246,7 +246,7 @@ public class OkHttpTransport private constructor(
         } catch (e: RuntimeException) {
             // evictAll iterates the pool under lock; any unexpected runtime failure must
             // not leak out of close() and prevent the cache.close() below.
-            log.atWarning()
+            log.atWarn()
                 .event("okhttp.close.connection-pool.evict.failed")
                 .cause(e)
                 .log("OkHttp connection-pool eviction failed")
@@ -254,7 +254,7 @@ public class OkHttpTransport private constructor(
         try {
             client.cache?.close()
         } catch (e: IOException) {
-            log.atWarning()
+            log.atWarn()
                 .event("okhttp.close.cache.close.failed")
                 .cause(e)
                 .log("OkHttp response cache close failed")
@@ -326,13 +326,13 @@ public class OkHttpTransport private constructor(
          * to no origin.)
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
-         *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
+         *   encode and therefore drops. Defaults to [DroppedHeaderLogging.WARN_ONCE_PER_HEADER].
          */
         @JvmStatic
         @JvmOverloads
         public fun create(
             client: OkHttpClient,
-            droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+            droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
         ): OkHttpTransport {
             val derived = client.newBuilder().disableNativeFollowUps().build()
             return OkHttpTransport(derived, owned = false, droppedHeaderLogging = droppedHeaderLogging)
@@ -389,29 +389,29 @@ public class OkHttpTransport private constructor(
         private var writeTimeout: Duration? = null
         private var callTimeout: Duration? = null
         private var proxy: ProxyOptions? = null
-        private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
+        private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER
 
         /** Sets the connect timeout (TCP handshake + TLS handshake). */
-        public fun connectTimeout(d: Duration): Builder = apply { connectTimeout = d }
+        public fun connectTimeout(timeout: Duration): Builder = apply { connectTimeout = timeout }
 
         /**
          * Sets the socket read timeout (longest gap between bytes arriving). Defaults to OkHttp's
          * 10 s idle read timeout; `Duration.ZERO` disables the read timeout for quiet streams.
          */
-        public fun readTimeout(d: Duration): Builder = apply { readTimeout = d }
+        public fun readTimeout(timeout: Duration): Builder = apply { readTimeout = timeout }
 
         /** Sets the socket write timeout (longest gap between bytes being acknowledged). */
-        public fun writeTimeout(d: Duration): Builder = apply { writeTimeout = d }
+        public fun writeTimeout(timeout: Duration): Builder = apply { writeTimeout = timeout }
 
         /**
          * Sets OkHttp's call timeout (connect + write + read + handshake), which bounds one attempt
          * of an SDK call, as each attempt is one OkHttp call. OkHttp-specific. To bound a whole SDK
          * call, its retries and redirects included, use `RequestOptions.timeout`.
          */
-        public fun callTimeout(d: Duration): Builder = apply { callTimeout = d }
+        public fun callTimeout(timeout: Duration): Builder = apply { callTimeout = timeout }
 
         /** Configures the proxy. Pass `null` to clear a previously-set proxy. */
-        public fun proxy(p: ProxyOptions?): Builder = apply { proxy = p }
+        public fun proxy(proxy: ProxyOptions?): Builder = apply { this.proxy = proxy }
 
         /**
          * Reads proxy settings from the process-wide environment via [ProxyOptions.fromEnvironment]
@@ -426,8 +426,8 @@ public class OkHttpTransport private constructor(
 
         /**
          * How the transport logs a model-valid header OkHttp cannot encode and therefore drops
-         * (e.g. a name with an interior space). Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER]
-         * — one `WARN` the first time each such header is seen, the rest at verbose.
+         * (e.g. a name with an interior space). Defaults to [DroppedHeaderLogging.WARN_ONCE_PER_HEADER]
+         * — one `WARN` the first time each such header is seen, the rest at DEBUG.
          */
         public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 
@@ -480,7 +480,7 @@ public class OkHttpTransport private constructor(
             options: ProxyOptions,
         ) {
             if (options.challengeHandler != null) {
-                log.atWarning()
+                log.atWarn()
                     .event("proxy.auth.challenge_handler.unsupported")
                     .log(
                         "The OkHttp transport does not honour ProxyOptions.challengeHandler; it is " +

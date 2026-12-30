@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import java.net.URL
 import java.time.Duration
 import kotlin.test.Test
@@ -26,8 +26,8 @@ class RequestOptionsConfigurationTest {
         props: Map<String, String> = emptyMap(),
     ): Configuration =
         Configuration.builder()
-            .envSource { env[it] }
-            .propsSource { props[it] }
+            .environmentSource { env[it] }
+            .propertySource { props[it] }
             .build()
 
     @Test
@@ -59,8 +59,8 @@ class RequestOptionsConfigurationTest {
         val cfg =
             Configuration.builder()
                 .put("ACME_TIMEOUT", "3s")
-                .envSource { name -> if (name == "ACME_ATTEMPT_TIMEOUT") "500ms" else null }
-                .propsSource { name -> if (name == "acme.max.retries") "2" else null }
+                .environmentSource { name -> if (name == "ACME_ATTEMPT_TIMEOUT") "500ms" else null }
+                .propertySource { name -> if (name == "acme.max.retries") "2" else null }
                 .build()
 
         val options =
@@ -158,12 +158,12 @@ class RequestOptionsConfigurationTest {
                 .timeoutFrom(cfg, "SDK_TIMEOUT")
                 .maxRetriesFrom(cfg, "SDK_MAX_RETRIES")
                 .build()
-        val clock = FixedClock()
+        val clock = ManualClock()
         var observedRemaining: Duration? = null
         var observedMaxRetries: Int? = null
         val transport =
             HttpTransport { req, call ->
-                observedRemaining = call.remaining()
+                observedRemaining = call.remainingTime()
                 observedMaxRetries = call.options.maxRetries
                 Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
             }

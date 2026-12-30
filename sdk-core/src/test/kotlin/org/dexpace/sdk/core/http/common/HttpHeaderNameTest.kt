@@ -20,10 +20,10 @@ import kotlin.test.assertTrue
 
 class HttpHeaderNameTest {
     @Test
-    fun `fromString returns the same interned instance regardless of casing`() {
-        val a = HttpHeaderName.fromString("Set-Cookie")
-        val b = HttpHeaderName.fromString("set-cookie")
-        val c = HttpHeaderName.fromString("SET-COOKIE")
+    fun `of returns the same interned instance regardless of casing`() {
+        val a = HttpHeaderName.of("Set-Cookie")
+        val b = HttpHeaderName.of("set-cookie")
+        val c = HttpHeaderName.of("SET-COOKIE")
 
         // All three look up the same canonical lower-case key, so they must be the
         // same instance (intern guarantee).
@@ -33,8 +33,8 @@ class HttpHeaderNameTest {
 
     @Test
     fun `equals is case-insensitive and hashCode matches for equal instances`() {
-        val a = HttpHeaderName.fromString("Content-Type")
-        val b = HttpHeaderName.fromString("content-type")
+        val a = HttpHeaderName.of("Content-Type")
+        val b = HttpHeaderName.of("content-type")
 
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode(), "hashCode must agree for equal instances")
@@ -44,8 +44,8 @@ class HttpHeaderNameTest {
     fun `toString preserves the original case of the first caller`() {
         // Use a name unlikely to clash with anything previously interned by the
         // well-known constants block.
-        val first = HttpHeaderName.fromString("X-Custom-FirstCase-Test")
-        val second = HttpHeaderName.fromString("x-custom-firstcase-test")
+        val first = HttpHeaderName.of("X-Custom-FirstCase-Test")
+        val second = HttpHeaderName.of("x-custom-firstcase-test")
 
         // The first interner wins: the case-preserving form is the one originally passed in.
         assertEquals("X-Custom-FirstCase-Test", first.toString())
@@ -57,46 +57,46 @@ class HttpHeaderNameTest {
 
     @Test
     fun `whitespace is trimmed before interning`() {
-        val trimmed = HttpHeaderName.fromString("Authorization")
-        val padded = HttpHeaderName.fromString("  Authorization  ")
-        val tabbed = HttpHeaderName.fromString("\tAuthorization\n")
+        val trimmed = HttpHeaderName.of("Authorization")
+        val padded = HttpHeaderName.of("  Authorization  ")
+        val tabbed = HttpHeaderName.of("\tAuthorization\n")
 
         assertSame(trimmed, padded, "leading/trailing spaces must be trimmed")
         assertSame(trimmed, tabbed, "other whitespace must be trimmed")
     }
 
     @Test
-    fun `caseInsensitiveName is lower-cased and caseSensitiveName preserves input`() {
-        val name = HttpHeaderName.fromString("X-Custom-Case-Preserve-A")
-        assertEquals("x-custom-case-preserve-a", name.caseInsensitiveName)
-        assertEquals("X-Custom-Case-Preserve-A", name.caseSensitiveName)
+    fun `canonicalName is lower-cased and rawName preserves input`() {
+        val name = HttpHeaderName.of("X-Custom-Case-Preserve-A")
+        assertEquals("x-custom-case-preserve-a", name.canonicalName)
+        assertEquals("X-Custom-Case-Preserve-A", name.rawName)
     }
 
     @Test
-    fun `well-known constants are identity-equal to fromString lookups`() {
-        assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.fromString("Authorization"))
-        assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.fromString("authorization"))
-        assertSame(HttpHeaderName.CONTENT_TYPE, HttpHeaderName.fromString("Content-Type"))
-        assertSame(HttpHeaderName.SET_COOKIE, HttpHeaderName.fromString("set-cookie"))
-        assertSame(HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.fromString("retry-after-ms"))
-        assertSame(HttpHeaderName.X_MS_RETRY_AFTER_MS, HttpHeaderName.fromString("X-MS-Retry-After-Ms"))
-        assertEquals("Idempotency-Key", HttpHeaderName.IDEMPOTENCY_KEY.caseSensitiveName)
-        assertEquals("idempotency-key", HttpHeaderName.IDEMPOTENCY_KEY.caseInsensitiveName)
-        assertSame(HttpHeaderName.IDEMPOTENCY_KEY, HttpHeaderName.fromString("idempotency-key"))
-        assertEquals("X-Should-Retry", HttpHeaderName.X_SHOULD_RETRY.caseSensitiveName)
-        assertEquals("x-should-retry", HttpHeaderName.X_SHOULD_RETRY.caseInsensitiveName)
-        assertSame(HttpHeaderName.X_SHOULD_RETRY, HttpHeaderName.fromString("x-should-retry"))
+    fun `well-known constants are identity-equal to of lookups`() {
+        assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.of("Authorization"))
+        assertSame(HttpHeaderName.AUTHORIZATION, HttpHeaderName.of("authorization"))
+        assertSame(HttpHeaderName.CONTENT_TYPE, HttpHeaderName.of("Content-Type"))
+        assertSame(HttpHeaderName.SET_COOKIE, HttpHeaderName.of("set-cookie"))
+        assertSame(HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.of("retry-after-ms"))
+        assertSame(HttpHeaderName.X_MS_RETRY_AFTER_MS, HttpHeaderName.of("X-MS-Retry-After-Ms"))
+        assertEquals("Idempotency-Key", HttpHeaderName.IDEMPOTENCY_KEY.rawName)
+        assertEquals("idempotency-key", HttpHeaderName.IDEMPOTENCY_KEY.canonicalName)
+        assertSame(HttpHeaderName.IDEMPOTENCY_KEY, HttpHeaderName.of("idempotency-key"))
+        assertEquals("X-Should-Retry", HttpHeaderName.X_SHOULD_RETRY.rawName)
+        assertEquals("x-should-retry", HttpHeaderName.X_SHOULD_RETRY.canonicalName)
+        assertSame(HttpHeaderName.X_SHOULD_RETRY, HttpHeaderName.of("x-should-retry"))
     }
 
     @Test
-    fun `fromString rejects a blank name`() {
+    fun `of rejects a blank name`() {
         // An empty or all-whitespace name has no canonical form and is not a valid field-name.
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("") }
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("   ") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("   ") }
     }
 
     @Test
-    fun `fromString rejects a name with an interior control character`() {
+    fun `of rejects a name with an interior control character`() {
         // The typed API shares Headers.Builder's name validation, so a control-character name
         // cannot be interned and reach a transport as a header-splitting vector. Surrounding
         // whitespace is trimmed (see the trimming test); only interior control bytes are rejected.
@@ -104,23 +104,23 @@ class HttpHeaderNameTest {
         val lf = 10.toChar()
         val nul = 0.toChar()
         val del = 127.toChar()
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("X-Evil" + cr + lf + "Injected") }
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("X-Evil" + lf + "Injected") }
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("X-Evil" + nul + "Injected") }
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("X-Evil" + del + "Injected") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("X-Evil" + cr + lf + "Injected") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("X-Evil" + lf + "Injected") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("X-Evil" + nul + "Injected") }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("X-Evil" + del + "Injected") }
     }
 
     @Test
-    fun `fromString rejects a name with a non-ASCII byte`() {
+    fun `of rejects a name with a non-ASCII byte`() {
         // The typed API shares Headers.Builder's tightened validation: RFC 7230 field-names are
         // ASCII and no reference transport can encode a non-ASCII name, so it is refused at
         // construction rather than accepted at the model layer and dropped mid-dispatch.
         val eAcute = 233.toChar() // 'é' (U+00E9): non-ASCII
-        assertFailsWith<IllegalArgumentException> { HttpHeaderName.fromString("X-Caf" + eAcute) }
+        assertFailsWith<IllegalArgumentException> { HttpHeaderName.of("X-Caf" + eAcute) }
     }
 
     @Test
-    fun `concurrent fromString calls converge on a single interned instance`() {
+    fun `concurrent of calls converge on a single interned instance`() {
         // Pick a name not used by any well-known constant or other test so this race
         // is genuinely the first interning of the key.
         val name = "X-Concurrent-Intern-Race-Probe-${System.nanoTime()}"
@@ -134,10 +134,10 @@ class HttpHeaderNameTest {
             for (i in 0 until threadCount) {
                 pool.submit {
                     try {
-                        // All threads block on `start` so they hit `fromString` as
+                        // All threads block on `start` so they hit `of` as
                         // close to simultaneously as the scheduler allows.
                         start.await()
-                        results.set(i, HttpHeaderName.fromString(name))
+                        results.set(i, HttpHeaderName.of(name))
                     } finally {
                         done.countDown()
                     }

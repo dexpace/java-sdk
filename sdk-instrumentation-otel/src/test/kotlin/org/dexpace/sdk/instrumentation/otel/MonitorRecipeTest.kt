@@ -30,8 +30,8 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.net.MalformedURLException
 import java.net.ServerSocket
@@ -221,7 +221,7 @@ class MonitorRecipeTest {
     fun `recipe records exact duration in seconds rather than milliseconds`() {
         val activeReader = checkNotNull(reader)
         val meter = checkNotNull(meterProvider).get("dexpace-sdk")
-        val clock = FixedClock()
+        val clock = ManualClock()
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 clock.advance(Duration.ofMillis(1500))

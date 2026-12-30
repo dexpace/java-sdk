@@ -76,13 +76,13 @@ final class AuthJavaInteropTest {
                 HttpPipeline.builder(transport)
                         .install(
                                 Auth.builder()
-                                        .authenticator(auth)
-                                        .authenticator(
+                                        .addAuthenticator(auth)
+                                        .addAuthenticator(
                                                 ApiKeyAuthenticator.header(
                                                         "apiKey",
-                                                        HttpHeaderName.fromString("X-Api-Key"),
+                                                        HttpHeaderName.of("X-Api-Key"),
                                                         "j-key"))
-                                        .authenticator(
+                                        .addAuthenticator(
                                                 new HttpBasicAuthenticator("basic", "u", "p"))
                                         .defaultSecurity(SecurityRequirement.of("javaMin"))
                                         .build())
@@ -125,7 +125,7 @@ final class AuthJavaInteropTest {
                 HttpPipeline.builder(transport)
                         .install(
                                 Auth.builder()
-                                        .authenticator(bearer)
+                                        .addAuthenticator(bearer)
                                         .defaultSecurity(
                                                 SecurityRequirement.of("oauth", "items:read"))
                                         .build())
@@ -158,7 +158,7 @@ final class AuthJavaInteropTest {
                 HttpPipeline.builder(transport)
                         .install(
                                 Auth.builder()
-                                        .authenticator(bearer)
+                                        .addAuthenticator(bearer)
                                         .defaultSecurity(SecurityRequirement.of("oauth"))
                                         .build())
                         .build();

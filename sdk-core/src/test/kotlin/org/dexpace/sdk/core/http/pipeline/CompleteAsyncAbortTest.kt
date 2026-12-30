@@ -73,7 +73,7 @@ class CompleteAsyncAbortTest {
             val stage = CompletableFuture<Response>()
             val registered = CountDownLatch(1)
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                     call.onAbort { aborts.incrementAndGet() }
                     registered.countDown()
                     stage
@@ -101,7 +101,7 @@ class CompleteAsyncAbortTest {
             val aborts = AtomicInteger()
             val registered = CountDownLatch(1)
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
                     call.onAbort { aborts.incrementAndGet() }
                     registered.countDown()
                     CompletableFuture<Response>()
@@ -140,7 +140,7 @@ class CompleteAsyncAbortTest {
 
             val registered = CountDownLatch(2)
             val transport =
-                FakeHttpTransport(asyncMode = true).apply {
+                FakeHttpTransport(nonBlocking = true).apply {
                     repeat(2) {
                         enqueueHandler { _, _ ->
                             registered.countDown()

@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.URL
 import java.util.Collections
 
@@ -121,7 +121,7 @@ public class ApiKeyAuthenticator private constructor(
             return ""
         }
         return query.split('&')
-            .filterNot { UrlParts.decodeQueryParamName(it.substringBefore('=')) == paramName }
+            .filterNot { UrlSyntax.decodeQueryParamName(it.substringBefore('=')) == paramName }
             .joinToString("&")
     }
 
@@ -155,12 +155,12 @@ public class ApiKeyAuthenticator private constructor(
         ): ApiKeyAuthenticator {
             require(scheme.isNotBlank()) { "scheme must not be blank" }
             require(key.isNotBlank()) { "key must not be blank" }
-            requireValidHeaderValues(name.caseInsensitiveName, Collections.singletonList(key))
+            requireValidHeaderValues(name.canonicalName, Collections.singletonList(key))
             return ApiKeyAuthenticator(
                 scheme = scheme,
                 placement = Placement.HEADER,
                 headerName = name,
-                paramName = name.caseSensitiveName,
+                paramName = name.rawName,
                 key = key,
             )
         }
@@ -208,7 +208,7 @@ public class ApiKeyAuthenticator private constructor(
             require(name.isNotBlank()) { "name must not be blank" }
             require(key.isNotBlank()) { "key must not be blank" }
             requireValidHeaderValues(
-                HttpHeaderName.COOKIE.caseInsensitiveName,
+                HttpHeaderName.COOKIE.canonicalName,
                 Collections.singletonList("$name=$key"),
             )
             return ApiKeyAuthenticator(

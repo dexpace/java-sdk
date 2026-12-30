@@ -22,9 +22,9 @@ import org.dexpace.sdk.core.client.unregisterBoundCall
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.ForeignExchange
+import org.dexpace.sdk.core.http.response.CompositeAbortHandle
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.abortHandleOnDelivery
+import org.dexpace.sdk.core.http.response.bindAbortHandle
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -113,7 +113,7 @@ private fun completeRunCallFinally(
     call.parent?.unregisterBoundCall(call)
     if (delivered == null) {
         call.tryMarkDone()
-        call.refuseLateAbortHooks()
+        call.sealAbortHooksAsAborted()
     }
     onCallFinish(call, call.requireInitialRequest(), delivered, failure)
     finishCallSpan(call, delivered, failure)
@@ -143,7 +143,7 @@ internal suspend fun Call.descend(
                     return invokeInterceptorAt(this, stage, idx + 1, 0, req, chainAttributes)
                 }
                 if (stage.hasAfter) {
-                    return runPositionWithAfter(stage, idx + 1, req, chainAttributes)
+                    return runPositionWithPostHooks(stage, idx + 1, req, chainAttributes)
                 }
                 req = runRequestHooks(this, stage.onRequest, req)
                 idx += 1
@@ -155,8 +155,8 @@ internal suspend fun Call.descend(
                     return stage.stage.execute(this, req, chainAttributes, idx + 1)
                 }
             }
-            Stage.SecretCheckStage -> {
-                req = SecretCheck.check(req, this, activePlan)
+            Stage.OutboundSecretFilterStage -> {
+                req = OutboundSecretFilter.check(req, this, activePlan)
                 idx += 1
             }
             Stage.TransportStage -> {
@@ -178,7 +178,7 @@ internal suspend fun Call.runPositionAfterInterceptors(
     chainAttributes: ChainAttributes?,
 ): Response {
     if (stage.hasAfter) {
-        return runPositionWithAfter(stage, nextStage, request, chainAttributes)
+        return runPositionWithPostHooks(stage, nextStage, request, chainAttributes)
     }
     val updated = runRequestHooks(this, stage.onRequest, request)
     return descend(nextStage, updated, chainAttributes)
@@ -193,7 +193,7 @@ internal suspend fun Call.runPositionAfterInterceptors(
  * any response held by this position.
  */
 @Throws(IOException::class)
-internal suspend fun Call.runPositionWithAfter(
+internal suspend fun Call.runPositionWithPostHooks(
     stage: Stage.PositionStage,
     nextStage: Int,
     request: Request,
@@ -255,7 +255,7 @@ private fun foldFailureHooks(
     var current = initialError
     for (i in hooks.indices) {
         try {
-            val replaced = asReturnedByJava(hooks[i].onFailure(current, call))
+            val replaced = asNullable(hooks[i].onFailure(current, call))
             if (replaced == null) {
                 // Keep the failure the hook was given rather than throw an unnamed NPE in its place.
                 current.addSuppressed(IllegalStateException("FailureHook.onFailure returned null"))
@@ -341,7 +341,7 @@ internal suspend fun executeTransportStage(
     call.totalAttempts += 1
     emitAttemptStarted(call, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
-    val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
+    val attemptStartNanos = if (measureAttempt) call.clock.nanoTime() else 0L
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
     // A driver that holds its thread runs the exchange on it: waiting for a stage would hold the thread too,
@@ -405,7 +405,7 @@ internal fun executeBlockingTransport(
     call.totalAttempts += 1
     emitAttemptStarted(call, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
-    val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
+    val attemptStartNanos = if (measureAttempt) call.clock.nanoTime() else 0L
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
     return executeBlockingBody(transport, call, request, measureAttempt, attemptStartNanos, prevPhase)
@@ -493,10 +493,10 @@ private fun checkUnabortedAfterTransport(call: Call) {
  * transport answered with the same response, has no more part in it. An exchange that call had got the
  * response from is reached by no such hook, so it stays.
  */
-internal fun takeFromTransport(response: Response): Response {
+internal fun adoptTransportResponse(response: Response): Response {
     when (val handle = response.abortHandle) {
         is Call -> response.abortHandle = null
-        is ForeignExchange -> response.abortHandle = handle.exchange
+        is CompositeAbortHandle -> response.abortHandle = handle.exchange
     }
     return response
 }
@@ -508,8 +508,8 @@ private fun runTransportExecute(
     call: Call,
 ): Response =
     try {
-        takeFromTransport(
-            asReturnedByJava(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE),
+        adoptTransportResponse(
+            asNullable(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE),
         )
     } catch (io: IOException) {
         throw TransportFailures.classify(io, call)
@@ -535,7 +535,7 @@ internal fun mapCancelledIo(
  * while matching the engine's pre-send interrupt check and `IOException` classification.
  */
 @Throws(IOException::class)
-internal fun sendFastPath1(
+internal fun sendDirectPassthrough(
     transport: HttpTransport,
     request: Request,
 ): Response {
@@ -554,7 +554,7 @@ internal fun sendFastPath1(
  * cannot diverge.
  */
 @Throws(IOException::class)
-internal fun sendFastPath2(
+internal fun sendDirectWithCall(
     plan: CallPlan,
     request: Request,
     options: RequestOptions,
@@ -581,7 +581,7 @@ internal fun sendFastPath2(
             call.stopAttemptDeadline()
             val mapped = normalizeCallFailure(call, t)
             call.tryMarkDone()
-            call.refuseLateAbortHooks()
+            call.sealAbortHooksAsAborted()
             onCallFinish(call, request, delivered = null, failure = mapped)
             throw mapped
         }
@@ -607,7 +607,7 @@ internal fun commitCallResponse(
     if (!call.tryMarkDone()) {
         throw closeSuppressing(response, call.abortException())
     }
-    response.abortHandle = abortHandleOnDelivery(call, response.abortHandle)
+    response.abortHandle = bindAbortHandle(call, response.abortHandle)
     return response
 }
 
@@ -615,7 +615,7 @@ internal fun commitCallResponse(
  * Returns [error], or an I/O error carrying it when it is a cancellation that is not this call's own, so
  * a future failed with it does not read as cancelled by its caller (PIPE-57).
  */
-internal fun asForeignCancellation(error: Throwable): Throwable =
+internal fun wrapForeignCancellation(error: Throwable): Throwable =
     if (error is CancellationException) IOException("Foreign cancellation during call", error) else error
 
 internal fun normalizeCallFailure(
@@ -623,7 +623,7 @@ internal fun normalizeCallFailure(
     error: Throwable,
 ): Throwable =
     when {
-        error is CancellationException && !call.isCancelled -> asForeignCancellation(error)
+        error is CancellationException && !call.isCancelled -> wrapForeignCancellation(error)
         call.isCancelled && error is IOException -> mapCancelledIo(call, error)
         call.isCallDeadlineFlagSet() && error is IOException && isCancellationIo(error) -> call.abortException(error)
         else -> error
@@ -650,4 +650,4 @@ internal fun <T : Any> requireNonNullResult(
  * Widens a value Kotlin types as non-null to nullable, so a null a Java implementation returned
  * can be tested without the compiler calling the test senseless.
  */
-internal fun <T : Any> asReturnedByJava(value: T?): T? = value
+internal fun <T : Any> asNullable(value: T?): T? = value

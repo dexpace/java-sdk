@@ -14,7 +14,7 @@ import java.time.Instant
  * Source of wall-clock time, monotonic time, and interruptible sleeps.
  *
  * Injected into time-dependent components (retry back-off, bearer-token expiry, redirect
- * timing) so tests can drive time deterministically via a `FixedClock` (in `testFixtures`)
+ * timing) so tests can drive time deterministically via a `ManualClock` (in `testFixtures`)
  * without `Thread.sleep` or `Instant.now()` calls.
  *
  * Production code uses [SYSTEM]; tests pass a fake.
@@ -22,7 +22,7 @@ import java.time.Instant
 public interface Clock {
     /**
      * Returns the current wall-clock instant. May go backwards if the OS clock is adjusted.
-     * For elapsed-time measurement, use [monotonic] instead.
+     * For elapsed-time measurement, use [nanoTime] instead.
      */
     public fun now(): Instant
 
@@ -31,10 +31,10 @@ public interface Clock {
      * elapsed durations. The absolute value is not meaningful — only deltas between calls
      * are.
      */
-    public fun monotonic(): Long
+    public fun nanoTime(): Long
 
     /**
-     * Blocks the current thread for at least [duration], as [monotonic] measures it, so a wait
+     * Blocks the current thread for at least [duration], as [nanoTime] measures it, so a wait
      * bounded by a deadline ends with that deadline passed (CFG-17). A zero duration is allowed and
      * may return immediately or yield. Honors `Thread.interrupt()` per Rank 22.
      *
@@ -64,7 +64,7 @@ internal val maxSleepSlice: Duration = Duration.ofDays(365)
 private class SystemClock : Clock {
     override fun now(): Instant = Instant.now()
 
-    override fun monotonic(): Long = System.nanoTime()
+    override fun nanoTime(): Long = System.nanoTime()
 
     @Throws(InterruptedException::class)
     override fun sleep(duration: Duration) {

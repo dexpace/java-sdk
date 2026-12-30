@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.request.FileRequestBody
-import org.dexpace.sdk.core.http.request.LoggableRequestBody
+import org.dexpace.sdk.core.http.request.ObservedRequestBody
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
@@ -41,7 +41,7 @@ internal class CapturedRequestBody(
 internal class PreparedRequest(
     val outgoing: Request,
     val replayablePreview: CapturedRequestBody?,
-    val wrappedOneShot: LoggableRequestBody?,
+    val wrappedOneShot: ObservedRequestBody?,
 )
 
 /**
@@ -50,7 +50,7 @@ internal class PreparedRequest(
  * - Replayable bodies are previewed via a separate bounded read/write and sent **unwrapped**, so
  *   [FileRequestBody] reaches the transport directly. The write ends once the preview is full, and
  *   runs in a blocking region of [call], so cancelling the call interrupts it.
- * - Non-replayable bodies are teed through [LoggableRequestBody] constructed directly, consuming
+ * - Non-replayable bodies are teed through [ObservedRequestBody] constructed directly, consuming
  *   the upstream stream exactly once.
  *
  * @throws IOException if [call] was aborted or the calling thread was interrupted while previewing.
@@ -71,7 +71,7 @@ internal fun prepareRequestForLogging(
         val captured = BlockingRegions.run(call) { captureReplayablePreview(call, body, maxPreviewBytes, logger) }
         return PreparedRequest(request, replayablePreview = captured, wrappedOneShot = null)
     }
-    val wrapped = LoggableRequestBody(body, Io.provider, maxPreviewBytes.toLong())
+    val wrapped = ObservedRequestBody(body, Io.provider, maxPreviewBytes.toLong())
     val outgoing = request.newBuilder().body(wrapped).build()
     return PreparedRequest(outgoing, replayablePreview = null, wrappedOneShot = wrapped)
 }
@@ -110,7 +110,7 @@ private fun captureReplayablePreview(
             throw call.selfOrAncestorAbortException(t)
         }
         rethrowIfInterrupted(call, t)
-        emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
+        logInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
         null
     }
 
@@ -142,7 +142,7 @@ private fun previewFileBody(
     body: FileRequestBody,
     maxPreviewBytes: Int,
 ): CapturedRequestBody {
-    val toRead = minOf(body.count, maxPreviewBytes.toLong()).toInt()
+    val toRead = minOf(body.length, maxPreviewBytes.toLong()).toInt()
     val preview =
         if (toRead == 0) {
             ByteArray(0)
@@ -150,7 +150,7 @@ private fun previewFileBody(
             val out = ByteArray(toRead)
             FileChannel.open(body.file, StandardOpenOption.READ).use { channel ->
                 val bb = ByteBuffer.wrap(out)
-                var pos = body.position
+                var pos = body.offset
                 while (bb.hasRemaining()) {
                     val n = channel.read(bb, pos)
                     if (n < 0) {
@@ -163,8 +163,8 @@ private fun previewFileBody(
         }
     return CapturedRequestBody(
         preview = preview,
-        totalBytes = body.count,
-        truncated = body.count > preview.size.toLong(),
+        totalBytes = body.length,
+        truncated = body.length > preview.size.toLong(),
         mediaType = body.mediaType(),
     )
 }

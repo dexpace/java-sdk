@@ -16,7 +16,7 @@ import java.util.Objects
  *
  * A null [expiresAt] models a long-lived token that never expires ([HttpBearerAuthenticator] does
  * not refresh it, but replaces it after a `401` with a `Bearer` challenge). When [expiresAt] is
- * non-null, callers can pre-emptively refresh by passing a `marginBefore` to [isExpiredAt] — useful
+ * non-null, callers can pre-emptively refresh by passing a `leeway` to [isExpiredAt] — useful
  * for avoiding mid-flight expiries during long requests.
  *
  * Value semantics ([equals]/[hashCode]) compare [token] and [expiresAt], while [toString]
@@ -35,20 +35,20 @@ public class BearerToken(
     }
 
     /**
-     * Returns true if this token is expired at [now] plus the optional [marginBefore]
+     * Returns true if this token is expired at [now] plus the optional [leeway]
      * grace window. A non-expiring token (one with `expiresAt == null`) is never expired.
      *
      * The grace window is *additive*: `isExpiredAt(now, 30s)` returns true 30 seconds
      * before the actual expiry — use it to pro-actively refresh.
      *
      * @param now the reference instant; usually `clock.now()`.
-     * @param marginBefore extra time treated as "already expired"; defaults to zero.
+     * @param leeway extra time treated as "already expired"; defaults to zero.
      */
     @JvmOverloads
     public fun isExpiredAt(
         now: Instant,
-        marginBefore: Duration = Duration.ZERO,
-    ): Boolean = expiresAt != null && now.plus(marginBefore).isAfter(expiresAt)
+        leeway: Duration = Duration.ZERO,
+    ): Boolean = expiresAt != null && now.plus(leeway).isAfter(expiresAt)
 
     /** Value equality on [token] and [expiresAt]. */
     override fun equals(other: Any?): Boolean =

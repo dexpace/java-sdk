@@ -7,11 +7,11 @@
 
 package org.dexpace.sdk.core.config
 
+import org.dexpace.sdk.core.SdkBuilder
 import java.time.Duration
 import java.util.Locale
 import java.util.function.Consumer
 import java.util.function.Function
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 // `@get:` targets the getter — a bare @JvmSynthetic on a top-level val lands on the backing field
 // and would leave the (mangled) getter Java-visible.
@@ -48,7 +48,7 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
  * ```
  *
  * The derivation is copy-on-write in the value sense: the override map is copied so the original and
- * the derived instance never alias the same mutable state, while the [envSource]/[propsSource]
+ * the derived instance never alias the same mutable state, while the [environmentSource]/[propertySource]
  * lookup functions are shared by reference (they are pure read seams and are never mutated). A
  * mutator that touches no override and replaces no source produces an independent instance equal in
  * behaviour to the original. [newBuilder] exposes the same prefilled builder for callers that prefer
@@ -61,9 +61,9 @@ public class Configuration internal constructor(
     @get:JvmSynthetic
     internal val overrides: Map<String, String>,
     @get:JvmSynthetic
-    internal val envSource: Function<String, String?> = DEFAULT_ENV_SOURCE,
+    internal val environmentSource: Function<String, String?> = DEFAULT_ENV_SOURCE,
     @get:JvmSynthetic
-    internal val propsSource: Function<String, String?> = DEFAULT_PROPS_SOURCE,
+    internal val propertySource: Function<String, String?> = DEFAULT_PROPS_SOURCE,
 ) {
     /**
      * Returns a fresh [Builder] preloaded with this instance's overrides and lookup
@@ -88,7 +88,7 @@ public class Configuration internal constructor(
 
     /**
      * Builder for [Configuration]. Use [put] to add explicit overrides (which win over env vars and
-     * system properties), and [envSource] / [propsSource] as test seams to substitute the env /
+     * system properties), and [environmentSource] / [propertySource] as test seams to substitute the env /
      * property lookups with hermetic functions.
      *
      * Implements the generic [SdkBuilder] contract so it can be folded by builder-style
@@ -102,8 +102,8 @@ public class Configuration internal constructor(
      */
     public class Builder : SdkBuilder<Configuration> {
         private val overrides = mutableMapOf<String, String>()
-        private var envSource: Function<String, String?> = DEFAULT_ENV_SOURCE
-        private var propsSource: Function<String, String?> = DEFAULT_PROPS_SOURCE
+        private var environmentSource: Function<String, String?> = DEFAULT_ENV_SOURCE
+        private var propertySource: Function<String, String?> = DEFAULT_PROPS_SOURCE
 
         /** Creates an empty builder with the default env / system-property lookup sources. */
         public constructor()
@@ -115,8 +115,8 @@ public class Configuration internal constructor(
          */
         public constructor(source: Configuration) {
             overrides.putAll(source.overrides)
-            envSource = source.envSource
-            propsSource = source.propsSource
+            environmentSource = source.environmentSource
+            propertySource = source.propertySource
         }
 
         /**
@@ -149,16 +149,16 @@ public class Configuration internal constructor(
             }
 
         /** Test seam: override the environment-variable source. */
-        public fun envSource(source: Function<String, String?>): Builder = apply { envSource = source }
+        public fun environmentSource(source: Function<String, String?>): Builder = apply { environmentSource = source }
 
         /** Test seam: override the system-property source. */
-        public fun propsSource(source: Function<String, String?>): Builder = apply { propsSource = source }
+        public fun propertySource(source: Function<String, String?>): Builder = apply { propertySource = source }
 
         /**
          * Materialize the immutable [Configuration]. The current override map is defensively copied
          * so subsequent [put] calls on this builder do not mutate the returned configuration.
          */
-        override fun build(): Configuration = Configuration(overrides.toMap(), envSource, propsSource)
+        override fun build(): Configuration = Configuration(overrides.toMap(), environmentSource, propertySource)
     }
 
     /**
@@ -173,8 +173,8 @@ public class Configuration internal constructor(
         default: String? = null,
     ): String? =
         overrides[name]
-            ?: envSource.apply(name)?.takeIf { it.isNotEmpty() }
-            ?: propsSource.apply(envToProp(name))
+            ?: environmentSource.apply(name)?.takeIf { it.isNotEmpty() }
+            ?: propertySource.apply(envToProp(name))
             ?: default
 
     /**
@@ -185,7 +185,7 @@ public class Configuration internal constructor(
      *
      * Returns null when the property is unset.
      */
-    public fun getProperty(name: String): String? = propsSource.apply(name)
+    public fun getProperty(name: String): String? = propertySource.apply(name)
 
     /**
      * Integer accessor. Returns [default] if the value is missing or not a valid integer.

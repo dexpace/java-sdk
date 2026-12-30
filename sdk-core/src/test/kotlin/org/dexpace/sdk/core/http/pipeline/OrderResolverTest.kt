@@ -163,7 +163,7 @@ class OrderResolverTest {
         val p1 =
             object : HttpPlugin {
                 override val id: String = "acme.p1"
-                override val requires: Set<String> = setOf("acme.p2")
+                override val requiredPlugins: Set<String> = setOf("acme.p2")
 
                 override fun install(builder: HttpPipeline.Builder) {
                     installLog.add("P1")

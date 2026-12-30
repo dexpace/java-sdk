@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -130,7 +130,7 @@ class MinimalStageTest {
                     HttpPipeline.builder(transport)
                         .install(
                             Auth.builder()
-                                .authenticator(stampingAuthenticator(delivery))
+                                .addAuthenticator(stampingAuthenticator(delivery))
                                 .defaultSecurity(SecurityRequirement.of("stamp"))
                                 .build(),
                         ).build()

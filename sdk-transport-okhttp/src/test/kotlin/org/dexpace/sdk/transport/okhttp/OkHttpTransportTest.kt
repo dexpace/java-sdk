@@ -37,8 +37,8 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
@@ -888,8 +888,8 @@ class OkHttpTransportTest {
                     },
                 )
                 .build()
-        val byoTransport = OkHttpTransport.create(customClient)
-        byoTransport.execute(simpleGet("/byo")).use { response ->
+        val unmanagedClientTransport = OkHttpTransport.create(customClient)
+        unmanagedClientTransport.execute(simpleGet("/byo")).use { response ->
             assertEquals(200, response.status.code)
         }
         assertTrue(interceptorRan.get(), "custom interceptor should have been invoked")
@@ -1159,7 +1159,7 @@ class OkHttpTransportTest {
                 )
                 .build()
         OkHttpTransport.create(client).use { okTransport ->
-            val clock = FixedClock()
+            val clock = ManualClock()
             val passingView =
                 object : HttpTransport {
                     override fun execute(

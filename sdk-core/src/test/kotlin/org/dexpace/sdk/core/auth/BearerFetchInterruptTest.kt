@@ -180,7 +180,7 @@ class BearerFetchInterruptTest {
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
                     .install(
                         Auth.builder()
-                            .authenticator(HttpBearerAuthenticator("oauth", credential))
+                            .addAuthenticator(HttpBearerAuthenticator("oauth", credential))
                             .defaultSecurity(SecurityRequirement.of("oauth"))
                             .build(),
                     )
@@ -221,7 +221,7 @@ class BearerFetchInterruptTest {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(HttpBearerAuthenticator("oauth", credential))
+                        .addAuthenticator(HttpBearerAuthenticator("oauth", credential))
                         .defaultSecurity(SecurityRequirement.of("oauth"))
                         .build(),
                 )

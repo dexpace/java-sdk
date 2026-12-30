@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -75,7 +75,7 @@ class EmitTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(otherOnlySink)
+                .addEventSink(otherOnlySink)
                 .onRequest(Position.CALL) { req, call ->
                     assertFalse(call.isObserved(customEvent))
                     call.emitIfObserved(customEvent) {
@@ -111,7 +111,7 @@ class EmitTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     observedCallId = call.id
                     assertTrue(call.isObserved(customEvent))
@@ -162,7 +162,7 @@ class EmitTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(silentSink)
+                .addEventSink(silentSink)
                 .onRequest(Position.CALL) { req, call ->
                     call.emit(customEvent, "unguarded-payload")
                     req
@@ -175,7 +175,7 @@ class EmitTest {
 
     @Test
     fun `call with no deadline and no observed event performs zero clock reads`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val idleSink =
             object : EventSink {
                 override fun observes(definition: EventDefinition<*>): Boolean = false
@@ -190,7 +190,7 @@ class EmitTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .eventSink(idleSink)
+                .addEventSink(idleSink)
                 .build()
 
         pipeline.send(sampleReq).close()

@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline;
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin;
 import org.dexpace.sdk.core.http.pipeline.Position;
 import org.dexpace.sdk.core.io.Io;
-import org.dexpace.sdk.io.OkioIoProvider;
+import org.dexpace.sdk.io.okio.OkioIoProvider;
 import org.junit.jupiter.api.BeforeEach;
 
 /**
@@ -20,7 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
  * Kotlin helper glue (§6.15).
  */
 class JavaPluginContractSmokeTest extends HttpPluginContract {
-    private static final HttpHeaderName HEADER = HttpHeaderName.fromString("X-Java-Sample");
+    private static final HttpHeaderName HEADER = HttpHeaderName.of("X-Java-Sample");
 
     private final HttpPlugin sample =
             new HttpPlugin() {

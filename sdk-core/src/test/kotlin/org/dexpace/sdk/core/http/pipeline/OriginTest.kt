@@ -204,7 +204,7 @@ class OriginTest {
     fun `isTrusted checks the call's trust root and its pipeline's trusted origins`() {
         val pipeline =
             HttpPipeline.builder(HttpTransport { _, _ -> error("not called") })
-                .trustOrigin("https://b.example/ignored?q=1")
+                .addTrustedOrigin("https://b.example/ignored?q=1")
                 .build()
         val call =
             Call(

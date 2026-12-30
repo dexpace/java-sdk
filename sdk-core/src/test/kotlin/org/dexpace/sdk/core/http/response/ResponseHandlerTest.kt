@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -50,7 +50,7 @@ class ResponseHandlerTest {
             .request(request())
             .protocol(Protocol.HTTP_1_1)
             .status(status)
-            .message("OK")
+            .reasonPhrase("OK")
             .addHeader("X-Trace", "t-1")
             .let { if (body != null) it.body(body) else it }
             .build()
@@ -110,20 +110,20 @@ class ResponseHandlerTest {
         assertEquals("", ResponseHandler.string().handle(resp))
     }
 
-    // ---- ResponseHandler.empty() ----
+    // ---- ResponseHandler.discarding() ----
 
     @Test
-    fun `empty handler drains and closes the body returning Unit`() {
+    fun `discarding handler drains and closes the body returning Unit`() {
         val body = CountingBody("ignored payload")
         val resp = response(body = body)
-        val result: Unit = ResponseHandler.empty().handle(resp)
+        val result: Unit = ResponseHandler.discarding().handle(resp)
         assertEquals(Unit, result)
         assertEquals(1, body.closeCount.get())
     }
 
     @Test
-    fun `empty handler tolerates a bodyless response`() {
-        ResponseHandler.empty().handle(response(body = null))
+    fun `discarding handler tolerates a bodyless response`() {
+        ResponseHandler.discarding().handle(response(body = null))
     }
 
     // ---- ParsedResponse: raw access without parsing ----
@@ -140,7 +140,7 @@ class ResponseHandlerTest {
 
         assertEquals(Status.CREATED, parsed.status)
         assertEquals(Protocol.HTTP_1_1, parsed.protocol)
-        assertEquals("OK", parsed.message)
+        assertEquals("OK", parsed.reasonPhrase)
         assertEquals(listOf("t-1"), parsed.headers.values("X-Trace"))
         assertSame(parsed.raw.request, parsed.request)
         // The handler must not have run merely from reading headers/status.
@@ -228,14 +228,14 @@ class ResponseHandlerTest {
     @Test
     fun `close forwards to the raw response body`() {
         val body = CountingBody("x")
-        val parsed = ParsedResponse.of(response(body = body), ResponseHandler.empty())
+        val parsed = ParsedResponse.of(response(body = body), ResponseHandler.discarding())
         parsed.close()
         assertEquals(1, body.closeCount.get())
     }
 
     @Test
-    fun `parsedWith extension builds a ParsedResponse bound to the handler`() {
-        val parsed = response("ext").parsedWith(ResponseHandler.string())
+    fun `parseWith extension builds a ParsedResponse bound to the handler`() {
+        val parsed = response("ext").parseWith(ResponseHandler.string())
         assertEquals("ext", parsed.value())
     }
 

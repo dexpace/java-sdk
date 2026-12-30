@@ -48,7 +48,7 @@ import java.lang.reflect.Modifier
  * for every string. The shipped consumer keep-rules retain `of(String)` on every `OpenEnum`
  * subtype so the lookup survives R8/ProGuard shrinking.
  *
- * [JacksonObjectMappers.defaultObjectMapper] and `JacksonSerde.from` register this module; register
+ * [JacksonObjectMappers.createDefault] and `JacksonSerde.create` register this module; register
  * it yourself only on a mapper the SDK did not build.
  */
 public class OpenEnumModule : SimpleModule(MODULE_NAME, Version(1, 0, 0, null, null, null)) {

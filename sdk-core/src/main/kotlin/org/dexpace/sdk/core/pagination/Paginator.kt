@@ -17,8 +17,8 @@ import java.util.stream.Stream
  * Generic, strategy-driven paginator over a [Sender].
  *
  * A `Paginator` executes [initialRequest] through [sender], delegates response parsing to
- * [strategy], and exposes the result two ways: as a stream of items — [iterateAll] (a lazy
- * `Iterable<T>`) / [streamAll] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
+ * [strategy], and exposes the result two ways: as a stream of items — [items] (a lazy
+ * `Iterable<T>`) / [stream] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
  * [byPage] (an auto-closing [CloseablePages] view), where each [Page] holds the live transport
  * [Response] plus its materialized items and per-page status/headers/request. Pagination state —
  * cursor, page number, link URL — is derived from each response by the strategy; the paginator
@@ -45,7 +45,7 @@ import java.util.stream.Stream
  *
  * The iterator terminates when either:
  *
- * - the current page's items are exhausted AND the strategy returned a `PageInfo` with a
+ * - the current page's items are exhausted AND the strategy returned a `PageResult` with a
  *   `null` next request (end of stream), or
  * - [maxPages] pages have already been fetched (the safety cap).
  *
@@ -64,7 +64,7 @@ import java.util.stream.Stream
  * via [byPage]. Strategies MUST still read the body synchronously inside `parse(...)` (the body
  * is single-use, so they typically drain it to materialize the page's items) and MUST NOT retain
  * the response or its body past the call. The SDK closes each page's response for you: the item
- * views ([iterateAll]/[streamAll]) eager-close each page after copying its items, and [byPage]
+ * views ([items]/[stream]) eager-close each page after copying its items, and [byPage]
  * returns an auto-closing [CloseablePages] view. The materialized items outlive the response. A
  * response is closed immediately if `parse(...)` throws or returns `null`, so a failing strategy
  * never strands a connection.
@@ -72,7 +72,7 @@ import java.util.stream.Stream
  * ## Thread-safety
  *
  * `Paginator` itself is safe to share — it holds only immutable fields. Each call to
- * [iterateAll] or [streamAll] returns an independent iterator with its own state.
+ * [items] or [stream] returns an independent iterator with its own state.
  * Concurrent iteration on a single iterator is unsafe; the iterator is intended for use
  * by one thread at a time.
  *
@@ -81,8 +81,8 @@ import java.util.stream.Stream
  * Java callers use this class directly:
  * ```
  * Paginator<Item> paginator = new Paginator<>(sender, request, strategy);
- * for (Item item : paginator.iterateAll()) { ... }
- * paginator.streamAll().forEach(...);
+ * for (Item item : paginator.items()) { ... }
+ * paginator.stream().forEach(...);
  * ```
  *
  * @param T Element type yielded by the paginator.
@@ -90,7 +90,7 @@ import java.util.stream.Stream
  *   or a custom `Sender`).
  * @property initialRequest Request used to fetch the first page; also passed to the
  *   strategy as a template for building subsequent page requests and used as the trust anchor.
- * @property strategy Strategy that parses each response into a [PageInfo].
+ * @property strategy Strategy that parses each response into a [PageResult].
  * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the iterator
  *   will fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
  * @property options Per-call overrides applied to every page fetch (passed to
@@ -113,10 +113,10 @@ public class Paginator<T>
         }
 
         /** Lazy iterable over all items across all pages. Each call restarts pagination. */
-        public fun iterateAll(): Iterable<T> = Iterable { walker().items() }
+        public fun items(): Iterable<T> = Iterable { walker().items() }
 
         /** Sequential, ordered, unknown-size [Stream] over all items. */
-        public fun streamAll(): Stream<T> = walker().itemStream()
+        public fun stream(): Stream<T> = walker().itemStream()
 
         /**
          * Auto-closing page-level view exposing each page's live [Response] (raw status/headers).

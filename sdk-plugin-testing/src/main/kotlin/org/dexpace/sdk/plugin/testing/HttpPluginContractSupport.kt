@@ -20,14 +20,15 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
-import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
-import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -35,6 +36,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -70,7 +72,7 @@ internal object ContractDefaults {
     const val CONTRACT_COOKIE_VALUE: String = "session=contract-cookie-token"
     const val CONTRACT_QUERY_VALUE: String = "contract-query-secret"
 
-    val CONTRACT_SECRET_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Contract-Secret")
+    val CONTRACT_SECRET_HEADER: HttpHeaderName = HttpHeaderName.of("X-Contract-Secret")
     val BUILT_IN_SECRET_HEADERS: Set<HttpHeaderName> =
         setOf(
             HttpHeaderName.AUTHORIZATION,
@@ -106,7 +108,7 @@ internal object ContractDefaults {
             .request(request)
             .protocol(Protocol.HTTP_1_1)
             .status(status)
-            .setHeader(HttpHeaderName.LOCATION.caseSensitiveName, location)
+            .setHeader(HttpHeaderName.LOCATION.rawName, location)
             .body(CloseCountingResponseBody.ofText("redirect"))
             .build()
 
@@ -115,19 +117,20 @@ internal object ContractDefaults {
             Redirect.builder().build(),
             Retry.builder().build(),
             Auth.builder()
-                .authenticator(
+                .addAuthenticator(
                     ApiKeyAuthenticator.header(
                         "defaultKey",
-                        HttpHeaderName.fromString("X-Default-Key"),
+                        HttpHeaderName.of("X-Default-Key"),
                         "key-value",
                     ),
                 )
                 .build(),
             Logging.builder().level(HttpLogLevel.NONE).build(),
+            Tracing.create(RecordingTracer()),
             Idempotency.builder().build(),
             UserAgent.builder().build(),
-            SetDate.create(),
-            ThrowOnHttpError.create(),
+            DateHeader.INSTANCE,
+            HttpErrorMapping.INSTANCE,
             Monitor.create(),
         )
 }
@@ -188,7 +191,7 @@ internal object ContractHelpers {
         return kept.joinToString("\n")
     }
 
-    fun reAimToUntrusted(request: Request): Request {
+    fun withUntrustedOrigin(request: Request): Request {
         val existingQuery = request.url.query
         val target =
             if (existingQuery.isNullOrEmpty()) {
@@ -226,7 +229,7 @@ internal class MarkerPlugin(
     }
 }
 
-internal class InstallSpyPlugin : HttpPlugin {
+internal class CountingPlugin : HttpPlugin {
     val installCount: AtomicInteger = AtomicInteger(0)
     val callCount: AtomicInteger = AtomicInteger(0)
 
@@ -266,11 +269,11 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         script: (PluginHarness) -> Unit,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             script(harness)
-            val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(plugin))
+            val pipeline = ContractHelpers.buildOrAssume(harness.pipelineBuilder(plugin))
             val barrier = CyclicBarrier(ContractDefaults.CONCURRENT_CALLS)
             val failures = ConcurrentHashMap<Int, Throwable>()
             val threads =
@@ -298,7 +301,7 @@ internal object ContractScenarios {
                 "Concurrent calls reported ${failures.size} failure(s): ${failures.entries.firstOrNull()}",
             )
             assertTrue(
-                harness.transport.callCount >= ContractDefaults.CONCURRENT_CALLS,
+                harness.transport.requestCount >= ContractDefaults.CONCURRENT_CALLS,
                 "Expected at least ${ContractDefaults.CONCURRENT_CALLS} transport calls",
             )
         }
@@ -311,7 +314,7 @@ internal object ContractScenarios {
         pipeline: HttpPipeline,
         baseRequest: Request,
         options: RequestOptions,
-        route: Route,
+        route: CallDriver,
         harness: PluginHarness,
         failures: ConcurrentHashMap<Int, Throwable>,
     ) {
@@ -374,10 +377,10 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         routeName: String,
-        route: Route,
+        route: CallDriver,
     ) {
-        val isBlocking = routeName == BuiltInRoutes.BLOCKING
-        val isDirect = routeName == BuiltInRoutes.DIRECT
+        val isBlocking = routeName == BuiltInCallDrivers.BLOCKING
+        val isDirect = routeName == BuiltInCallDrivers.DIRECT
         runCancelMidWait(plugin, baseRequest, options, isDirect, route)
         runCancelMidHook(plugin, baseRequest, options, isBlocking, isDirect, route)
         runCancelMidInterceptor(plugin, baseRequest, options, isBlocking, isDirect, route)
@@ -388,9 +391,9 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         isDirect: Boolean,
-        route: Route,
+        route: CallDriver,
     ) {
-        PluginHarness(asyncTransport = true).use { harness ->
+        PluginHarness(nonBlockingTransport = true).use { harness ->
             val abortRan = CountDownLatch(1)
             val entered = CountDownLatch(1)
             val callFinished = CountDownLatch(1)
@@ -402,7 +405,7 @@ internal object ContractScenarios {
             }
             val pipeline =
                 ContractHelpers.buildOrAssume(
-                    harness.pipeline(plugin).eventSink(CallFinishedSink(callFinished)),
+                    harness.pipelineBuilder(plugin).addEventSink(CallFinishedSink(callFinished)),
                 )
             val started = startCancelable(route, pipeline, baseRequest, options, isDirect)
             assertTrue(
@@ -445,9 +448,9 @@ internal object ContractScenarios {
         options: RequestOptions,
         isBlocking: Boolean,
         isDirect: Boolean,
-        route: Route,
+        route: CallDriver,
     ) {
-        PluginHarness(asyncTransport = true).use { harness ->
+        PluginHarness(nonBlockingTransport = true).use { harness ->
             val abortRan = CountDownLatch(1)
             val transportEntered = CountDownLatch(1)
             val hookEntered = CountDownLatch(1)
@@ -500,8 +503,8 @@ internal object ContractScenarios {
         hookRelease: CountDownLatch,
     ): HttpPipeline {
         val builder =
-            harness.pipeline(plugin)
-                .eventSink(CallFinishedSink(callFinished))
+            harness.pipelineBuilder(plugin)
+                .addEventSink(CallFinishedSink(callFinished))
                 .onResponse(Position.ATTEMPT, Order.before(plugin.id)) { response, _ ->
                     hookEntered.countDown()
                     try {
@@ -540,9 +543,9 @@ internal object ContractScenarios {
         options: RequestOptions,
         isBlocking: Boolean,
         isDirect: Boolean,
-        route: Route,
+        route: CallDriver,
     ) {
-        PluginHarness(asyncTransport = false).use { harness ->
+        PluginHarness(nonBlockingTransport = false).use { harness ->
             val abortRan = CountDownLatch(1)
             val entered = CountDownLatch(1)
             val exited = CountDownLatch(1)
@@ -592,8 +595,8 @@ internal object ContractScenarios {
         holdFuture: CompletableFuture<Unit>,
     ): HttpPipeline {
         val builder =
-            harness.pipeline(plugin)
-                .eventSink(CallFinishedSink(callFinished))
+            harness.pipelineBuilder(plugin)
+                .addEventSink(CallFinishedSink(callFinished))
                 .intercept(Position.ATTEMPT, Order.before(plugin.id)) { req, chain ->
                     val response = chain.proceed(req)
                     entered.countDown()
@@ -608,7 +611,7 @@ internal object ContractScenarios {
     }
 
     private fun startCancelable(
-        route: Route,
+        route: CallDriver,
         pipeline: HttpPipeline,
         baseRequest: Request,
         options: RequestOptions,
@@ -643,7 +646,7 @@ internal object ContractScenarios {
         phase: String,
     ) {
         val future = started.future()
-        assertNotNull(future, "Route must produce a future ($phase)")
+        assertNotNull(future, "CallDriver must produce a future ($phase)")
         if (isDirect) {
             assertTrue(
                 future != null && (future.isCancelled || future.isCompletedExceptionally),
@@ -684,28 +687,28 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         script: (PluginHarness) -> Unit,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             script(harness)
             val firstPassCalls = AtomicInteger(0)
-            val wrappedBodies = ArrayList<CountingResponseBodyWrapper>()
+            val wrappedBodies = ArrayList<CloseCountingResponseBodyWrapper>()
             val outerInterceptor =
                 Interceptor { req: Request, chain: Chain ->
                     chain.proceed(req)
-                    firstPassCalls.set(harness.transport.callCount)
+                    firstPassCalls.set(harness.transport.requestCount)
                     chain.proceed(req)
                 }
             val bodyObserver =
                 Interceptor { req: Request, chain: Chain ->
                     val response = chain.proceed(req)
                     val existing = response.body ?: CloseCountingResponseBody.ofText("empty")
-                    val wrapper = CountingResponseBodyWrapper(existing)
+                    val wrapper = CloseCountingResponseBodyWrapper(existing)
                     wrappedBodies.add(wrapper)
                     response.newBuilder().body(wrapper).build()
                 }
             val builder =
-                harness.pipeline(plugin)
+                harness.pipelineBuilder(plugin)
                     .intercept(Position.CALL, Order.before(plugin.id), outerInterceptor)
                     .intercept(Position.CALL, Order.before(plugin.id), bodyObserver)
             val pipeline = ContractHelpers.buildOrAssume(builder)
@@ -713,12 +716,12 @@ internal object ContractScenarios {
             ContractHelpers.awaitResponse(future, harness).close()
             assertTrue(firstPassCalls.get() >= 1, "First proceed() must invoke transport")
             assertTrue(
-                harness.transport.callCount >= firstPassCalls.get() + 1,
-                "Second proceed() must invoke transport again (total=${harness.transport.callCount})",
+                harness.transport.requestCount >= firstPassCalls.get() + 1,
+                "Second proceed() must invoke transport again (total=${harness.transport.requestCount})",
             )
             assertEquals(2, wrappedBodies.size, "Expected two responses from two proceed() calls")
-            assertEquals(1, wrappedBodies[0].closeCount(), "First response must be closed once on second proceed()")
-            assertEquals(1, wrappedBodies[1].closeCount(), "Second response must be closed once by caller")
+            assertEquals(1, wrappedBodies[0].closeCount, "First response must be closed once on second proceed()")
+            assertEquals(1, wrappedBodies[1].closeCount, "Second response must be closed once by caller")
         }
     }
 
@@ -728,7 +731,7 @@ internal object ContractScenarios {
         options: RequestOptions,
         script: (PluginHarness) -> Unit,
         routeName: String,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             script(harness)
@@ -736,8 +739,8 @@ internal object ContractScenarios {
             val expectedToken = "ctx-$routeName-${System.nanoTime()}"
             val observed = ConcurrentHashMap<String, String>()
             val builder =
-                harness.pipeline(plugin)
-                    .propagate(threadLocalPropagator(contextLocal))
+                harness.pipelineBuilder(plugin)
+                    .addContextPropagator(threadLocalPropagator(contextLocal))
                     .onRequest(Position.CALL) { req, _ ->
                         observed["CALL.onRequest"] = contextLocal.get() ?: "<null>"
                         req
@@ -778,18 +781,18 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         script: (PluginHarness) -> Unit,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             script(harness)
-            val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(plugin))
+            val pipeline = ContractHelpers.buildOrAssume(harness.pipelineBuilder(plugin))
             val future = route.start(pipeline, baseRequest, options)
             try {
                 ContractHelpers.awaitResponse(future, harness).close()
             } catch (_: ExecutionException) {
-                // Plugin such as ThrowOnHttpError may reject an error response; bodies must still close.
+                // Plugin such as HttpErrorMapping may reject an error response; bodies must still close.
             }
-            assertTrue(harness.transport.callCount > 0, "Scenario must dispatch at least one transport call")
+            assertTrue(harness.transport.requestCount > 0, "Scenario must dispatch at least one transport call")
             harness.assertEveryResponseClosedOnce()
         }
         runEveryResponseClosedOnDownstreamError(plugin, baseRequest, options, script, route)
@@ -800,12 +803,12 @@ internal object ContractScenarios {
         baseRequest: Request,
         options: RequestOptions,
         script: (PluginHarness) -> Unit,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             script(harness)
             val builder =
-                harness.pipeline(plugin)
+                harness.pipelineBuilder(plugin)
                     .onResponse(Position.ATTEMPT, Order.after(plugin.id)) { _, _ ->
                         throw IOException("injected downstream response-hook failure")
                     }
@@ -827,7 +830,7 @@ internal object ContractScenarios {
         secretHeaders: Set<HttpHeaderName>,
         secretQueryParams: Set<String>,
         plantedSecrets: Set<String>,
-        route: Route,
+        route: CallDriver,
     ) {
         assertToStringRedacted(plugin, plantedSecrets)
         runReAimSecretCheck(plugin, baseRequest, options, secretHeaders, secretQueryParams, plantedSecrets, route)
@@ -854,16 +857,16 @@ internal object ContractScenarios {
         secretHeaders: Set<HttpHeaderName>,
         secretQueryParams: Set<String>,
         plantedSecrets: Set<String>,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             harness.transport.respond { req, _ -> ContractDefaults.okResponse(req) }
             val builder =
-                harness.pipeline(plugin)
-                    .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
-                    .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
+                harness.pipelineBuilder(plugin)
+                    .addSecretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
+                    .addSecretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
                     .onRequest(Position.ATTEMPT, Order.after(plugin.id)) { req, _ ->
-                        ContractHelpers.reAimToUntrusted(req)
+                        ContractHelpers.withUntrustedOrigin(req)
                     }
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val request = ContractHelpers.addContractSecrets(baseRequest)
@@ -884,7 +887,7 @@ internal object ContractScenarios {
         secretHeaders: Set<HttpHeaderName>,
         secretQueryParams: Set<String>,
         plantedSecrets: Set<String>,
-        route: Route,
+        route: CallDriver,
     ) {
         PluginHarness().use { harness ->
             // By call id, the request Redirect passed down, which is the one it re-sends. The plugin may give it
@@ -902,11 +905,15 @@ internal object ContractScenarios {
                     ContractDefaults.redirectResponse(req, location, status)
                 }
             }
-            val redirect = Redirect.builder().allowedMethods(EnumSet.allOf(Method::class.java)).follow303(true).build()
+            val redirect =
+                Redirect.builder()
+                    .allowedMethods(EnumSet.allOf(Method::class.java))
+                    .followSeeOther(true)
+                    .build()
             val builder =
-                harness.pipeline(redirect, plugin)
-                    .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
-                    .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
+                harness.pipelineBuilder(redirect, plugin)
+                    .addSecretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
+                    .addSecretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
                     .intercept(Position.ATTEMPT, Order.before(plugin.id)) { req, chain ->
                         hopRequests[chain.call.id] = req
                         chain.proceed(req)
@@ -933,7 +940,7 @@ internal object ContractScenarios {
         for (header in forbiddenHeaders) {
             assertTrue(
                 recorded.headers.values(header).isEmpty(),
-                "Secret header '${header.caseSensitiveName}' leaked to untrusted origin ${recorded.url}",
+                "Secret header '${header.rawName}' leaked to untrusted origin ${recorded.url}",
             )
         }
         val query = recorded.url.query.orEmpty()

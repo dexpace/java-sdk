@@ -46,9 +46,9 @@ Settled by the plugin pipeline runtime:
 - **Services hold a `Sender`.** `HttpPipeline` implements `Sender` (`send(request, options)` and
   `sendAsync(request, options)`). Generated async mirrors use `Sender.sendAsync` directly — there
   is no separate async pipeline or async transport SPI.
-- **No context promotion chain.** Generated operations call `OperationParams.toRequest(baseUrl)`
+- **No context promotion chain.** Generated operations call `OperationRequest.toRequest(baseUrl)`
   and carry `operationName` via `RequestOptions.Builder.operationName(...)`.
-- **Root pipeline constraints.** A root client's pipeline must not install `ThrowOnHttpError`
+- **Root pipeline constraints.** A root client's pipeline must not install `HttpErrorMapping`
   (otherwise raw-tier errors become eager). Closing a transport is the root client's own
   responsibility; `HttpPipeline` is not `Closeable` and never closes the underlying transport.
 - **Per-call redirect control.** An operation that declares a 1xx/3xx success stays unsupported
@@ -63,7 +63,7 @@ Still open:
 ## Settled decisions
 
 - **Optional fields in params classes stay `Tristate`.** `Tristate` is the PATCH write model
-  (product spec §14.5). The four-state `JsonField` and its `RawJson` tree (SERDE-38 to SERDE-46) are
+  (product spec §14.5). The four-state `JsonField` and its `JsonValue` tree (SERDE-38 to SERDE-46) are
   the response read model, and SERDE-41 makes their interop one-way: a `Tristate` lifts into a
   `JsonField`, and there is deliberately no conversion back, because `Raw` has no lossless
   three-state mapping. So `JsonField` does not replace `Tristate` in params classes, and the two must

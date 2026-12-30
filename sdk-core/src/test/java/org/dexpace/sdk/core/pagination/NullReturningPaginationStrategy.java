@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.http.response.Response;
 /** A Java strategy that breaks the never-null contract of {@link PaginationStrategy#parse} (#477). */
 public final class NullReturningPaginationStrategy implements PaginationStrategy<String> {
     @Override
-    public PageInfo<String> parse(Response response, Request initialRequest) {
+    public PageResult<String> parse(Response response, Request initialRequest) {
         return null;
     }
 

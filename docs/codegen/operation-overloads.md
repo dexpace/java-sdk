@@ -221,7 +221,7 @@ The rules reject a positional overload for an operation with two required scalar
   `sendAsync(request)` / `sendAsync(request, options)` — the delegation direction the generated
   pairs follow (the no-options form passes `RequestOptions.EMPTY`).
 - `org.dexpace.sdk.core.http.pipeline.HttpPipeline`: implements `Sender`.
-- `org.dexpace.sdk.core.operation.OperationParams`: what the generated params class implements.
+- `org.dexpace.sdk.core.operation.OperationRequest`: what the generated params class implements.
 - `org.dexpace.sdk.core.serde.Tristate`: the three-state optional field of a params class.
 - Explicit-API strict mode and `apiCheck` (see the root `CLAUDE.md`): the enforcement that makes a
   wide surface costly.

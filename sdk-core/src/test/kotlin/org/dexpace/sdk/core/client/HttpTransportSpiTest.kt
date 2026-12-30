@@ -14,8 +14,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.LegacyAsyncTransport
+import org.dexpace.sdk.core.testing.ManualClock
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.reflect.Modifier
 import java.net.URL
@@ -72,7 +72,7 @@ class HttpTransportSpiTest {
             }
         val wrapper = HttpTransport { req, call -> delegate.execute(req, call) }
         val req = Request.builder().method(Method.GET).url(URL("https://api.example/items")).build()
-        val liveCall = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val liveCall = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
 
         wrapper.execute(req, liveCall)
         assertSame(liveCall, innerCall)

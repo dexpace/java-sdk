@@ -1,1 +1,1 @@
-org.dexpace.sdk.io.OkioIoProviderLoader
+org.dexpace.sdk.io.okio.OkioIoServiceProvider

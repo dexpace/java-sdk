@@ -23,7 +23,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.slf4j.MDC
 import org.slf4j.event.Level
@@ -88,7 +88,7 @@ class PropagationTest {
             val seenInHook = AtomicReference<String?>()
             val pipeline =
                 HttpPipeline.builder(okTransport())
-                    .propagate(threadLocalPropagator(customLocal))
+                    .addContextPropagator(threadLocalPropagator(customLocal))
                     .onRequest(Position.CALL) { req, _ ->
                         seenInHook.set(customLocal.get())
                         req
@@ -102,7 +102,7 @@ class PropagationTest {
 
             val failingPipeline =
                 HttpPipeline.builder(okTransport())
-                    .propagate(threadLocalPropagator(customLocal))
+                    .addContextPropagator(threadLocalPropagator(customLocal))
                     .onRequest(Position.CALL) { _, _ -> throw IOException("boom") }
                     .build()
 
@@ -345,8 +345,8 @@ class PropagationTest {
                 }
             val pipeline =
                 HttpPipeline.builder(okTransport())
-                    .propagate(p1)
-                    .propagate(p2)
+                    .addContextPropagator(p1)
+                    .addContextPropagator(p2)
                     .configureCallSpan(fixedSpanLifecycle(callSpan))
                     .configureLoggingSlot(SuspendingSlotStage)
                     .onRequest(Position.CALL) { req, call ->
@@ -398,7 +398,7 @@ class PropagationTest {
     ): ContextPropagator =
         ContextPropagator {
             val value = local.get()
-            Restorer {
+            ContextSnapshot {
                 orderLog.add("restore:$name(${contextSummary()})")
                 val prev = local.get()
                 local.set(value)
@@ -462,9 +462,9 @@ class PropagationTest {
         val captures = AtomicInteger(0)
         val pipeline =
             HttpPipeline.builder(okTransport())
-                .propagate {
+                .addContextPropagator {
                     captures.incrementAndGet()
-                    Restorer { noopContextScope }
+                    ContextSnapshot { noopContextScope }
                 }
                 .onRequest(Position.CALL) { req, call ->
                     call.context.restore().close()
@@ -481,7 +481,7 @@ class PropagationTest {
     fun `caller mdc key outside allow-list reaches hook but not default ClientLogger events`() {
         val pool = Executors.newSingleThreadExecutor()
         try {
-            val fakeSlf4j = FakeSlf4jLogger("test.propagation", threshold = Level.INFO)
+            val fakeSlf4j = RecordingSlf4jLogger("test.propagation", threshold = Level.INFO)
             val logger = ClientLogger.forTesting(fakeSlf4j)
             val seenInHook = AtomicReference<String?>()
 
@@ -546,7 +546,7 @@ class PropagationTest {
             val seen = AtomicReference<String?>()
             val base =
                 HttpPipeline.builder(okTransport())
-                    .propagate(threadLocalPropagator(customLocal))
+                    .addContextPropagator(threadLocalPropagator(customLocal))
                     .build()
             val derived =
                 base.newBuilder()
@@ -576,7 +576,7 @@ class PropagationTest {
                     override val id: String = "acme.context"
 
                     override fun install(builder: HttpPipeline.Builder) {
-                        builder.propagate(threadLocalPropagator(customLocal))
+                        builder.addContextPropagator(threadLocalPropagator(customLocal))
                         builder.onRequest(Position.CALL) { req, _ ->
                             seenInHook.set(customLocal.get())
                             req
@@ -598,14 +598,14 @@ class PropagationTest {
         val log = CopyOnWriteArrayList<String>()
         val p1 =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     log.add("open:1")
                     ContextScope { log.add("close:1") }
                 }
             }
         val failingRestore =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     log.add("open:2-boom")
                     error("restore failed")
                 }
@@ -618,7 +618,7 @@ class PropagationTest {
         log.clear()
         val failingClose =
             ContextPropagator {
-                Restorer {
+                ContextSnapshot {
                     log.add("open:2")
                     ContextScope {
                         log.add("close:2-boom")

@@ -14,6 +14,6 @@ public enum class Position {
     /** Runs once per call, outside Redirect and Retry loops. */
     CALL,
 
-    /** Runs once per transport attempt, inside Redirect and Retry and outside Auth and Logging. */
+    /** Runs once per transport attempt, inside Redirect and Retry and outside Auth, Tracing and Logging. */
     ATTEMPT,
 }

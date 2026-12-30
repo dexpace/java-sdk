@@ -32,11 +32,11 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.awaitCondition
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
-import org.dexpace.sdk.transport.jdkhttp.internal.DiscardingBodySubscriber
+import org.dexpace.sdk.transport.jdkhttp.internal.DrainOnCloseBodySubscriber
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -94,7 +94,7 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * (`testOnJdk21`), plus JDK-specific TRANSPORT-21, SD-31 (#563), SD-104, and M18 pins (§10.3).
  *
  * Native redirect following is rejected by [JdkHttpTransport.create] under SD-31
- * (`byoClientWithRedirectsIsRejected`); `BodyPublishers` replay and one-shot refusal are covered
+ * (`byoClientWithRedirectsIsRejected`); `JdkRequestBodyAdapter` replay and one-shot refusal are covered
  * by the 407 proxy-auth tests in `JdkHttpTransportTest`.
  */
 class JdkHttpTransportContractTest : HttpTransportContract() {
@@ -103,7 +103,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         Io.installProvider(OkioIoProvider)
     }
 
-    override val supportsNonBlockingAsync: Boolean = true
+    override val isNonBlockingTransport: Boolean = true
 
     override val rejectsNonUriUrls: Boolean = true
 
@@ -117,7 +117,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         return builder.build()
     }
 
-    override fun byoTransport(): HttpTransport =
+    override fun unmanagedClientTransport(): HttpTransport =
         JdkHttpTransport.create(
             HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -127,7 +127,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport =
         JdkHttpTransport.builder().proxy(proxy).build()
 
-    override fun deliveriesOnDroppedConnection(method: Method): Int = if (method == Method.GET) 2 else 1
+    override fun expectedRequestsOnDroppedConnection(method: Method): Int = if (method == Method.GET) 2 else 1
 
     override fun expectedRejectedProbeUrls(port: Int): Set<String> =
         setOf(
@@ -222,12 +222,12 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     fun connectRequestRejectedInSyncAndAsyncModes() {
         val req = Request.builder().method(Method.CONNECT).url(server.url("/connect").toUrl()).build()
         managedTransport().use { transport ->
-            val syncFailure = catchFailure { transport.execute(req, Call.NONE).close() }
+            val syncFailure = expectFailure { transport.execute(req, Call.NONE).close() }
             assertInstanceOf(IllegalArgumentException::class.java, syncFailure)
 
             val stage = requireNotNull(transport.executeAsync(req, Call.NONE))
             val asyncFailure =
-                catchFailure {
+                expectFailure {
                     try {
                         stage.toCompletableFuture().get(5, TimeUnit.SECONDS).close()
                     } catch (e: ExecutionException) {
@@ -250,12 +250,12 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         val throwingClient = ThrowingSendAsyncHttpClient(boom)
         val req = getRequest("/throw-send-async")
         JdkHttpTransport.create(throwingClient).use { transport ->
-            val syncFailure = catchFailure { transport.execute(req, Call.NONE).close() }
+            val syncFailure = expectFailure { transport.execute(req, Call.NONE).close() }
             assertEquals(boom, syncFailure)
 
             val stage = requireNotNull(transport.executeAsync(req, Call.NONE))
             val asyncFailure =
-                catchFailure {
+                expectFailure {
                     try {
                         stage.toCompletableFuture().get(5, TimeUnit.SECONDS).close()
                     } catch (e: ExecutionException) {
@@ -407,7 +407,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     .url(server.url("/m18-proxy-only").toUrl())
                     .addHeader("Authorization", bearer)
                     .build()
-            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(req, Call.NONE).close() })
+            assertInstanceOf(NetworkException::class.java, expectFailure { transport.execute(req, Call.NONE).close() })
         }
         assertJdkAuthorizationHeader(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)), isJdk17OrNewer, bearer)
     }
@@ -432,7 +432,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     .url(server.url("/m18-managed").toUrl())
                     .addHeader("Authorization", bearer)
                     .build()
-            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(req, Call.NONE).close() })
+            assertInstanceOf(NetworkException::class.java, expectFailure { transport.execute(req, Call.NONE).close() })
         }
         assertJdkAuthorizationHeader(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)), isJdk17OrNewer, bearer)
     }
@@ -461,7 +461,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     fun byoClientWithRedirectsIsRejected() {
         for (policy in listOf(HttpClient.Redirect.NORMAL, HttpClient.Redirect.ALWAYS)) {
             val redirecting = HttpClient.newBuilder().followRedirects(policy).build()
-            val failure = catchFailure { JdkHttpTransport.create(redirecting) }
+            val failure = expectFailure { JdkHttpTransport.create(redirecting) }
             assertInstanceOf(
                 IllegalArgumentException::class.java,
                 failure,
@@ -587,7 +587,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         val negBuilder = JdkHttpTransport.builder().readTimeout(neg)
         assertInstanceOf(
             IllegalArgumentException::class.java,
-            catchFailure { negBuilder.build() },
+            expectFailure { negBuilder.build() },
         )
         // A later valid setter overrides the deferred negative value before build().
         negBuilder.readTimeout(Duration.ofSeconds(1)).build().close()
@@ -595,7 +595,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         val byo = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
         assertInstanceOf(
             IllegalArgumentException::class.java,
-            catchFailure { JdkHttpTransport.create(byo, readTimeout = neg) },
+            expectFailure { JdkHttpTransport.create(byo, readTimeout = neg) },
         )
 
         server.enqueue(MockResponse.Builder().code(200).body("huge-timeout-ok").build())
@@ -647,7 +647,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             val openResponse = closedTransport.execute(getRequest("/post-close-read"), Call.NONE)
             closedTransport.close()
             openResponse.use { resp ->
-                val failure = catchFailure { resp.body?.string() }
+                val failure = expectFailure { resp.body?.string() }
                 assertInstanceOf(
                     NetworkException::class.java,
                     failure,
@@ -743,7 +743,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 CompletableFuture.failedFuture(ise),
             )
         JdkHttpTransport.create(runtimeClient).use { transport ->
-            val thrown = catchFailure { transport.execute(getRequest("/ise"), Call.NONE).close() }
+            val thrown = expectFailure { transport.execute(getRequest("/ise"), Call.NONE).close() }
             assertSame(ise, thrown, "RuntimeException from failed future must rethrow directly, got $thrown")
         }
 
@@ -754,7 +754,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 CompletableFuture.failedFuture(err),
             )
         JdkHttpTransport.create(errorClient).use { transport ->
-            val thrown = catchFailure { transport.execute(getRequest("/err"), Call.NONE).close() }
+            val thrown = expectFailure { transport.execute(getRequest("/err"), Call.NONE).close() }
             assertSame(err, thrown, "Error from failed future must rethrow directly, got $thrown")
         }
     }
@@ -777,7 +777,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 transport.execute(getRequest("/direct"), Call.NONE).use { assertEquals("direct", it.body?.string()) }
                 HttpPipeline.builder(transport).build().send(getRequest("/piped"))
                     .use { assertEquals("piped", it.body?.string()) }
-                val failure = catchFailure { transport.execute(getRequest("/held"), Call.NONE).close() }
+                val failure = expectFailure { transport.execute(getRequest("/held"), Call.NONE).close() }
                 assertInstanceOf(NetworkException::class.java, failure)
             }
         } finally {
@@ -876,7 +876,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     fun bodyClosedBeforeItIsSubscribedIsStoppedToo() {
-        val subscriber = DiscardingBodySubscriber()
+        val subscriber = DrainOnCloseBodySubscriber()
         val stopped = CountDownLatch(1)
         subscriber.body.toCompletableFuture().join().close()
         subscriber.onSubscribe(
@@ -895,7 +895,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     fun unreadableContentLengthFailsTheCall() {
         server.enqueue(MockResponse.Builder().body("abcde").setHeader("Content-Length", "5, 5").build())
         managedTransport().use { transport ->
-            catchFailure { transport.execute(getRequest("/twice"), Call.NONE).close() }
+            expectFailure { transport.execute(getRequest("/twice"), Call.NONE).close() }
         }
     }
 
@@ -914,7 +914,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 CompletableFuture.failedFuture(IOException("unsent")),
             )
         JdkHttpTransport.create(client, responseTimeout = Duration.ofSeconds(5)).use { transport ->
-            catchFailure { transport.execute(getRequest("/sync"), Call.NONE).close() }
+            expectFailure { transport.execute(getRequest("/sync"), Call.NONE).close() }
             assertEquals(expected, client.lastRequest.get().timeout())
             transport.executeAsync(getRequest("/async"), Call.NONE)
             assertEquals(expected, client.lastRequest.get().timeout())
@@ -947,7 +947,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 // Closing the client would wait for the exchange, so the test leaves it to the garbage collector.
                 val transport =
                     JdkHttpTransport.create(HttpClient.newHttpClient(), responseTimeout = Duration.ofMillis(300))
-                val blocking = catchFailure { transport.execute(request, Call.NONE).close() }
+                val blocking = expectFailure { transport.execute(request, Call.NONE).close() }
                 assertInstanceOf(NetworkException::class.java, blocking)
                 val async = awaitAsyncFailure(transport.executeAsync(request, Call.NONE).toCompletableFuture())
                 assertInstanceOf(NetworkException::class.java, async)
@@ -1079,9 +1079,9 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 val stopped = sends.map { it(stalled, once) }
                 val expired = sends.map { it(steady, short) }
                 stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body?.string()) } }
-                stopped.forEach { assertInstanceOf(NetworkException::class.java, catchFailure { it.get() }.cause) }
+                stopped.forEach { assertInstanceOf(NetworkException::class.java, expectFailure { it.get() }.cause) }
                 expired.forEach {
-                    assertInstanceOf(DeadlineExceededException::class.java, catchFailure { it.get() }.cause)
+                    assertInstanceOf(DeadlineExceededException::class.java, expectFailure { it.get() }.cause)
                 }
             }
         } finally {
@@ -1398,7 +1398,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     private fun verifyAsyncEagerBodyCallDeadline(transport: HttpTransport) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val rawCause = IOException("eager body failed after call deadline")
         val stageFailure = CompletableFuture<Throwable?>()
         val observingTransport =
@@ -1443,7 +1443,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     private fun verifyAsyncEagerBodyAttemptDeadlineIgnoresSubmittingInterrupt(transport: HttpTransport) {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val rawCause = IOException("eager body failed after attempt deadline")
         val interruptedAfter = AtomicBoolean(false)
         val stageFailure = CompletableFuture<Throwable?>()

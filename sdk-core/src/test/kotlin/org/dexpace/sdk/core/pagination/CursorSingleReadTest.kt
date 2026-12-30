@@ -62,7 +62,7 @@ class CursorSingleReadTest {
         val strategy = CursorPaginationStrategy(singleReadExtractor(reads))
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val collected: List<String> = paginator.iterateAll().toList()
+        val collected: List<String> = paginator.items().toList()
 
         assertEquals(listOf("a", "b", "c", "d", "e", "f"), collected)
         // Two pages fetched, two HTTP calls, and exactly one body read per page — no double drain.
@@ -90,7 +90,7 @@ class CursorSingleReadTest {
         val strategy = CursorPaginationStrategy(parsing)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        assertEquals(listOf("x", "y"), paginator.iterateAll().toList())
+        assertEquals(listOf("x", "y"), paginator.items().toList())
         assertEquals(1, parses.get())
         assertEquals(1, client.callCount)
     }
@@ -118,10 +118,10 @@ class CursorSingleReadTest {
 
         val reads = AtomicInteger(0)
         val strategy =
-            CursorPaginationStrategy(singleReadExtractor(reads), cursorQueryParam = "page_token")
+            CursorPaginationStrategy(singleReadExtractor(reads), cursorParam = "page_token")
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        assertEquals(listOf("one", "two"), paginator.iterateAll().toList())
+        assertEquals(listOf("one", "two"), paginator.items().toList())
         assertEquals(
             listOf(
                 "https://api.example.com/items",

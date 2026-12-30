@@ -15,8 +15,8 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.core.testing.ZeroReturningBufferedSource
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -160,7 +160,7 @@ class ObservedResponseBodyTest {
 
         assertEquals(-1L, source.read(sink, 1L))
         assertEquals(0L, source.read(sink, 0L))
-        assertTrue(source.exhausted())
+        assertTrue(source.isExhausted())
         assertNull(source.readUtf8Line())
         assertEquals(1, original.closeCount, "the original must be closed once")
         assertEquals(1, observations.size, "the body event must be emitted once")
@@ -183,7 +183,7 @@ class ObservedResponseBodyTest {
     fun `zero read from delegate source fails fast with IOException and does not spin`() {
         val closeCalls = AtomicInteger(0)
         val observations = CopyOnWriteArrayList<BodyObservation>()
-        val zeroSource = ZeroReturningBufferedSource()
+        val zeroSource = StubZeroReadBufferedSource()
         val raw =
             object : ResponseBody() {
                 override fun mediaType(): MediaType? = null
@@ -545,7 +545,7 @@ class ObservedResponseBodyTest {
         val readerTask =
             pool.submit {
                 try {
-                    src.exhausted()
+                    src.isExhausted()
                 } catch (_: IOException) {
                     // Allowed if close won first.
                 }

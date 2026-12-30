@@ -44,7 +44,7 @@ public data class Headers private constructor(
     /**
      * Returns the first header value for the given typed name, or null if none.
      */
-    public fun get(name: HttpHeaderName): String? = headersMap[name.caseInsensitiveName]?.firstOrNull()
+    public fun get(name: HttpHeaderName): String? = headersMap[name.canonicalName]?.firstOrNull()
 
     /**
      * Returns all header values for the given name.
@@ -57,7 +57,7 @@ public data class Headers private constructor(
     /**
      * Returns all header values for the given typed name.
      */
-    public fun values(name: HttpHeaderName): List<String> = headersMap[name.caseInsensitiveName].orEmpty()
+    public fun values(name: HttpHeaderName): List<String> = headersMap[name.canonicalName].orEmpty()
 
     /**
      * Returns true if any value is present for the given name.
@@ -67,7 +67,7 @@ public data class Headers private constructor(
     /**
      * Returns true if any value is present for the given typed name.
      */
-    public fun contains(name: HttpHeaderName): Boolean = headersMap.containsKey(name.caseInsensitiveName)
+    public fun contains(name: HttpHeaderName): Boolean = headersMap.containsKey(name.canonicalName)
 
     /**
      * Returns a snapshot of all header names.
@@ -164,7 +164,7 @@ public data class Headers private constructor(
          * @throws IllegalArgumentException if [name] is blank or contains a control/non-ASCII byte,
          *   or [value] contains a prohibited control character
          */
-        public fun addUnsafeNonAscii(
+        public fun addInbound(
             name: String,
             value: String,
         ): Builder =
@@ -190,8 +190,8 @@ public data class Headers private constructor(
             values: List<String>,
         ): Builder =
             apply {
-                requireValidHeaderValues(name.caseInsensitiveName, values)
-                headersMap.computeIfAbsent(name.caseInsensitiveName) { mutableListOf() }.addAll(values)
+                requireValidHeaderValues(name.canonicalName, values)
+                headersMap.computeIfAbsent(name.canonicalName) { mutableListOf() }.addAll(values)
             }
 
         /**
@@ -249,8 +249,8 @@ public data class Headers private constructor(
             values: List<String>,
         ): Builder =
             apply {
-                requireValidHeaderValues(name.caseInsensitiveName, values)
-                headersMap[name.caseInsensitiveName] = values.toMutableList()
+                requireValidHeaderValues(name.canonicalName, values)
+                headersMap[name.canonicalName] = values.toMutableList()
             }
 
         /**
@@ -266,7 +266,7 @@ public data class Headers private constructor(
          */
         public fun remove(name: HttpHeaderName): Builder =
             apply {
-                headersMap.remove(name.caseInsensitiveName)
+                headersMap.remove(name.canonicalName)
             }
 
         /**
@@ -297,6 +297,12 @@ public data class Headers private constructor(
     }
 
     public companion object {
+        // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
+
+        /** Empty [Headers] singleton. */
+        @JvmField
+        public val EMPTY: Headers = Headers(emptyMap())
+
         /** Returns an empty builder. */
         @JvmStatic
         public fun builder(): Builder = Builder()

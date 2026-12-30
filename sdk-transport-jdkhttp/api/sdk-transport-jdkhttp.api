@@ -13,7 +13,7 @@ public final class org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport : org/dexp
 	public fun isNonBlocking ()Z
 }
 
-public final class org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport$Builder : org/dexpace/sdk/core/Builder {
+public final class org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport$Builder : org/dexpace/sdk/core/SdkBuilder {
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/transport/jdkhttp/JdkHttpTransport;
 	public final fun connectTimeout (Ljava/time/Duration;)Lorg/dexpace/sdk/transport/jdkhttp/JdkHttpTransport$Builder;

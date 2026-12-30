@@ -16,13 +16,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Pins the JDK transport's [RequestAdapter.restrictedHeaders] drop-list against the JDK's actual
+ * Pins the JDK transport's [RequestAdapter.RESTRICTED_HEADERS] drop-list against the JDK's actual
  * disallowed-header set so a user-set restricted header is dropped before it can reach
  * `HttpRequest.Builder.header(...)` (where it would throw `IllegalArgumentException` and escape
  * `execute`).
  */
 class RequestAdapterRestrictedHeadersTest {
-    private val policy = OutboundHeaderPolicy(RequestAdapter.restrictedHeaders)
+    private val policy = OutboundHeaderPolicy(RequestAdapter.RESTRICTED_HEADERS)
 
     @Test
     fun `the jdk disallowed headers are all restricted`() {

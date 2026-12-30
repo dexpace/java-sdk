@@ -57,7 +57,7 @@ internal class SdkRequestBodyAdapter(
     override fun writeTo(sink: BufferedSink) {
         // OkHttp closes its sink itself once this returns. Closing it earlier ends an HTTP/2 request normally, so a
         // server would take what it received of a failed body of unknown length for the whole one (TRANSPORT-17).
-        val sdkSink = Io.provider.sink(UnclosedOutputStream(sink.outputStream()))
+        val sdkSink = Io.provider.sink(CloseShieldOutputStream(sink.outputStream()))
         sdkBody.writeTo(sdkSink)
         sdkSink.close()
     }
@@ -67,7 +67,7 @@ internal class SdkRequestBodyAdapter(
      * either: that would send the end of the body in a packet of its own, which waits until the server has
      * acknowledged the one before it (some 40 ms with a server that delays its acknowledgements).
      */
-    private class UnclosedOutputStream(target: OutputStream) : FilterOutputStream(target) {
+    private class CloseShieldOutputStream(target: OutputStream) : FilterOutputStream(target) {
         override fun write(
             b: ByteArray,
             off: Int,

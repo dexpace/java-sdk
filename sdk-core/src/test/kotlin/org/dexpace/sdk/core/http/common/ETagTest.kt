@@ -55,17 +55,17 @@ class ETagTest {
 
     @Test
     fun `strong opaque strips quotes`() {
-        assertEquals("xyz", ETag.strong("xyz").opaque)
+        assertEquals("xyz", ETag.strong("xyz").opaqueTag)
     }
 
     @Test
     fun `weak opaque strips W prefix and quotes`() {
-        assertEquals("xyz", ETag.weak("xyz").opaque)
+        assertEquals("xyz", ETag.weak("xyz").opaqueTag)
     }
 
     @Test
     fun `ANY opaque is star`() {
-        assertEquals("*", ETag.ANY.opaque)
+        assertEquals("*", ETag.ANY.opaqueTag)
     }
 
     @Test

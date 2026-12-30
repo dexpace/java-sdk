@@ -30,7 +30,7 @@ import kotlin.concurrent.withLock
  * ## Body consumption
  *
  * The handler owns the body. Calling [value] runs the handler, which typically consumes and
- * closes the body (the built-in [ResponseHandler.string] / [ResponseHandler.empty] and adapter
+ * closes the body (the built-in [ResponseHandler.string] / [ResponseHandler.discarding] and adapter
  * JSON handlers do). **Read any raw headers / status before the first [value] call**, since the
  * body is gone afterwards. [close] is available for the path where the typed value is never
  * needed and the body must still be released.
@@ -68,7 +68,7 @@ public class ParsedResponse<out T> internal constructor(
     public val status: Status get() = raw.status
 
     /** The status-line reason phrase, or `null` if absent. Does not parse. */
-    public val message: String? get() = raw.message
+    public val reasonPhrase: String? get() = raw.reasonPhrase
 
     /** The response headers. Does not parse. */
     public val headers: Headers get() = raw.headers
@@ -118,7 +118,7 @@ public class ParsedResponse<out T> internal constructor(
     public companion object {
         /**
          * Creates a [ParsedResponse] that parses [response] with [handler] on first access.
-         * Java-friendly factory mirroring the Kotlin [Response.parsedWith] extension.
+         * Java-friendly factory mirroring the Kotlin [Response.parseWith] extension.
          */
         @JvmStatic
         public fun <T> of(
@@ -133,4 +133,4 @@ public class ParsedResponse<out T> internal constructor(
  * and exactly once while raw status / headers stay accessible. Kotlin-ergonomic mirror of
  * [ParsedResponse.of].
  */
-public fun <T> Response.parsedWith(handler: ResponseHandler<T>): ParsedResponse<T> = ParsedResponse(this, handler)
+public fun <T> Response.parseWith(handler: ResponseHandler<T>): ParsedResponse<T> = ParsedResponse(this, handler)

@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
-import org.dexpace.sdk.core.internal.DateTimeRfc1123
+import org.dexpace.sdk.core.internal.HttpDateFormat
 import java.time.Instant
 
 /**
@@ -20,7 +20,7 @@ import java.time.Instant
  *   comma-separated header value (per RFC 7232). [ETag.ANY] (`*`) is mutually exclusive with
  *   concrete entity-tags in a list — [Builder.build] rejects a mix and collapses repeated `*`
  *   to a single `*`.
- * - [ifModifiedSince] / [ifUnmodifiedSince] are formatted via [DateTimeRfc1123].
+ * - [ifModifiedSince] / [ifUnmodifiedSince] are formatted via [HttpDateFormat].
  *
  * Specifying both [ifModifiedSince] and [ifUnmodifiedSince] is legal per the spec
  * (although contradictory); both pass through unchanged.
@@ -47,10 +47,10 @@ public class RequestConditions private constructor(
                 set(HttpHeaderName.IF_NONE_MATCH, ifNoneMatch.joinToString(", ") { it.toHeaderValue() })
             }
             ifModifiedSince?.let {
-                set(HttpHeaderName.IF_MODIFIED_SINCE, DateTimeRfc1123.format(it))
+                set(HttpHeaderName.IF_MODIFIED_SINCE, HttpDateFormat.format(it))
             }
             ifUnmodifiedSince?.let {
-                set(HttpHeaderName.IF_UNMODIFIED_SINCE, DateTimeRfc1123.format(it))
+                set(HttpHeaderName.IF_UNMODIFIED_SINCE, HttpDateFormat.format(it))
             }
         }
 

@@ -43,8 +43,8 @@ class LazinessTest {
         // No iteration started yet — no HTTP call should have happened.
         assertEquals(0, client.callCount)
 
-        // Even calling iterateAll() (without iterating) is lazy — the iterable is a thunk.
-        val iterable = paginator.iterateAll()
+        // Even calling items() (without iterating) is lazy — the iterable is a thunk.
+        val iterable = paginator.items()
         assertEquals(0, client.callCount)
 
         // Pulling the first iterator + first hasNext() triggers the first fetch only.
@@ -68,7 +68,7 @@ class LazinessTest {
         }
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
-        val iter = paginator.iterateAll().iterator()
+        val iter = paginator.items().iterator()
 
         // Consume page 1: 1 fetch.
         assertTrue(iter.hasNext())
@@ -105,8 +105,8 @@ class LazinessTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val first = paginator.iterateAll().toList()
-        val second = paginator.iterateAll().toList()
+        val first = paginator.items().toList()
+        val second = paginator.items().toList()
         assertEquals(first, second)
         // Two iterations × 2 fetches each = 4 total.
         assertEquals(4, client.callCount)
@@ -125,7 +125,7 @@ class LazinessTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val one = paginator.iterateAll().iterator().next()
+        val one = paginator.items().iterator().next()
         assertEquals("first", one)
         assertEquals(1, client.callCount)
     }

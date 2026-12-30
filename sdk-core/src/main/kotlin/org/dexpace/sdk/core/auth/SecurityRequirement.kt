@@ -7,9 +7,9 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.SdkBuilder
 import java.util.Collections
 import java.util.Objects
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * OpenAPI-style authentication requirement expressed as an ordered list of alternatives (OR),
@@ -68,7 +68,7 @@ public class SecurityRequirement private constructor(
          *
          * @throws IllegalArgumentException if any scheme name in [schemes] is blank.
          */
-        public fun alternative(schemes: Map<String, List<String>>): Builder =
+        public fun addAlternative(schemes: Map<String, List<String>>): Builder =
             apply {
                 if (schemes.isEmpty()) {
                     alternatives.add(emptyMap())

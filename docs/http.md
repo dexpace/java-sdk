@@ -56,7 +56,7 @@ The layer is split into the following sub-packages:
 |---------------------------|---------------------------------------------------------------------------------------|
 | `http.request`            | `Request`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `RequestOptions`, `AttributeKey`, `Method` |
 | `http.response`           | `Response`, `ResponseBody`, `Status`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `ResponseExtensions` |
-| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `DeadlineExceededException`, `HttpExceptionFactory`, `Retryable` |
+| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `DeadlineExceededException`, `HttpExceptionFactory`, `RetryClassifiable` |
 | `http.common`             | `Headers`, `HttpHeaderName`, `QueryParams`, `MediaType`, `CommonMediaTypes`, `Protocol`, `HttpRange`, `ETag`, `RequestConditions` |
 
 The transport SPI (`HttpTransport`), the per-call handle (`Call`), failure classification
@@ -65,7 +65,7 @@ live one level up, in the `client` package.
 
 Most model classes follow the same pattern: **immutable data classes with nested `Builder` APIs**
 and full Java interop via `@JvmStatic`, `@JvmOverloads`, and the root-package
-`org.dexpace.sdk.core.Builder<T>` interface.
+`org.dexpace.sdk.core.SdkBuilder<T>` interface.
 
 ---
 
@@ -138,7 +138,7 @@ single-use body into an in-memory `Buffer` when needed.
 | `create(bytes, mediaType?)`                   | Yes             | `ByteArray` written directly             | `bytes.size`      |
 | `create(content, mediaType?, charset?)`       | Yes             | String encoded to `ByteArray`            | Computed          |
 | `create(input, length, mediaType?)`           | Conditional     | `InputStream`; replayable iff `mark/reset` is supported and `length` fits the readLimit | `length` |
-| `create(file, mediaType?, position?, count?)` | Yes             | `FileRequestBody`, read from disk on each write | `count` or file size |
+| `create(file, mediaType?, offset?, length?)` | Yes             | `FileRequestBody`, read from disk on each write | `length` or file size |
 | `create(formData, charset?)`                  | Yes             | URL-encoded map to `ByteArray`           | Computed          |
 
 The `InputStream`-based copy uses a manual 8 KiB scratch loop rather than
@@ -151,7 +151,7 @@ emitting zero bytes.
 
 **Logging**: Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin previews replayable
 bodies separately and sends them unwrapped (`BODY-41`); only non-replayable bodies are wrapped
-in the internal `LoggableRequestBody` tee wrapper (`BODY-17`). See
+in the internal `ObservedRequestBody` tee wrapper (`BODY-17`). See
 [HTTP Body Logging](http-body-logging-and-concurrency.md).
 
 ### Method
@@ -162,7 +162,7 @@ in the internal `LoggableRequestBody` tee wrapper (`BODY-17`). See
 GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS, TRACE, CONNECT
 ```
 
-Each entry stores the canonical method token in its `method` property and returns it from
+Each entry stores the canonical method token in its `token` property and returns it from
 `toString()`.
 
 ---
@@ -179,7 +179,7 @@ data class Response private constructor(
     val request: Request,
     val protocol: Protocol,
     val status: Status,
-    val message: String?,
+    val reasonPhrase: String?,
     val headers: Headers,
     val body: ResponseBody?
 ) : Closeable
@@ -187,17 +187,17 @@ data class Response private constructor(
 
 **Key properties:**
 
-| Property   | Type            | Description                                    |
-|------------|-----------------|------------------------------------------------|
-| `request`  | `Request`       | The originating request                        |
-| `protocol` | `Protocol`      | HTTP protocol version (HTTP/1.1, HTTP/2, etc.) |
-| `status`   | `Status`        | HTTP status code                               |
-| `message`  | `String?`       | Reason phrase (may be null for HTTP/2)         |
-| `headers`  | `Headers`       | Response headers                               |
-| `body`     | `ResponseBody?` | Response body (null for 204, HEAD, etc.)       |
+| Property       | Type            | Description                                    |
+|----------------|-----------------|------------------------------------------------|
+| `request`      | `Request`       | The originating request                        |
+| `protocol`     | `Protocol`      | HTTP protocol version (HTTP/1.1, HTTP/2, etc.) |
+| `status`       | `Status`        | HTTP status code                               |
+| `reasonPhrase` | `String?`       | Reason phrase (may be null for HTTP/2)         |
+| `headers`      | `Headers`       | Response headers                               |
+| `body`         | `ResponseBody?` | Response body (null for 204, HEAD, etc.)       |
 
 `Response` exposes convenience boolean properties delegating to `status`: `isInformational`,
-`isSuccessful` (`status.isSuccess`, 200..299), `isRedirect`, `isClientError`, `isServerError`,
+`isSuccessful` (`status.isSuccessful`, 200..299), `isRedirect`, `isClientError`, `isServerError`,
 and `isError` (`status.isError`, 400..599).
 
 **Closing**: `response.close()` closes the body, releasing the underlying connection.
@@ -234,7 +234,7 @@ ResponseBody.create(source, mediaType?, contentLength?)
 Wraps an existing `BufferedSource` in a single-use body. Intended for transport adapters
 and test code that already hold a source.
 
-**Repeatable reads and previews**: Use `response.buffered(maxBytes)` for a bounded, replayable
+**Repeatable reads and previews**: Use `response.buffer(maxBytes)` for a bounded, replayable
 in-memory copy, or `response.peek(maxBytes)` for an opt-in prefix preview ahead of the live
 tail. Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin wraps response bodies in the
 internal `ObservedResponseBody` to record previews as the caller reads (`BODY-38`). See
@@ -243,19 +243,19 @@ internal `ObservedResponseBody` to record previews as the caller reads (`BODY-38
 ### Status
 
 `Status` is a **total** type for HTTP status codes — a small class (not an enum) carrying a
-numeric `code` and an optional `statusName`:
+numeric `code` and an optional `name`:
 
 ```kotlin
 class Status private constructor(
     val code: Int,
-    val statusName: String?
+    val name: String?
 ) {
-    val isSuccess: Boolean get() = code in 200..299
+    val isSuccessful: Boolean get() = code in 200..299
 }
 ```
 
 Canonical codes recognized by the SDK are exposed as named constants in the companion
-object, each carrying a human-readable `statusName`:
+object, each carrying a human-readable `name`:
 
 | Range   | Category      | Examples                                                        |
 |---------|---------------|-----------------------------------------------------------------|
@@ -265,7 +265,7 @@ object, each carrying a human-readable `statusName`:
 | 400-499 | Client Error  | `BAD_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND`, `TOO_MANY_REQUESTS` |
 | 500-599 | Server Error  | `INTERNAL_SERVER_ERROR`, `BAD_GATEWAY`, `SERVICE_UNAVAILABLE`   |
 
-Plus the non-standard `THIS_IS_FINE` (218). `Status.canonicalStatuses` is the full list of
+Plus the non-standard `THIS_IS_FINE` (218). `Status.CANONICAL` is the full list of
 recognized constants in declaration order. Two `Status` values are equal when their codes
 are equal, so `Status.fromCode(200) == Status.OK`.
 
@@ -273,11 +273,11 @@ are equal, so `Status.fromCode(200) == Status.OK`.
 
 ```kotlin
 val known   = Status.fromCode(404)  // Status.NOT_FOUND
-val vendor  = Status.fromCode(530)  // Status(code = 530, statusName = null)
+val vendor  = Status.fromCode(530)  // Status(code = 530, name = null)
 ```
 
 `fromCode` is **total**: it never throws. A recognized code returns its canonical constant;
-any other code returns a `Status` carrying that `code` with a `null` `statusName`, so
+any other code returns a `Status` carrying that `code` with a `null` `name`, so
 transports can faithfully surface vendor-specific codes (nginx 499, Cloudflare 520–526/530)
 instead of losing the wire value. Use `fromCodeOrNull` when you specifically want to branch
 on whether a code is one the SDK recognizes.
@@ -289,8 +289,8 @@ on whether a code is one the SDK recognizes.
 The SDK ships a typed exception hierarchy under `org.dexpace.sdk.core.http.response.exception`.
 The shape mirrors `gax`'s `ApiException` taxonomy translated to HTTP terms: one base class plus
 one concrete subclass per canonical status code. The base class derives its retryable flag
-from a single source of truth and exposes it through the `Retryable` interface, so a downstream
-retry policy can read `(t as? Retryable)?.isRetryable` instead of maintaining a parallel
+from a single source of truth and exposes it through the `RetryClassifiable` interface, so a downstream
+retry policy can read `(t as? RetryClassifiable)?.isRetryable` instead of maintaining a parallel
 predicate map or matching concrete exception types.
 
 ### HttpException Hierarchy
@@ -306,23 +306,23 @@ abstract class HttpException(
     val body: ResponseBody?,         // lazy — NOT eagerly buffered
     message: String? = null,
     cause: Throwable? = null,
-    val value: Any? = null,          // slot for a deserialized error payload (generated layer)
-) : RuntimeException(message, cause), Retryable {
-    override val isRetryable: Boolean = RetryUtils.isRetryable(status.code)
-    fun bodySnapshot(maxBytes: Int = DEFAULT_SNAPSHOT_BYTES): ByteArray?
+    val payload: Any? = null,        // slot for a deserialized error payload (generated layer)
+) : RuntimeException(message, cause), RetryClassifiable {
+    override val isRetryable: Boolean = RetryClassifier.isRetryable(status.code)
+    fun peekBody(maxBytes: Int = DEFAULT_SNAPSHOT_BYTES): ByteArray?
 }
 ```
 
-`isRetryable` is a `val` **derived** at construction from `RetryUtils.isRetryable(status.code)`,
+`isRetryable` is a `val` **derived** at construction from `RetryClassifier.isRetryable(status.code)`,
 not hardcoded per subclass and not a constructor parameter. This guarantees the baked flag
 can never disagree with the live retry policy: 408 / 429 and the 5xx range except 501 and 505
-are retryable, everything else is not. It satisfies the `Retryable` interface (shared with
+are retryable, everything else is not. It satisfies the `RetryClassifiable` interface (shared with
 `NetworkException`), which is what the `Retry` plugin keys off.
 
-`value` is a slot for a deserialized error payload, left `null` here — `sdk-core` does not
+`payload` is a slot for a deserialized error payload, left `null` here — `sdk-core` does not
 parse bodies. The generated service layer populates it on a per-operation typed subclass.
 
-`bodySnapshot()` returns a non-consuming preview of the body bytes — it reads from a fresh
+`peekBody()` returns a non-consuming preview of the body bytes — it reads from a fresh
 `source().peek()` view so the primary read path is undisturbed — capped at `maxBytes`
 (default 4096) so a misbehaving server cannot OOM the logger. Returns `null` when the
 response had no body.
@@ -365,7 +365,7 @@ working, and it carries no status/headers/body because none arrived.
 
 ```kotlin
 open class NetworkException(message: String? = null, cause: Throwable? = null) :
-    IOException(message, cause), Retryable {
+    IOException(message, cause), RetryClassifiable {
     override val isRetryable: Boolean = true  // always retryable at the SDK level
 }
 ```
@@ -379,7 +379,7 @@ policy's call, not this class's.
 
 `DeadlineExceededException` is thrown when a call's overall `RequestOptions.timeout` deadline
 expires before final response headers arrive. It extends `IOException` directly and implements
-`Retryable` with `isRetryable = false` — retrying after the whole-call deadline has expired is
+`RetryClassifiable` with `isRetryable = false` — retrying after the whole-call deadline has expired is
 pointless. By contrast, an individual `RequestOptions.attemptTimeout` expiring while call time
 remains surfaces as a retryable `NetworkException`.
 
@@ -401,20 +401,20 @@ if (response.status.isError) {
 }
 ```
 
-In a pipeline, install the `ThrowOnHttpError` plugin (`org.dexpace.sdk.core.http.pipeline.plugins`):
+In a pipeline, install the `HttpErrorMapping` plugin (`org.dexpace.sdk.core.http.pipeline.plugins`):
 
 ```kotlin
 val pipeline = HttpPipeline.builder(transport)
-    .install(ThrowOnHttpError.create())
+    .install(HttpErrorMapping.INSTANCE)
     .build()
 ```
 
-`ThrowOnHttpError` runs at `Position.CALL` `onResponse` (outside `Redirect` and `Retry`), so it
+`HttpErrorMapping` runs at `Position.CALL` `onResponse` (outside `Redirect` and `Retry`), so it
 inspects only the final response and delegates to `response.throwOnError()`. Non-error responses
 (1xx, 2xx, and unfollowed 3xx such as 304) pass through untouched; 4xx/5xx responses buffer up to
 1 MiB of the error body into a replayable copy, close the original transport body, and throw the
 mapped `HttpException`. `HttpPipeline.builder(transport)` does **not** install
-`ThrowOnHttpError` by default.
+`HttpErrorMapping` by default.
 
 ---
 
@@ -537,7 +537,7 @@ data class MediaType private constructor(
 
 | Property   | Description                                              |
 |------------|----------------------------------------------------------|
-| `fullType` | `"$type/$subtype"` — e.g., `"application/json"`          |
+| `essence`  | `"$type/$subtype"` — e.g., `"application/json"`          |
 | `charset`  | Parsed `Charset` from the `charset` parameter, or `null` |
 
 **Parsing:**
@@ -547,7 +547,7 @@ val json = MediaType.parse("application/json; charset=utf-8")
 json.type      // "application"
 json.subtype   // "json"
 json.charset   // UTF-8
-json.fullType  // "application/json"
+json.essence   // "application/json"
 ```
 
 `parse` throws `IllegalArgumentException` on a malformed value; `of(type, subtype, params?)`
@@ -581,12 +581,12 @@ HTTP_1_0, HTTP_1_1, HTTP_2, H2_PRIOR_KNOWLEDGE, QUIC
 **Parsing:**
 
 ```kotlin
-Protocol.get("HTTP/2")   // Protocol.HTTP_2
-Protocol.get("HTTP/2.0") // Protocol.HTTP_2 (normalized)
-Protocol.get("http/1.1") // Protocol.HTTP_1_1 (case-insensitive)
+Protocol.parse("HTTP/2")   // Protocol.HTTP_2
+Protocol.parse("HTTP/2.0") // Protocol.HTTP_2 (normalized)
+Protocol.parse("http/1.1") // Protocol.HTTP_1_1 (case-insensitive)
 ```
 
-`get` throws `IllegalArgumentException` for an unrecognized identifier.
+`parse` throws `IllegalArgumentException` for an unrecognized identifier.
 
 ---
 
@@ -610,7 +610,7 @@ fun interface HttpTransport : AutoCloseable {
 
     fun isNonBlocking(): Boolean // true when concrete class overrides executeAsync
 
-    fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
+    fun canSend(url: URL): Boolean = !UrlSyntax.hasMalformedAuthorityOrPath(url)
 
     override fun close() { /* no-op default */ }
 }
@@ -632,15 +632,15 @@ fun interface HttpTransport : AutoCloseable {
     `HttpPipeline.asTransport()` returns its inner transport's mode). Delegating transports MUST
     delegate `isNonBlocking()` alongside `canSend(url)` and pass `Call` unchanged (`SEAM-11`,
     `TRANSPORT-34`).
-  - `canSend(url)` defaults to `!UrlParts.hasMalformedAuthorityOrPath(url)`, returning `false`
+  - `canSend(url)` defaults to `!UrlSyntax.hasMalformedAuthorityOrPath(url)`, returning `false`
     for `http`/`https` URLs with no authority, URLs pairing a non-empty authority with a non-empty
     path not starting with `'/'`, and URLs whose authority contains `'?'`, `'#'`, `'/'`, or `'\\'`,
     and `true` otherwise (`TRANSPORT-38`). Transports override it to also refuse unsupported
     schemes, malformed hosts, or out-of-range ports before dispatch.
   - Transports call `TransportFailures.checkBeforeSend(call)` before sending, bound
-    time-to-headers by `call.remaining()`, register cancellation hooks with `call.onAbort(...)`,
+    time-to-headers by `call.remainingTime()`, register cancellation hooks with `call.onAbort(...)`,
     and classify failures through `TransportFailures.classify(error, call)` and
-    `TransportFailures.interrupted(error, call)`. An `executeAsync` calls
+    `TransportFailures.classifyInterrupted(error, call)`. An `executeAsync` calls
     `TransportFailures.checkBeforeSendAsync(call)` and completes its stage with failures
     classified by `TransportFailures.classifyAsync(error, call)`, which ignore the submitting
     thread's interrupt flag.
@@ -701,13 +701,13 @@ for SSE / long-lived streams).
 
 ## Operation Input Projection
 
-`OperationParams` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service
+`OperationRequest` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service
 implements once per operation to declare where each typed input belongs on the wire — **path**,
 **query**, **header**, or **body** — so generated code (and typed pagination) never splices a
 URL string.
 
 ```kotlin
-interface OperationParams {
+interface OperationRequest {
     val method: Method
     val pathTemplate: String                 // "/pets/{petId}"; leading "/" optional
     val operationName: String?               // passed via RequestOptions.operationName; default null
@@ -748,7 +748,7 @@ runtime reads it for call spans and `CoreEvents` payloads. Execution stays the p
 via `Sender.send` / `Sender.sendAsync`.
 
 ```kotlin
-class ListPets(private val limit: Int?) : OperationParams {
+class ListPets(private val limit: Int?) : OperationRequest {
     override val method = Method.GET
     override val pathTemplate = "/pets"
     override val operationName = "ListPets"
@@ -794,7 +794,7 @@ All HTTP model classes use the same pattern:
 - **`newBuilder()`**: Creates a pre-filled builder for modification without mutation
 - **Nested `Builder`**: `Request.Builder`, `Response.Builder`, `Configuration.Builder`,
   `org.dexpace.sdk.core.client.ProxyOptions.Builder`, etc., implementing
-  `org.dexpace.sdk.core.Builder<T>` (exposing `fun build(): T`). Shared runtime utilities live
+  `org.dexpace.sdk.core.SdkBuilder<T>` (exposing `fun build(): T`). Shared runtime utilities live
   in their owning packages (for example `org.dexpace.sdk.core.client.ProxyOptions` and
   `org.dexpace.sdk.core.config.Clock`).
 
@@ -814,11 +814,11 @@ This pattern ensures models are always in a valid state, modifications produce n
 | `RequestBody.create(input, length)` | Conditional | Replayable iff the stream supports `mark/reset` within `length` |
 | `RequestBody.create(source)`        | No          | `BufferedSource` is drained and closed on first `writeTo`    |
 | `ResponseBody.create(source)`       | No          | `BufferedSource` is consumed on first read                   |
-| `Response.buffered(maxBytes)`       | Yes         | Copies body into memory up to `maxBytes` (fails if larger)   |
+| `Response.buffer(maxBytes)`         | Yes         | Copies body into memory up to `maxBytes` (fails if larger)   |
 
 The single-use contract for stream-backed bodies is intentional: it avoids hidden buffering
 costs and makes the consumption model explicit. When replay is needed, call `toReplayable()`
-on a request body **before** the first write, or call `response.buffered(maxBytes)` so the
+on a request body **before** the first write, or call `response.buffer(maxBytes)` so the
 buffering cost is visible and bounded.
 
 ### JDK 8 Compatibility
@@ -854,7 +854,7 @@ manipulation.**
   transport boundary for no functional gain today.
 
 Path-template *substitution* (`/pets/{id}` + values → an encoded path) lands minimally with the
-`OperationParams` SPI — see "Operation Input Projection" above. What remains **deferred** is a
+`OperationRequest` SPI — see "Operation Input Projection" above. What remains **deferred** is a
 *structured* URL model: a deconstructed `Url` value object and/or a move from `java.net.URL` to
 `java.net.URI`. `URI` gives DNS-free equality natively (no `toExternalForm()` workaround) and
 exposes the raw query and path, but parses more strictly and touches every transport boundary. The
@@ -885,11 +885,11 @@ val request = Request.builder()
 
 // Execute through an HttpPipeline (or Sender.of(transport)) and consume
 pipeline.send(request).use { response ->
-    if (response.status.isSuccess) {
+    if (response.status.isSuccessful) {
         val json = response.body?.source()?.use(BufferedSource::readUtf8)
         // parse json...
     } else {
-        logger.error("Request failed: {} {}", response.status, response.message)
+        logger.error("Request failed: {} {}", response.status, response.reasonPhrase)
     }
 }
 ```
@@ -924,7 +924,7 @@ val headers = Headers.Builder()
     .build()
 
 // Access (case-insensitive)
-headers.get("content-type")           // "application/json"
+headers.get("content-type")           // "application/json" (case-insensitive)
 headers.values("accept-encoding")     // ["gzip", "deflate"]
 
 // Modify via newBuilder
@@ -944,11 +944,11 @@ val updated = headers.newBuilder()
 | `FileRequestBody.kt`           | `http.request`            | public     | Replayable file-backed request body                  |
 | `MultipartBody.kt`             | `http.request`            | public     | Multipart form-data request body                     |
 | `RequestOptions.kt`            | `http.request`            | public     | Per-call options (`timeout`, `attemptTimeout`, `maxRetries`, `security`, `operationName`, attributes) |
-| `LoggableRequestBody.kt`       | `http.request`            | internal   | TeeSink-mirroring wrapper for non-replayable bodies  |
+| `ObservedRequestBody.kt`       | `http.request`            | internal   | TeeSink-mirroring wrapper for non-replayable bodies  |
 | `Method.kt`                    | `http.request`            | public     | HTTP method enum                                     |
 | `Response.kt`                  | `http.response`           | public     | Immutable response data class + `Response.Builder`   |
 | `ResponseBody.kt`              | `http.response`           | public     | Abstract response body over `BufferedSource`         |
-| `ResponseExtensions.kt`        | `http.response`           | public     | `throwOnError`, `deserialize`, `buffered`, `peek`, `bodyAs` |
+| `ResponseExtensions.kt`        | `http.response`           | public     | `throwOnError`, `deserialize`, `buffer`, `peek`, `deserializeBodyOrNull` |
 | `Status.kt`                    | `http.response`           | public     | Total HTTP status type (class) with `isError`        |
 | `HttpException.kt`             | `http.response.exception` | public     | Abstract base for typed HTTP exceptions              |
 | `HttpExceptions.kt`            | `http.response.exception` | public     | One concrete subclass per canonical status           |
@@ -961,12 +961,12 @@ val updated = headers.newBuilder()
 | `MediaType.kt`                 | `http.common`             | public     | Parsed MIME type with charset extraction             |
 | `CommonMediaTypes.kt`          | `http.common`             | public     | Media type constants                                 |
 | `Protocol.kt`                  | `http.common`             | public     | HTTP protocol version enum                           |
-| `OperationParams.kt`           | `operation`               | public     | SPI: project operation inputs → `Request`            |
-| `OperationRequestAssembler.kt` | `operation`               | internal   | Assembles a `Request` from an `OperationParams`      |
+| `OperationRequest.kt`          | `operation`               | public     | SPI: project operation inputs → `Request`            |
+| `OperationRequestAssembler.kt` | `operation`               | internal   | Assembles a `Request` from an `OperationRequest`      |
 | `HttpTransport.kt`             | `client`                  | public     | Low-level single-exchange transport SPI              |
 | `Sender.kt`                    | `client`                  | public     | Caller-facing sync/async send seam                   |
 | `Call.kt`                      | `client`                  | public     | Per-call state passed to hooks, auth, and transports |
 | `TransportFailures.kt`         | `client`                  | public     | Shared pre-send checks and failure classification    |
 | `ProxyOptions.kt`              | `client`                  | public     | Proxy configuration and environment parsing          |
 | `Clock.kt`                     | `config`                  | public     | Monotonic / wall clock and sleep seam                |
-| `Builder.kt`                   | `core` (root)             | public     | Generic `Builder<T>` interface                       |
+| `SdkBuilder.kt`                | `core` (root)             | public     | Generic `SdkBuilder<T>` interface                    |

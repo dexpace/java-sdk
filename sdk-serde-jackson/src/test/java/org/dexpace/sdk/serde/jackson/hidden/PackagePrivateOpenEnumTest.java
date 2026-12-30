@@ -65,7 +65,7 @@ final class PackagePrivateOpenEnumTest {
 
     @Test
     void failsAsADeserializationExceptionWhenAccessOverridesAreDisabled() {
-        Serde serde = JacksonSerde.from(
+        Serde serde = JacksonSerde.create(
                 JsonMapper.builder().disable(MapperFeature.CAN_OVERRIDE_ACCESS_MODIFIERS).build());
 
         DeserializationException failure = assertThrows(

@@ -15,8 +15,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
-import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -24,8 +23,8 @@ import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.instrumentation.NoopSpan
-import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
@@ -34,7 +33,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
@@ -87,7 +86,7 @@ class SegmentFailureTest {
         val transport = respondingTransport()
         val future = propagating(transport, restoreFailingAt(1, boom)).sendAsync(sampleReq)
         assertSame(boom, failureOf(future))
-        assertEquals(0, transport.callCount)
+        assertEquals(0, transport.requestCount)
     }
 
     @Test
@@ -112,7 +111,7 @@ class SegmentFailureTest {
     fun `a scope close that throws while a stage is pending ends the call and closes the late response`() {
         val boom = IllegalStateException("close")
         val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val future = propagating(transport, closeFailingAt(1, boom)).sendAsync(sampleReq)
         assertSame(boom, failureOf(future))
         stage.complete(TestExecutors.okResponse(sampleReq, body))
@@ -125,7 +124,7 @@ class SegmentFailureTest {
         val stage = CompletableFuture<Response>()
         val sent = CountDownLatch(1)
         val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage.also { sent.countDown() } }
+            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage.also { sent.countDown() } }
         val future = propagating(transport, restoreFailingAt(2, boom)).sendAsync(sampleReq)
         assertTrue(sent.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
         awaitDependent(stage)
@@ -139,7 +138,7 @@ class SegmentFailureTest {
         val boom = IllegalStateException("close")
         val first = CompletableFuture<Response>()
         val transport =
-            FakeHttpTransport(asyncMode = true)
+            FakeHttpTransport(nonBlocking = true)
                 .enqueueHandler { _, _ -> first }
                 .enqueueHandler { _, _ -> CompletableFuture() }
         val future = propagating(transport, closeFailingAt(2, boom)).sendAsync(sampleReq)
@@ -156,16 +155,16 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(pool)
-                .propagate { if (failing.get() == 1) throw boom else Restorer { ContextScope { } } }
+                .addContextPropagator { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
                 .intercept(Position.CALL) { req, chain ->
                     failing.set(1)
-                    val side = chain.call.sideSender.sendAsync(req)
+                    val side = chain.call.detachedSideSender.sendAsync(req)
                     failing.set(0)
                     assertSame(boom, failureOf(side))
                     chain.proceed(req)
                 }.build()
         pipeline.sendAsync(sampleReq).get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
-        assertEquals(1, transport.callCount)
+        assertEquals(1, transport.requestCount)
 
         failing.set(1)
         assertSame(boom, failureOf(pipeline.sendAsync(sampleReq)))
@@ -175,7 +174,7 @@ class SegmentFailureTest {
     fun `a cancellation a propagator throws does not read as the caller's`() {
         val foreign = CancellationException("foreign")
         val capturing =
-            HttpPipeline.builder(respondingTransport()).executor(pool).propagate { throw foreign }.build()
+            HttpPipeline.builder(respondingTransport()).executor(pool).addContextPropagator { throw foreign }.build()
         val restoring = propagating(respondingTransport(), restoreFailingAt(1, foreign))
         for (pipeline in listOf(capturing, restoring)) {
             val future = pipeline.sendAsync(sampleReq)
@@ -188,9 +187,9 @@ class SegmentFailureTest {
     fun `a cancellation a scope close throws does not read as the caller's, whenever it is thrown`() {
         val foreign = CancellationException("foreign")
         // Close 1 with the stage pending or done, and close 2 after a resumption that suspended again.
-        val pending = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() }
+        val pending = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> CompletableFuture() }
         val resumed =
-            FakeHttpTransport(asyncMode = true)
+            FakeHttpTransport(nonBlocking = true)
                 .enqueueHandler { _, _ -> CompletableFuture<Response>().also { failLater(it) } }
                 .enqueueHandler { _, _ -> CompletableFuture() }
         val futures =
@@ -214,7 +213,7 @@ class SegmentFailureTest {
         val tasks = AtomicInteger()
         val stage = CompletableFuture<Response>()
         val onResumption =
-            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage })
+            HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage })
                 .executor { if (tasks.incrementAndGet() == 1) it.run() else throw foreign }
                 .build()
         val futures = listOf(onFirstTask.sendAsync(sampleReq), onResumption.sendAsync(sampleReq))
@@ -286,7 +285,7 @@ class SegmentFailureTest {
     ): Throwable? {
         val sending = CountDownLatch(1)
         val transport =
-            FakeHttpTransport(asyncMode = isAsyncTransport).enqueueHandler { _, _ ->
+            FakeHttpTransport(nonBlocking = isAsyncTransport).enqueueHandler { _, _ ->
                 CompletableFuture<Response>().also { sending.countDown() }
             }
         val pipeline = configure(HttpPipeline.builder(transport)).build()
@@ -328,7 +327,7 @@ class SegmentFailureTest {
                     val foreign = CancellationException("foreign")
                     val transport =
                         if (isPending) {
-                            FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                            FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                                 CompletableFuture<Response>().also { answerLater(it) }
                             }
                         } else {
@@ -337,7 +336,7 @@ class SegmentFailureTest {
                     val tracer = CancellingTracer(foreign, failsAtStart)
                     val pipeline =
                         HttpPipeline.builder(transport)
-                            .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                            .install(Tracing.create(tracer))
                             .executor(pool)
                             .build()
                     val future: Future<*> =
@@ -379,11 +378,11 @@ class SegmentFailureTest {
         val boom = IllegalStateException("close")
         val stage = CompletableFuture<Response>()
         val reachedExecutor = LinkedBlockingQueue<Throwable>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> stage }
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(reportingExecutor(reachedExecutor))
-                .propagate(closeFailingAt(2, boom))
+                .addContextPropagator(closeFailingAt(2, boom))
                 .build()
         val future = pipeline.sendAsync(sampleReq)
         awaitDependent(stage)
@@ -397,11 +396,11 @@ class SegmentFailureTest {
     fun `a virtual-machine error from a scope close fails the call and leaves the executor's task`() {
         val fatal = OutOfMemoryError("close")
         val reachedExecutor = LinkedBlockingQueue<Throwable>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() }
+        val transport = FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ -> CompletableFuture() }
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(reportingExecutor(reachedExecutor))
-                .propagate { Restorer { closingOnce(fatal) } }
+                .addContextPropagator { ContextSnapshot { closingOnce(fatal) } }
                 .build()
         val future = pipeline.sendAsync(sampleReq)
         assertSame<Throwable?>(fatal, reachedExecutor.poll(FAILSAFE_SECONDS, TimeUnit.SECONDS))
@@ -441,8 +440,8 @@ class SegmentFailureTest {
             awaitDependent(stage)
             stage.complete(sampleReq)
             assertSame(boom, failureOf(sent), "close $failingClose")
-            assertEquals(failingClose - 1, transport.callCount, "close 1 ends the call before it sends")
-            assertEquals(transport.callCount, held.closeCount, "close $failingClose")
+            assertEquals(failingClose - 1, transport.requestCount, "close 1 ends the call before it sends")
+            assertEquals(transport.requestCount, held.closeCount, "close $failingClose")
         }
     }
 
@@ -564,7 +563,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .executor(pool)
-                .propagate { Restorer { ContextScope { if (forking.get()) throw boom } } }
+                .addContextPropagator { ContextSnapshot { ContextScope { if (forking.get()) throw boom } } }
                 .intercept(Position.CALL) { req, chain ->
                     val fork =
                         chain.call.fork {
@@ -595,10 +594,10 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .executor(pool)
-                .propagate { if (failing.get() == 1) throw boom else Restorer { ContextScope { } } }
+                .addContextPropagator { if (failing.get() == 1) throw boom else ContextSnapshot { ContextScope { } } }
                 .install(
                     Auth.builder()
-                        .authenticator(HttpBearerAuthenticator("oauth", credential))
+                        .addAuthenticator(HttpBearerAuthenticator("oauth", credential))
                         .defaultSecurity(SecurityRequirement.of("oauth"))
                         .build(),
                 ).build()
@@ -616,7 +615,7 @@ class SegmentFailureTest {
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) })
                     .configureCallSpan(spanLifecycle(endFailure = boom, ends = ends))
-                    .eventSink(finishedSink(finished))
+                    .addEventSink(finishedSink(finished))
                     .build()
             assertSame(boom, assertFailsWith<IllegalStateException>(driver) { send(pipeline, sampleReq) })
             assertEquals(1, held.closeCount, driver)
@@ -631,7 +630,7 @@ class SegmentFailureTest {
     private fun propagating(
         transport: FakeHttpTransport,
         propagator: ContextPropagator,
-    ): HttpPipeline = HttpPipeline.builder(transport).executor(pool).propagate(propagator).build()
+    ): HttpPipeline = HttpPipeline.builder(transport).executor(pool).addContextPropagator(propagator).build()
 
     /** Runs tasks on [pool], reporting what one throws, which the pool would only print. */
     private fun reportingExecutor(thrown: LinkedBlockingQueue<Throwable>): Executor =
@@ -672,7 +671,7 @@ class SegmentFailureTest {
     ): ContextPropagator {
         val restores = AtomicInteger()
         return ContextPropagator {
-            Restorer { if (restores.incrementAndGet() == segment) throw failure else ContextScope { } }
+            ContextSnapshot { if (restores.incrementAndGet() == segment) throw failure else ContextScope { } }
         }
     }
 
@@ -682,7 +681,7 @@ class SegmentFailureTest {
     ): ContextPropagator {
         val closes = AtomicInteger()
         return ContextPropagator {
-            Restorer { ContextScope { if (closes.incrementAndGet() == segment) throw failure } }
+            ContextSnapshot { ContextScope { if (closes.incrementAndGet() == segment) throw failure } }
         }
     }
 
