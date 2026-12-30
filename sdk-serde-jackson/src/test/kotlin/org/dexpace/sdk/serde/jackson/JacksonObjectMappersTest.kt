@@ -32,7 +32,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `default mapper deserializes JSON with extra field successfully`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // The DTO has fields name+count; the JSON adds an unknown 'extra'. FAIL_ON_UNKNOWN=false
         // must allow this and yield a well-formed Simple.
         val json = """{"name":"alice","count":3,"extra":"ignored"}"""
@@ -42,7 +42,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `ISO-8601 instant round-trip not numeric timestamp`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         val moment = Instant.parse("2026-01-15T10:30:00Z")
         val serialized = mapper.writeValueAsString(WithInstant(moment))
         // WRITE_DATES_AS_TIMESTAMPS=false → string form, not a number.
@@ -56,8 +56,8 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `default mapper is a fresh instance each call`() {
-        val a = JacksonObjectMappers.defaultObjectMapper()
-        val b = JacksonObjectMappers.defaultObjectMapper()
+        val a = JacksonObjectMappers.createDefault()
+        val b = JacksonObjectMappers.createDefault()
         // Distinct mappers — caller-owned, no shared mutable state.
         assertTrue(a !== b)
     }
@@ -68,7 +68,7 @@ class JacksonObjectMappersTest {
     fun `default mapper leaves the caller's streams open on write and read`() {
         // Jackson closes a stream it writes to or reads from unless told not to; the SDK's mapper
         // leaves a caller-owned stream open, so the caller can keep using it.
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         val sink = ByteArrayOutputStream()
         var outputCloses = 0
         val output =
@@ -93,7 +93,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `string for an integer field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // The headline case: a wire string "5" must NOT slip into a numeric field.
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":"5","ratio":1.5}""")
@@ -102,7 +102,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `string for a floating-point field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":5,"ratio":"1.5"}""")
         }
@@ -110,7 +110,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `string for a boolean field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Flag>("""{"enabled":"true"}""")
         }
@@ -118,7 +118,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `number for a string field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Label>("""{"text":5}""")
         }
@@ -126,7 +126,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `boolean for a string field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Label>("""{"text":true}""")
         }
@@ -134,7 +134,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `genuine numeric, floating-point, boolean and string values still bind`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // The lockdown must not break correctly-typed payloads.
         assertEquals(Numbers(5, 1.5), mapper.readValue<Numbers>("""{"count":5,"ratio":1.5}"""))
         assertEquals(Flag(true), mapper.readValue<Flag>("""{"enabled":true}"""))
@@ -143,14 +143,14 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `integer for a floating-point field still widens`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // int -> double is a numeric widening, not a cross-shape coercion: it must keep working.
         assertEquals(Numbers(1, 2.0), mapper.readValue<Numbers>("""{"count":1,"ratio":2}"""))
     }
 
     @Test
     fun `floating-point for an integer field is rejected, not truncated`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // 1.5 -> Int would silently truncate to 1; the lossy narrowing must fail loudly instead.
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":1.5,"ratio":2.0}""")
@@ -159,7 +159,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `boolean for a floating-point field is rejected, not coerced`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // Symmetric with the boolean<->integer rejections: true must not become 1.0.
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":1,"ratio":true}""")
@@ -168,7 +168,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `empty string for an integer field is rejected, not coerced to null or zero`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // Jackson otherwise turns "" into a null/zero scalar, masking a malformed payload.
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":"","ratio":1.5}""")
@@ -177,7 +177,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `empty string for a floating-point field is rejected, not coerced to null or zero`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Numbers>("""{"count":5,"ratio":""}""")
         }
@@ -185,7 +185,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `empty string for a boolean field is rejected, not coerced to null`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         assertFailsWith<MismatchedInputException> {
             mapper.readValue<Flag>("""{"enabled":""}""")
         }
@@ -193,7 +193,7 @@ class JacksonObjectMappersTest {
 
     @Test
     fun `empty string still binds to a string field`() {
-        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val mapper = JacksonObjectMappers.createDefault()
         // "" is a legitimate string value: the lockdown must not reject it for a textual target.
         assertEquals(Label(""), mapper.readValue<Label>("""{"text":""}"""))
     }

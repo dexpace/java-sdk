@@ -17,20 +17,20 @@ import java.util.Locale
  * keyed by the (nonce, cnonce) pair rather than being a static derivation of the
  * password. Non-session variants compute HA1 as `H(username:realm:password)`.
  *
- * [javaName] is the algorithm string passed to `MessageDigest.getInstance(...)`.
+ * [jcaAlgorithm] is the algorithm string passed to `MessageDigest.getInstance(...)`.
  * Both session and non-session variants share the same JDK algorithm — what
  * changes is how HA1 is constructed (see [DigestChallengeHandler]).
  *
  * The header `algorithm` parameter emitted on the `Authorization` reply uses the
- * full RFC 7616 spelling (e.g. `SHA-256-sess`) via [headerName].
+ * full RFC 7616 spelling (e.g. `SHA-256-sess`) via [wireName].
  *
  * SHA-512-256 (RFC 7616) is intentionally NOT supported in v1; servers offering
  * only that algorithm will fall through to `canHandle == false`.
  */
 public enum class DigestAlgorithm(
-    public val javaName: String,
-    public val sessionVariant: Boolean,
-    public val headerName: String,
+    public val jcaAlgorithm: String,
+    public val isSessionVariant: Boolean,
+    public val wireName: String,
 ) {
     MD5("MD5", false, "MD5"),
     MD5_SESS("MD5", true, "MD5-sess"),
@@ -44,7 +44,7 @@ public enum class DigestAlgorithm(
          * null for absent / unsupported algorithms (e.g. `SHA-512-256`).
          */
         @JvmStatic
-        public fun fromString(raw: String): DigestAlgorithm? =
+        public fun parse(raw: String): DigestAlgorithm? =
             when (raw.uppercase(Locale.US)) {
                 "MD5" -> MD5
                 "MD5-SESS" -> MD5_SESS

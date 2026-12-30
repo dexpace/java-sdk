@@ -52,7 +52,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.dexpace.sdk.core.serde.JsonField
-import org.dexpace.sdk.core.serde.RawJson
+import org.dexpace.sdk.core.serde.JsonValue
 import org.dexpace.sdk.core.serde.Tristate
 import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
@@ -77,17 +77,17 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class JsonFieldModuleTest {
-    data class Holder(val x: JsonField<String> = JsonField.Missing)
+    data class Holder(val x: JsonField<String> = JsonField.Absent)
 
-    data class IntHolder(val n: JsonField<Int> = JsonField.Missing)
+    data class IntHolder(val n: JsonField<Int> = JsonField.Absent)
 
-    data class DecimalHolder(val d: JsonField<BigDecimal> = JsonField.Missing)
+    data class DecimalHolder(val d: JsonField<BigDecimal> = JsonField.Absent)
 
-    data class AnyHolder(val v: JsonField<Any> = JsonField.Missing)
+    data class AnyHolder(val v: JsonField<Any> = JsonField.Absent)
 
     data class Inner(val k: String)
 
-    data class NestedHolder(val inner: JsonField<Inner> = JsonField.Missing)
+    data class NestedHolder(val inner: JsonField<Inner> = JsonField.Absent)
 
     /** Bound through the Kotlin creator with no defaults, so a missing key hits the absent-value hook. */
     data class CreatorBound(val name: JsonField<String>, val count: JsonField<Int>)
@@ -110,17 +110,17 @@ class JsonFieldModuleTest {
     data class Cat(val lives: Int) : Animal()
 
     data class Zoo(
-        val pet: JsonField<Animal> = JsonField.Missing,
-        val pets: JsonField<List<Animal>> = JsonField.Missing,
+        val pet: JsonField<Animal> = JsonField.Absent,
+        val pets: JsonField<List<Animal>> = JsonField.Absent,
     )
 
     data class Formatted(
-        @get:JsonFormat(shape = JsonFormat.Shape.STRING) val id: JsonField<Long> = JsonField.Missing,
+        @get:JsonFormat(shape = JsonFormat.Shape.STRING) val id: JsonField<Long> = JsonField.Absent,
     )
 
     abstract class Shapeless
 
-    data class Broken(val shape: JsonField<Shapeless> = JsonField.Missing)
+    data class Broken(val shape: JsonField<Shapeless> = JsonField.Absent)
 
     /** A model that captures unknown members through the any-setter and re-emits them. */
     class Envelope
@@ -128,27 +128,27 @@ class JsonFieldModuleTest {
         constructor(
             @param:JsonProperty("id") val id: JsonField<Long>,
         ) {
-            private val extra = LinkedHashMap<String, RawJson>()
+            private val extra = LinkedHashMap<String, JsonValue>()
 
             @JsonAnySetter
             fun put(
                 name: String,
-                value: RawJson,
+                value: JsonValue,
             ) {
                 extra[name] = value
             }
 
             @JsonAnyGetter
-            fun extra(): Map<String, RawJson> = extra
+            fun extra(): Map<String, JsonValue> = extra
         }
 
-    data class Bag(val extra: Map<String, RawJson> = emptyMap())
+    data class Bag(val extra: Map<String, JsonValue> = emptyMap())
 
-    data class RequiredRaw(val any: RawJson)
+    data class RequiredRaw(val any: JsonValue)
 
-    data class ObjHolder(val obj: RawJson.Obj? = null)
+    data class ObjHolder(val obj: JsonValue.JsonObject? = null)
 
-    data class Duo(val a: JsonField<String> = JsonField.Missing, val b: JsonField<String> = JsonField.Missing)
+    data class Duo(val a: JsonField<String> = JsonField.Absent, val b: JsonField<String> = JsonField.Absent)
 
     data class Outer(
         @get:JsonUnwrapped(prefix = "p_") val inner: Duo,
@@ -156,25 +156,25 @@ class JsonFieldModuleTest {
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     @JsonPropertyOrder("a", "b")
-    data class Row(val a: JsonField<String> = JsonField.Missing, val b: JsonField<String> = JsonField.Missing)
+    data class Row(val a: JsonField<String> = JsonField.Absent, val b: JsonField<String> = JsonField.Absent)
 
-    data class DoubleHolder(val d: JsonField<Double> = JsonField.Missing)
+    data class DoubleHolder(val d: JsonField<Double> = JsonField.Absent)
 
-    data class FloatHolder(val f: JsonField<Float> = JsonField.Missing)
+    data class FloatHolder(val f: JsonField<Float> = JsonField.Absent)
 
-    data class BigIntegerHolder(val b: JsonField<BigInteger> = JsonField.Missing)
+    data class BigIntegerHolder(val b: JsonField<BigInteger> = JsonField.Absent)
 
-    data class Event(val t: JsonField<Instant> = JsonField.Missing, val other: String? = null)
+    data class Event(val t: JsonField<Instant> = JsonField.Absent, val other: String? = null)
 
-    data class Shelter(val pets: JsonField<List<JsonField<Animal>>> = JsonField.Missing)
+    data class Shelter(val pets: JsonField<List<JsonField<Animal>>> = JsonField.Absent)
 
-    data class Kennel(val byName: JsonField<Map<String, JsonField<Animal>>> = JsonField.Missing)
+    data class Kennel(val byName: JsonField<Map<String, JsonField<Animal>>> = JsonField.Absent)
 
-    data class Litters(val litters: JsonField<List<JsonField<List<Dog>>>> = JsonField.Missing)
+    data class Litters(val litters: JsonField<List<JsonField<List<Dog>>>> = JsonField.Absent)
 
     enum class Color { RED, GREEN }
 
-    data class Paint(val color: JsonField<Color> = JsonField.Missing)
+    data class Paint(val color: JsonField<Color> = JsonField.Absent)
 
     data class Labels(val labels: Map<String, JsonField<String>> = emptyMap())
 
@@ -184,31 +184,31 @@ class JsonFieldModuleTest {
     )
 
     data class NullsAsEmpty(
-        @param:JsonSetter(nulls = Nulls.AS_EMPTY) val x: JsonField<String> = JsonField.Missing,
+        @param:JsonSetter(nulls = Nulls.AS_EMPTY) val x: JsonField<String> = JsonField.Absent,
     )
 
     data class Mixed(
-        val a: JsonField<String> = JsonField.Missing,
-        val pet: JsonField<Animal> = JsonField.Missing,
-        val n: JsonField<Double> = JsonField.Missing,
+        val a: JsonField<String> = JsonField.Absent,
+        val pet: JsonField<Animal> = JsonField.Absent,
+        val n: JsonField<Double> = JsonField.Absent,
     )
 
-    data class Reading(val d: JsonField<Double> = JsonField.Missing, val other: String? = null)
+    data class Reading(val d: JsonField<Double> = JsonField.Absent, val other: String? = null)
 
-    data class Span(val d: JsonField<Duration> = JsonField.Missing, val other: String? = null)
+    data class Span(val d: JsonField<Duration> = JsonField.Absent, val other: String? = null)
 
     /** Creator-bound like [CreatorBound], but the field itself is declared nullable. */
     data class NullableCreator(val x: JsonField<String>?)
 
     data class PropertyTyped(
-        @field:JsonTypeInfo(use = JsonTypeInfo.Id.CLASS) val x: JsonField<Any> = JsonField.Missing,
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.CLASS) val x: JsonField<Any> = JsonField.Absent,
     )
 
     data class Patch(val t: Tristate<String> = Tristate.Absent)
 
-    data class FloatReading(val f: JsonField<Float> = JsonField.Missing, val other: String? = null)
+    data class FloatReading(val f: JsonField<Float> = JsonField.Absent, val other: String? = null)
 
-    data class UnwrappedPart(val raw: RawJson? = null, val n: JsonField<Int> = JsonField.Missing)
+    data class UnwrappedPart(val raw: JsonValue? = null, val n: JsonField<Int> = JsonField.Absent)
 
     class Unwrapping {
         @JsonUnwrapped
@@ -221,7 +221,7 @@ class JsonFieldModuleTest {
         var label: String? = null
     }
 
-    data class Graph(val first: JsonField<Node> = JsonField.Missing, val nodes: List<Node> = emptyList())
+    data class Graph(val first: JsonField<Node> = JsonField.Absent, val nodes: List<Node> = emptyList())
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes(JsonSubTypes.Type(value = BadDog::class, name = "dog"))
@@ -232,21 +232,21 @@ class JsonFieldModuleTest {
         @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: LocalDate,
     ) : BadAnimal()
 
-    data class BadPet(val pet: JsonField<BadAnimal> = JsonField.Missing)
+    data class BadPet(val pet: JsonField<BadAnimal> = JsonField.Absent)
 
     data class PlainBadPet(val pet: BadAnimal? = null)
 
     data class BadWrap(val pet: BadAnimal? = null)
 
-    data class BadWrapHolder(val wrap: JsonField<BadWrap> = JsonField.Missing)
+    data class BadWrapHolder(val wrap: JsonField<BadWrap> = JsonField.Absent)
 
     data class DecimalBox(val d: BigDecimal)
 
     /** Value-level failures that a collection or bean deserializer wraps in a plain JsonMappingException. */
     data class Wrapped(
-        val ts: JsonField<List<Instant>> = JsonField.Missing,
-        val ds: JsonField<List<Duration>> = JsonField.Missing,
-        val box: JsonField<DecimalBox> = JsonField.Missing,
+        val ts: JsonField<List<Instant>> = JsonField.Absent,
+        val ds: JsonField<List<Duration>> = JsonField.Absent,
+        val box: JsonField<DecimalBox> = JsonField.Absent,
         val other: String? = null,
     )
 
@@ -324,14 +324,14 @@ class JsonFieldModuleTest {
 
     /** Each way a model can reject a value while it is read, followed by a sibling field. */
     data class Rejecting(
-        val limits: JsonField<Limits> = JsonField.Missing,
-        val limitsList: JsonField<List<Limits>> = JsonField.Missing,
-        val creator: JsonField<CreatorLimits> = JsonField.Missing,
-        val paint: JsonField<NamedPaint> = JsonField.Missing,
-        val built: JsonField<BuiltLimits> = JsonField.Missing,
-        val counters: JsonField<Counters> = JsonField.Missing,
-        val count: JsonField<NonNegative> = JsonField.Missing,
-        val counts: JsonField<List<NonNegative>> = JsonField.Missing,
+        val limits: JsonField<Limits> = JsonField.Absent,
+        val limitsList: JsonField<List<Limits>> = JsonField.Absent,
+        val creator: JsonField<CreatorLimits> = JsonField.Absent,
+        val paint: JsonField<NamedPaint> = JsonField.Absent,
+        val built: JsonField<BuiltLimits> = JsonField.Absent,
+        val counters: JsonField<Counters> = JsonField.Absent,
+        val count: JsonField<NonNegative> = JsonField.Absent,
+        val counts: JsonField<List<NonNegative>> = JsonField.Absent,
         val other: String? = null,
     )
 
@@ -354,7 +354,7 @@ class JsonFieldModuleTest {
         }
     }
 
-    data class FaultyHolder(val f: JsonField<Faulty> = JsonField.Missing, val other: String? = null)
+    data class FaultyHolder(val f: JsonField<Faulty> = JsonField.Absent, val other: String? = null)
 
     /** Setter-bound; Jackson invokes the setter reflectively and wraps the [Error] it throws. */
     class AssertingSetter {
@@ -376,8 +376,8 @@ class JsonFieldModuleTest {
     }
 
     data class FatalHolder(
-        val setter: JsonField<AssertingSetter> = JsonField.Missing,
-        val anySetter: JsonField<ExhaustedAnySetter> = JsonField.Missing,
+        val setter: JsonField<AssertingSetter> = JsonField.Absent,
+        val anySetter: JsonField<ExhaustedAnySetter> = JsonField.Absent,
         val other: String? = null,
     )
 
@@ -406,19 +406,19 @@ class JsonFieldModuleTest {
     }
 
     data class InterruptedHolder(
-        val i: JsonField<Interrupted> = JsonField.Missing,
-        val setter: JsonField<InterruptedSetter> = JsonField.Missing,
+        val i: JsonField<Interrupted> = JsonField.Absent,
+        val setter: JsonField<InterruptedSetter> = JsonField.Absent,
         val other: String? = null,
     )
 
     /** `T`'s deserializer takes the property's `@JsonFormat` only when it is resolved for this property. */
     data class Dated(
-        @field:JsonFormat(pattern = "dd/MM/yyyy") val d: JsonField<LocalDate> = JsonField.Missing,
+        @field:JsonFormat(pattern = "dd/MM/yyyy") val d: JsonField<LocalDate> = JsonField.Absent,
     )
 
     /** A malformed pattern that `T`'s deserializer rejects when it is resolved for this property. */
     data class BadlyDated(
-        @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: JsonField<LocalDate> = JsonField.Missing,
+        @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: JsonField<LocalDate> = JsonField.Absent,
     )
 
     data class PlainBadlyDated(
@@ -430,7 +430,7 @@ class JsonFieldModuleTest {
      * element type deserializer is resolved for this property; [plain] is the same annotation on a plain property.
      */
     data class TolerantZoo(
-        @field:JsonIgnoreProperties(ignoreUnknown = true) val pet: JsonField<Animal> = JsonField.Missing,
+        @field:JsonIgnoreProperties(ignoreUnknown = true) val pet: JsonField<Animal> = JsonField.Absent,
         @field:JsonIgnoreProperties(ignoreUnknown = true) val plain: Animal? = null,
     )
 
@@ -451,7 +451,7 @@ class JsonFieldModuleTest {
         }
     }
 
-    data class LoopingHolder(val l: JsonField<Looping> = JsonField.Missing, val other: String? = null)
+    data class LoopingHolder(val l: JsonField<Looping> = JsonField.Absent, val other: String? = null)
 
     /** Its type id is written last, so Jackson buffers the whole object before reading its members. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -459,9 +459,9 @@ class JsonFieldModuleTest {
     sealed class Measurement
 
     data class Measured(
-        val amount: JsonField<BigDecimal> = JsonField.Missing,
-        val ratio: JsonField<Double> = JsonField.Missing,
-        val extra: RawJson? = null,
+        val amount: JsonField<BigDecimal> = JsonField.Absent,
+        val ratio: JsonField<Double> = JsonField.Absent,
+        val extra: JsonValue? = null,
     ) : Measurement()
 
     /** Reads a `JsonField<Animal>` through the deserializer as Jackson caches it, before contextualisation. */
@@ -482,14 +482,14 @@ class JsonFieldModuleTest {
     /** Setter-bound, so Jackson itself accepts the `@JsonUnwrapped` it rejects on a creator parameter. */
     class UnwrappedField {
         @JsonUnwrapped
-        var pair: JsonField<Letters> = JsonField.Missing
+        var pair: JsonField<Letters> = JsonField.Absent
         var other: String? = null
     }
 
     class OwnReader {
         @JsonUnwrapped
         @JsonDeserialize(using = LettersReader::class)
-        var pair: JsonField<Letters> = JsonField.Missing
+        var pair: JsonField<Letters> = JsonField.Absent
     }
 
     class LettersReader : JsonDeserializer<JsonField<Letters>>() {
@@ -504,11 +504,11 @@ class JsonFieldModuleTest {
         var labels: Map<String, JsonField<String>> = emptyMap()
     }
 
-    data class RawHolder(val r: JsonField<RawJson> = JsonField.Missing)
+    data class RawHolder(val r: JsonField<JsonValue> = JsonField.Absent)
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     data class MarkedRow(
-        @get:JsonSerialize(using = MarkerSerializer::class) val a: JsonField<String> = JsonField.Missing,
+        @get:JsonSerialize(using = MarkerSerializer::class) val a: JsonField<String> = JsonField.Absent,
     )
 
     /** A caller-side serializer that writes a marker, to observe which handler Jackson picks. */
@@ -525,7 +525,7 @@ class JsonFieldModuleTest {
     /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
     class NoCopyMapper : ObjectMapper()
 
-    private val mapper: ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
+    private val mapper: ObjectMapper = JacksonObjectMappers.createDefault()
 
     /** Accepts `NaN`, `Infinity`, and `-Infinity` as number tokens. */
     private val lenient: ObjectMapper =
@@ -550,7 +550,7 @@ class JsonFieldModuleTest {
 
     @Test
     fun `decodes absent null bound and unbindable values into the four states`() {
-        assertSame(JsonField.Missing, mapper.readValue<Holder>("""{}""").x)
+        assertSame(JsonField.Absent, mapper.readValue<Holder>("""{}""").x)
         assertSame(JsonField.Null, mapper.readValue<Holder>("""{"x":null}""").x)
         assertEquals(JsonField.Known("value"), mapper.readValue<Holder>("""{"x":"value"}""").x)
         assertEquals(JsonField.Known(42), mapper.readValue<IntHolder>("""{"n":42}""").n)
@@ -561,19 +561,24 @@ class JsonFieldModuleTest {
     fun `a value that does not bind is captured as Raw without failing the document`() {
         val parsed: IntHolder = mapper.readValue("""{"n":{"unexpected":[1,2.50]}}""")
         val expected =
-            RawJson.Obj.of(
-                mapOf("unexpected" to RawJson.Arr.of(listOf(RawJson.Num.of("1"), RawJson.Num.of("2.50")))),
+            JsonValue.JsonObject.of(
+                mapOf(
+                    "unexpected" to
+                        JsonValue.JsonArray.of(
+                            listOf(JsonValue.JsonNumber.of("1"), JsonValue.JsonNumber.of("2.50")),
+                        ),
+                ),
             )
         assertEquals(JsonField.Raw(expected), parsed.n)
-        assertEquals(JsonField.Raw(RawJson.Num.of("1.5")), mapper.readValue<IntHolder>("""{"n":1.5}""").n)
-        assertEquals(JsonField.Raw(RawJson.Str("7")), mapper.readValue<IntHolder>("""{"n":"7"}""").n)
-        assertEquals(JsonField.Raw(RawJson.Bool.TRUE), mapper.readValue<Holder>("""{"x":true}""").x)
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1.5")), mapper.readValue<IntHolder>("""{"n":1.5}""").n)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("7")), mapper.readValue<IntHolder>("""{"n":"7"}""").n)
+        assertEquals(JsonField.Raw(JsonValue.JsonBoolean.TRUE), mapper.readValue<Holder>("""{"x":true}""").x)
     }
 
     @Test
     fun `an integer that overflows the declared type is captured as Raw`() {
         val decoded = mapper.readValue<IntHolder>("""{"n":99999999999}""")
-        assertEquals(JsonField.Raw(RawJson.Num.of("99999999999")), decoded.n)
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("99999999999")), decoded.n)
     }
 
     @Test
@@ -581,11 +586,11 @@ class JsonFieldModuleTest {
         for (literal in listOf("1e400", "-1e400", "1" + "0".repeat(400))) {
             val json = """{"d":$literal}"""
             val parsed: DoubleHolder = mapper.readValue(json)
-            assertEquals(JsonField.Raw(RawJson.Num.of(literal)), parsed.d, "decoding $literal")
+            assertEquals(JsonField.Raw(JsonValue.JsonNumber.of(literal)), parsed.d, "decoding $literal")
             assertEquals(json, mapper.writeValueAsString(parsed), "re-encoding $literal")
         }
         val float: FloatHolder = mapper.readValue("""{"f":1e39}""")
-        assertEquals(JsonField.Raw(RawJson.Num.of("1e39")), float.f)
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e39")), float.f)
         assertEquals("""{"f":1e39}""", mapper.writeValueAsString(float))
         // Underflow is ordinary rounding, and a quoted "Infinity" is a string Jackson coerces on purpose.
         assertEquals(JsonField.Known(0.0), mapper.readValue<DoubleHolder>("""{"d":1e-400}""").d)
@@ -603,7 +608,7 @@ class JsonFieldModuleTest {
             permissive.readValue<DoubleHolder>("""{"d":"1e400"}""").d,
         )
         val unwrapping =
-            JacksonObjectMappers.defaultObjectMapper().enable(DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS)
+            JacksonObjectMappers.createDefault().enable(DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS)
         assertEquals(
             JsonField.Known(Double.POSITIVE_INFINITY),
             unwrapping.readValue<DoubleHolder>("""{"d":[1e400]}""").d,
@@ -626,7 +631,10 @@ class JsonFieldModuleTest {
         val float: FloatHolder = lenient.readValue("""{"f":Infinity}""")
         assertEquals(JsonField.Known(Float.POSITIVE_INFINITY), float.f)
         // Under the same mapper a finite literal that overflows is still Raw: the token decides, not the feature.
-        assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), lenient.readValue<DoubleHolder>("""{"d":1e400}""").d)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonNumber.of("1e400")),
+            lenient.readValue<DoubleHolder>("""{"d":1e400}""").d,
+        )
 
         // Jackson's -INF / +INF spellings bind like the others, and the sibling field still decodes.
         for ((token, expected) in listOf("-INF" to Double.NEGATIVE_INFINITY, "+INF" to Double.POSITIVE_INFINITY)) {
@@ -642,20 +650,20 @@ class JsonFieldModuleTest {
     @Test
     fun `a value-level JDK failure is captured as Raw without failing the document`() {
         val event: Event = mapper.readValue("""{"t":1e20,"other":"x"}""")
-        assertEquals(JsonField.Raw(RawJson.Num.of("1e20")), event.t)
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e20")), event.t)
         assertEquals("x", event.other)
 
         for (literal in listOf("1e9999999999", "1e-9999999999")) {
             val json = """{"d":$literal}"""
             val parsed: DecimalHolder = mapper.readValue(json)
-            assertEquals(JsonField.Raw(RawJson.Num.of(literal)), parsed.d, "decoding $literal")
+            assertEquals(JsonField.Raw(JsonValue.JsonNumber.of(literal)), parsed.d, "decoding $literal")
             assertEquals(json, mapper.writeValueAsString(parsed), "re-encoding $literal")
         }
 
         // A bare mapper accepts float-to-integer coercion, so the BigInteger bind reaches the BigDecimal parse.
         val bare = JsonMapper.builder().addModule(KotlinModule.Builder().build()).addModule(JsonFieldModule()).build()
         assertEquals(
-            JsonField.Raw(RawJson.Num.of("1e9999999999")),
+            JsonField.Raw(JsonValue.JsonNumber.of("1e9999999999")),
             bare.readValue<BigIntegerHolder>("""{"b":1e9999999999}""").b,
         )
         assertEquals(JsonField.Known(BigInteger("100")), bare.readValue<BigIntegerHolder>("""{"b":1e2}""").b)
@@ -665,9 +673,15 @@ class JsonFieldModuleTest {
     fun `a value-level failure wrapped by a collection or bean deserializer is captured as Raw`() {
         val json = """{"ts":[1e20],"ds":[-9223372036854775808.5],"box":{"d":1e9999999999},"other":"x"}"""
         val parsed: Wrapped = mapper.readValue(json)
-        assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("1e20")))), parsed.ts)
-        assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("-9223372036854775808.5")))), parsed.ds)
-        assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("d" to RawJson.Num.of("1e9999999999")))), parsed.box)
+        assertEquals(JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1e20")))), parsed.ts)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("-9223372036854775808.5")))),
+            parsed.ds,
+        )
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonObject.of(mapOf("d" to JsonValue.JsonNumber.of("1e9999999999")))),
+            parsed.box,
+        )
         assertEquals("x", parsed.other)
         assertEquals(json, mapper.writeValueAsString(parsed))
     }
@@ -678,7 +692,10 @@ class JsonFieldModuleTest {
             JsonField.Known(LocalDate.of(2026, 12, 14)),
             mapper.readValue<Dated>("""{"d":"14/12/2026"}""").d,
         )
-        assertEquals(JsonField.Raw(RawJson.Str("2026-12-14")), mapper.readValue<Dated>("""{"d":"2026-12-14"}""").d)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonString("2026-12-14")),
+            mapper.readValue<Dated>("""{"d":"2026-12-14"}""").d,
+        )
     }
 
     @Test
@@ -709,10 +726,10 @@ class JsonFieldModuleTest {
         // reads the type id, inside the bind, and raises the malformed pattern as a plain IllegalArgumentException.
         val pet = """{"pet":{"type":"dog","born":"2020-01-01"}}"""
         assertFailsWith<JsonMappingException> { mapper.readValue<PlainBadPet>(pet) }
-        val raw = JsonField.Raw(mapper.readValue("""{"type":"dog","born":"2020-01-01"}""", RawJson::class.java))
+        val raw = JsonField.Raw(mapper.readValue("""{"type":"dog","born":"2020-01-01"}""", JsonValue::class.java))
         repeat(2) { assertEquals(raw, mapper.readValue<BadPet>(pet).pet) }
         assertEquals(
-            JsonField.Raw(RawJson.Obj.of(mapOf("pet" to raw.json))),
+            JsonField.Raw(JsonValue.JsonObject.of(mapOf("pet" to raw.json))),
             mapper.readValue<BadWrapHolder>("""{"wrap":$pet}""").wrap,
         )
     }
@@ -745,7 +762,7 @@ class JsonFieldModuleTest {
                 "counts" to parsed.counts,
             )
         for ((name, value) in members) {
-            assertEquals(JsonField.Raw(mapper.readValue(value, RawJson::class.java)), fields[name], name)
+            assertEquals(JsonField.Raw(mapper.readValue(value, JsonValue::class.java)), fields[name], name)
         }
         assertEquals("x", parsed.other)
         assertEquals(json, mapper.writeValueAsString(parsed))
@@ -760,7 +777,7 @@ class JsonFieldModuleTest {
     @Test
     fun `any exception from the bind yields Raw while an Error propagates`() {
         val parsed: FaultyHolder = mapper.readValue("""{"f":"fail","other":"x"}""")
-        assertEquals(JsonField.Raw(RawJson.Str("fail")), parsed.f)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("fail")), parsed.f)
         assertEquals("x", parsed.other)
         assertFailsWith<NotImplementedError> { mapper.readValue<FaultyHolder>("""{"f":"error"}""") }
         // Also when the model itself wraps the Error in an ordinary exception.
@@ -782,7 +799,7 @@ class JsonFieldModuleTest {
     fun `an interrupted bind yields Raw and restores the interrupt status`() {
         try {
             val direct: InterruptedHolder = mapper.readValue("""{"i":"interrupt","other":"x"}""")
-            assertEquals(JsonField.Raw(RawJson.Str("interrupt")), direct.i)
+            assertEquals(JsonField.Raw(JsonValue.JsonString("interrupt")), direct.i)
             assertEquals("x", direct.other)
             assertTrue(Thread.interrupted(), "a direct InterruptedIOException restores the interrupt status")
 
@@ -794,7 +811,7 @@ class JsonFieldModuleTest {
 
             // A read timeout is an InterruptedIOException too, but not an interrupt.
             val timedOut: InterruptedHolder = mapper.readValue("""{"i":"timeout"}""")
-            assertEquals(JsonField.Raw(RawJson.Str("timeout")), timedOut.i)
+            assertEquals(JsonField.Raw(JsonValue.JsonString("timeout")), timedOut.i)
             assertFalse(Thread.interrupted(), "a SocketTimeoutException leaves the interrupt status alone")
         } finally {
             Thread.interrupted()
@@ -805,7 +822,7 @@ class JsonFieldModuleTest {
     @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `a bind failure whose cause chain loops still yields Raw`() {
         val parsed: LoopingHolder = mapper.readValue("""{"l":"v","other":"x"}""")
-        assertEquals(JsonField.Raw(RawJson.Str("v")), parsed.l)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("v")), parsed.l)
         assertEquals("x", parsed.other)
     }
 
@@ -814,7 +831,7 @@ class JsonFieldModuleTest {
         // Long.MIN_VALUE seconds less half a second: Duration.ofSeconds overflows in Math.addExact.
         val json = """{"d":-9223372036854775808.5,"other":"x"}"""
         val span: Span = mapper.readValue(json)
-        assertEquals(JsonField.Raw(RawJson.Num.of("-9223372036854775808.5")), span.d)
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("-9223372036854775808.5")), span.d)
         assertEquals("x", span.other)
         assertEquals(json, mapper.writeValueAsString(span))
         assertEquals(JsonField.Known(Duration.ofMillis(1500)), mapper.readValue<Span>("""{"d":1.5}""").d)
@@ -824,13 +841,13 @@ class JsonFieldModuleTest {
     fun `an unknown enum constant is captured as Raw and re-emitted verbatim`() {
         val json = """{"color":"PURPLE"}"""
         val parsed: Paint = mapper.readValue(json)
-        assertEquals(JsonField.Raw(RawJson.Str("PURPLE")), parsed.color)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("PURPLE")), parsed.color)
         assertEquals(json, mapper.writeValueAsString(parsed))
         assertEquals(JsonField.Known(Color.RED), mapper.readValue<Paint>("""{"color":"RED"}""").color)
 
         val lenient =
-            JacksonObjectMappers.defaultObjectMapper().enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL)
-        assertEquals(JsonField.Raw(RawJson.Str("PURPLE")), lenient.readValue<Paint>(json).color)
+            JacksonObjectMappers.createDefault().enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("PURPLE")), lenient.readValue<Paint>(json).color)
     }
 
     @Test
@@ -849,13 +866,13 @@ class JsonFieldModuleTest {
     @Test
     fun `an unconstrained element type keeps the value as Raw`() {
         val parsed: AnyHolder = mapper.readValue("""{"v":{"a":1.10}}""")
-        assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of("1.10")))), parsed.v)
+        assertEquals(JsonField.Raw(JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of("1.10")))), parsed.v)
     }
 
     @Test
-    fun `a JsonField of RawJson binds any value as Known`() {
-        val parsed: JsonField<RawJson> = mapper.readValue("""[1e2]""")
-        assertEquals(JsonField.Known(RawJson.Arr.of(listOf(RawJson.Num.of("1e2")))), parsed)
+    fun `a JsonField of JsonValue binds any value as Known`() {
+        val parsed: JsonField<JsonValue> = mapper.readValue("""[1e2]""")
+        assertEquals(JsonField.Known(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1e2")))), parsed)
     }
 
     // ----- number fidelity -----
@@ -871,24 +888,29 @@ class JsonFieldModuleTest {
         for (literal in literals) {
             val json = """{"x":$literal}"""
             val parsed: Holder = mapper.readValue(json)
-            assertEquals(JsonField.Raw(RawJson.Num.of(literal)), parsed.x, "decoding $literal")
+            assertEquals(JsonField.Raw(JsonValue.JsonNumber.of(literal)), parsed.x, "decoding $literal")
             assertEquals(json, mapper.writeValueAsString(parsed), "re-encoding $literal")
         }
     }
 
     @Test
     fun `an integer negative zero reads back as zero from the buffer while float literals keep their text`() {
-        // The buffer holds Int and Long integers natively, as Jackson does; RawJson read straight from the
-        // parser (a plain RawJson property, or an unconstrained JsonField) keeps the sign.
+        // The buffer holds Int and Long integers natively, as Jackson does; JsonValue read straight from the
+        // parser (a plain JsonValue property, or an unconstrained JsonField) keeps the sign.
         val json = """{"n":[-0,1,-0.0,1E+2,1.10,{"k":-0}]}"""
         assertEquals(
             """{"n":[0,1,-0.0,1E+2,1.10,{"k":0}]}""",
             mapper.writeValueAsString(mapper.readValue<IntHolder>(json)),
         )
-        val known = mapper.readValue<JsonField<RawJson>>("[-0,-0.0]")
-        assertEquals(JsonField.Known(RawJson.Arr.of(listOf(RawJson.Num.of(0), RawJson.Num.of("-0.0")))), known)
-        assertEquals(JsonField.Raw(RawJson.Num.of("-0")), mapper.readValue<AnyHolder>("""{"v":-0}""").v)
-        assertEquals("-0", mapper.writeValueAsString(mapper.readValue("-0", RawJson::class.java)))
+        val known = mapper.readValue<JsonField<JsonValue>>("[-0,-0.0]")
+        assertEquals(
+            JsonField.Known(
+                JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(0), JsonValue.JsonNumber.of("-0.0"))),
+            ),
+            known,
+        )
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("-0")), mapper.readValue<AnyHolder>("""{"v":-0}""").v)
+        assertEquals("-0", mapper.writeValueAsString(mapper.readValue("-0", JsonValue::class.java)))
     }
 
     @Test
@@ -908,8 +930,8 @@ class JsonFieldModuleTest {
         val json = """{"amount":1.000000000000000001,"ratio":1e400,"extra":[-0,-0.0,1.10],"type":"measured"}"""
         val parsed = assertIs<Measured>(mapper.readValue<Measurement>(json))
         assertEquals(JsonField.Known(BigDecimal("1.000000000000000001")), parsed.amount)
-        assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), parsed.ratio)
-        // A plain RawJson member read from Jackson's buffer gets the integer -0 back as 0, as SERDE-43 allows.
+        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e400")), parsed.ratio)
+        // A plain JsonValue member read from Jackson's buffer gets the integer -0 back as 0, as SERDE-43 allows.
         assertEquals(
             """{"type":"measured","amount":1.000000000000000001,"ratio":1e400,"extra":[0,-0.0,1.10]}""",
             mapper.writerFor(Measurement::class.java).writeValueAsString(parsed),
@@ -951,21 +973,21 @@ class JsonFieldModuleTest {
     // ----- creator-bound models -----
 
     @Test
-    fun `a missing creator property decodes to Missing and is omitted on write`() {
+    fun `a missing creator property decodes to Absent and is omitted on write`() {
         val empty: CreatorBound = mapper.readValue("""{}""")
-        assertSame(JsonField.Missing, empty.name)
-        assertSame(JsonField.Missing, empty.count)
+        assertSame(JsonField.Absent, empty.name)
+        assertSame(JsonField.Absent, empty.count)
         assertEquals("""{}""", mapper.writeValueAsString(empty))
 
         val partial: CreatorBound = mapper.readValue("""{"name":null}""")
         assertSame(JsonField.Null, partial.name)
-        assertSame(JsonField.Missing, partial.count)
+        assertSame(JsonField.Absent, partial.count)
         assertEquals("""{"name":null}""", mapper.writeValueAsString(partial))
     }
 
     @Test
-    fun `an explicit JsonCreator parameter decodes a missing key to Missing`() {
-        assertSame(JsonField.Missing, mapper.readValue<AnnotatedCreator>("""{}""").value)
+    fun `an explicit JsonCreator parameter decodes a missing key to Absent`() {
+        assertSame(JsonField.Absent, mapper.readValue<AnnotatedCreator>("""{}""").value)
         assertEquals(JsonField.Known("v"), mapper.readValue<AnnotatedCreator>("""{"value":"v"}""").value)
     }
 
@@ -1057,7 +1079,7 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `default typing that reaches a JsonField or RawJson property fails rather than guess`() {
+    fun `default typing that reaches a JsonField or JsonValue property fails rather than guess`() {
         val validator = BasicPolymorphicTypeValidator.builder().allowIfBaseType(Any::class.java).build()
         val typed =
             JsonMapper
@@ -1067,7 +1089,7 @@ class JsonFieldModuleTest {
                 .activateDefaultTyping(validator, ObjectMapper.DefaultTyping.NON_FINAL)
                 .build()
         assertFailsWith<InvalidDefinitionException> { typed.writeValueAsString(Holder(JsonField.known("s"))) }
-        assertFailsWith<InvalidDefinitionException> { typed.writeValueAsString(RequiredRaw(RawJson.Str("s"))) }
+        assertFailsWith<InvalidDefinitionException> { typed.writeValueAsString(RequiredRaw(JsonValue.JsonString("s"))) }
         assertFailsWith<MismatchedInputException> { typed.readValue<Holder>("""{"x":"s"}""") }
         assertFailsWith<MismatchedInputException> { typed.readValue<RequiredRaw>("""{"any":"s"}""") }
     }
@@ -1100,7 +1122,7 @@ class JsonFieldModuleTest {
         assertSame(backward.nodes[0], backward.first.getOrNull())
         // A forward reference has no property left to resolve into once the buffered bind is over.
         val forward = mapper.readValue<Graph>("""{"first":"n1","nodes":[$node]}""")
-        assertEquals(JsonField.Raw(RawJson.Str("n1")), forward.first)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("n1")), forward.first)
         assertEquals("a", forward.nodes[0].label)
     }
 
@@ -1114,9 +1136,9 @@ class JsonFieldModuleTest {
 
     @Test
     fun `a deserializer that yields null for a present value produces Raw`() {
-        val lenient = JacksonObjectMappers.defaultObjectMapper().disable(DeserializationFeature.FAIL_ON_INVALID_SUBTYPE)
+        val lenient = JacksonObjectMappers.createDefault().disable(DeserializationFeature.FAIL_ON_INVALID_SUBTYPE)
         val parsed: Zoo = lenient.readValue("""{"pet":{"type":"bird"}}""")
-        assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("type" to RawJson.Str("bird")))), parsed.pet)
+        assertEquals(JsonField.Raw(JsonValue.JsonObject.of(mapOf("type" to JsonValue.JsonString("bird")))), parsed.pet)
     }
 
     @Test
@@ -1127,7 +1149,7 @@ class JsonFieldModuleTest {
     @Test
     fun `a property JsonFormat does not relax strict coercion on read, so the formatted value reads back as Raw`() {
         val parsed: Formatted = mapper.readValue("""{"id":"5"}""")
-        assertEquals(JsonField.Raw(RawJson.Str("5")), parsed.id)
+        assertEquals(JsonField.Raw(JsonValue.JsonString("5")), parsed.id)
         assertEquals("""{"id":"5"}""", mapper.writeValueAsString(parsed))
     }
 
@@ -1140,7 +1162,7 @@ class JsonFieldModuleTest {
     fun `a deserializer taken before contextualisation still binds polymorphic values`() {
         val reader =
             JacksonObjectMappers
-                .defaultObjectMapper()
+                .createDefault()
                 .registerModule(SimpleModule().addDeserializer(Uncontextualised::class.java, UncontextualisedReader()))
         assertEquals(
             JsonField.Known(Cat(3)),
@@ -1164,28 +1186,31 @@ class JsonFieldModuleTest {
 
     @Test
     fun `encodes each state of a bean property`() {
-        assertEquals("""{}""", mapper.writeValueAsString(Holder(JsonField.Missing)))
+        assertEquals("""{}""", mapper.writeValueAsString(Holder(JsonField.Absent)))
         assertEquals("""{"x":null}""", mapper.writeValueAsString(Holder(JsonField.Null)))
         assertEquals("""{"x":"hello"}""", mapper.writeValueAsString(Holder(JsonField.known("hello"))))
-        val raw = RawJson.Obj.of(mapOf("a" to RawJson.Num.of("9007199254740993"), "b" to RawJson.Null))
+        val raw =
+            JsonValue.JsonObject.of(
+                mapOf("a" to JsonValue.JsonNumber.of("9007199254740993"), "b" to JsonValue.JsonNull),
+            )
         val encoded = mapper.writeValueAsString(IntHolder(JsonField.Raw(raw)))
         assertEquals("""{"n":{"a":9007199254740993,"b":null}}""", encoded)
     }
 
     @Test
-    fun `Missing degrades to null where there is no key to omit`() {
-        assertEquals("null", mapper.writeValueAsString(JsonField.Missing))
+    fun `Absent degrades to null where there is no key to omit`() {
+        assertEquals("null", mapper.writeValueAsString(JsonField.Absent))
         assertEquals("null", mapper.writeValueAsString(JsonField.Null))
-        val list: List<JsonField<String>> = listOf(JsonField.Missing, JsonField.known("x"))
+        val list: List<JsonField<String>> = listOf(JsonField.Absent, JsonField.known("x"))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(list))
         assertEquals("""[null,"x"]""", mapper.writeValueAsString(Row(b = JsonField.known("x"))))
-        // The slot is null by the property writer: a serializer named on the property never sees Missing.
+        // The slot is null by the property writer: a serializer named on the property never sees Absent.
         assertEquals("[null]", mapper.writeValueAsString(MarkedRow()))
         assertEquals("""["custom"]""", mapper.writeValueAsString(MarkedRow(JsonField.known("x"))))
     }
 
     @Test
-    fun `Missing stays omitted inside an unwrapped and renamed property`() {
+    fun `Absent stays omitted inside an unwrapped and renamed property`() {
         val outer = Outer(Duo(a = JsonField.known("x")))
         assertEquals("""{"p_a":"x"}""", mapper.writeValueAsString(outer))
     }
@@ -1193,7 +1218,7 @@ class JsonFieldModuleTest {
     @Test
     fun `every state round-trips through a bean property`() {
         val states: List<JsonField<String>> =
-            listOf(JsonField.Missing, JsonField.Null, JsonField.Known("v"), JsonField.Raw(RawJson.Num.of("12")))
+            listOf(JsonField.Absent, JsonField.Null, JsonField.Known("v"), JsonField.Raw(JsonValue.JsonNumber.of("12")))
         for (state in states) {
             val json = mapper.writeValueAsString(Holder(state))
             assertEquals(Holder(state), mapper.readValue<Holder>(json), "round-trip of $state via $json")
@@ -1202,26 +1227,26 @@ class JsonFieldModuleTest {
 
     @Test
     fun `a Known raw null reads back as Null and a Known unconstrained value reads back as Raw`() {
-        val rawNull = mapper.writeValueAsString(RawHolder(JsonField.known(RawJson.Null)))
+        val rawNull = mapper.writeValueAsString(RawHolder(JsonField.known(JsonValue.JsonNull)))
         assertEquals("""{"r":null}""", rawNull)
         assertSame(JsonField.Null, mapper.readValue<RawHolder>(rawNull).r)
 
         val unconstrained = mapper.writeValueAsString(AnyHolder(JsonField.known(mapOf("a" to 1))))
         assertEquals("""{"v":{"a":1}}""", unconstrained)
-        val expected = JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1))))
+        val expected = JsonField.Raw(JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of(1))))
         assertEquals(expected, mapper.readValue<AnyHolder>(unconstrained).v)
     }
 
     @Test
-    fun `Missing map values write null unless content inclusion omits empty values`() {
-        val labels = mapOf("a" to JsonField.Missing, "b" to JsonField.known("x"), "c" to JsonField.Null)
+    fun `Absent map values write null unless content inclusion omits empty values`() {
+        val labels = mapOf("a" to JsonField.Absent, "b" to JsonField.known("x"), "c" to JsonField.Null)
         assertEquals("""{"labels":{"a":null,"b":"x","c":null}}""", mapper.writeValueAsString(Labels(labels)))
         assertEquals("""{"labels":{"b":"x","c":null}}""", mapper.writeValueAsString(SparseLabels(labels)))
     }
 
     @Test
-    fun `nulls AS_EMPTY decodes an explicit null to Missing`() {
-        assertSame(JsonField.Missing, mapper.readValue<NullsAsEmpty>("""{"x":null}""").x)
+    fun `nulls AS_EMPTY decodes an explicit null to Absent`() {
+        assertSame(JsonField.Absent, mapper.readValue<NullsAsEmpty>("""{"x":null}""").x)
         assertEquals(JsonField.Known("v"), mapper.readValue<NullsAsEmpty>("""{"x":"v"}""").x)
     }
 
@@ -1232,16 +1257,16 @@ class JsonFieldModuleTest {
         assertEquals(
             mapOf(
                 "a" to JsonField.Known(1),
-                "b" to JsonField.Raw(RawJson.Str("x")),
+                "b" to JsonField.Raw(JsonValue.JsonString("x")),
                 "c" to JsonField.Null,
-                "d" to JsonField.Raw(RawJson.Num.of("99999999999")),
+                "d" to JsonField.Raw(JsonValue.JsonNumber.of("99999999999")),
             ),
             parsed,
         )
         assertEquals(json, mapper.writeValueAsString(parsed))
     }
 
-    // ----- RawJson pass-through -----
+    // ----- JsonValue pass-through -----
 
     @Test
     fun `an any-setter captures unknown members and the any-getter re-emits them byte for byte`() {
@@ -1250,41 +1275,41 @@ class JsonFieldModuleTest {
                 """"negz":-0,"nested":{"a":[true,false,null,"s\"q"]},"nil":null}"""
         val parsed: Envelope = mapper.readValue(json)
         assertEquals(JsonField.Known(9007199254740993L), parsed.id)
-        assertEquals(RawJson.Num.of("1e400"), parsed.extra()["huge"])
-        assertSame(RawJson.Null, parsed.extra()["nil"])
+        assertEquals(JsonValue.JsonNumber.of("1e400"), parsed.extra()["huge"])
+        assertSame(JsonValue.JsonNull, parsed.extra()["nil"])
         assertEquals(json, mapper.writeValueAsString(parsed))
     }
 
     @Test
-    fun `a map of RawJson decodes explicit null as RawJson Null and round-trips`() {
+    fun `a map of JsonValue decodes explicit null as JsonNull and round-trips`() {
         val json = """{"extra":{"a":1.10,"b":null,"c":[1e400,"t"]}}"""
         val parsed: Bag = mapper.readValue(json)
-        assertSame(RawJson.Null, parsed.extra["b"])
+        assertSame(JsonValue.JsonNull, parsed.extra["b"])
         assertEquals(json, mapper.writeValueAsString(parsed))
     }
 
     @Test
-    fun `a top-level RawJson round-trips and a top-level null is RawJson Null`() {
+    fun `a top-level JsonValue round-trips and a top-level null is JsonNull`() {
         val json = """[1,2.50,{"x":-0,"y":"z"},[],{}]"""
-        val parsed: RawJson = mapper.readValue(json, RawJson::class.java)
+        val parsed: JsonValue = mapper.readValue(json, JsonValue::class.java)
         assertEquals(json, mapper.writeValueAsString(parsed))
-        assertSame(RawJson.Null, mapper.readValue("null", RawJson::class.java))
-        assertEquals(RawJson.Str("s"), mapper.readValue("\"s\"", RawJson::class.java))
+        assertSame(JsonValue.JsonNull, mapper.readValue("null", JsonValue::class.java))
+        assertEquals(JsonValue.JsonString("s"), mapper.readValue("\"s\"", JsonValue::class.java))
     }
 
     @Test
-    fun `an absent RawJson creator parameter has no value while an explicit null is RawJson Null`() {
-        assertSame(RawJson.Null, mapper.readValue<RequiredRaw>("""{"any":null}""").any)
+    fun `an absent JsonValue creator parameter has no value while an explicit null is JsonNull`() {
+        assertSame(JsonValue.JsonNull, mapper.readValue<RequiredRaw>("""{"any":null}""").any)
         assertFailsWith<MismatchedInputException> { mapper.readValue<RequiredRaw>("""{}""") }
     }
 
     @Test
-    fun `a RawJson subtype target accepts only that shape`() {
+    fun `a JsonValue subtype target accepts only that shape`() {
         val obj = mapper.readValue<ObjHolder>("""{"obj":{"k":1}}""").obj
-        assertEquals(RawJson.Obj.of(mapOf("k" to RawJson.Num.of(1))), obj)
+        assertEquals(JsonValue.JsonObject.of(mapOf("k" to JsonValue.JsonNumber.of(1))), obj)
         assertNull(mapper.readValue<ObjHolder>("""{"obj":null}""").obj)
         val error = assertFailsWith<MismatchedInputException> { mapper.readValue<ObjHolder>("""{"obj":[1]}""") }
-        assertTrue(error.originalMessage.contains("RawJson\$Obj"), error.originalMessage)
+        assertTrue(error.originalMessage.contains("JsonValue\$JsonObject"), error.originalMessage)
     }
 
     /** Holds what [StartConsumingDeserializer] decoded. */
@@ -1319,7 +1344,7 @@ class JsonFieldModuleTest {
     ): Any? {
         val type = mapper.typeFactory.constructType(target)
         val module = SimpleModule().addDeserializer(AfterStart::class.java, StartConsumingDeserializer(type))
-        val reader = JacksonObjectMappers.defaultObjectMapper().registerModule(module)
+        val reader = JacksonObjectMappers.createDefault().registerModule(module)
         // Trailing tokens fail the read, so the value's deserializer must leave the parser on the object's END_OBJECT.
         return reader
             .readerFor(AfterStart::class.java)
@@ -1331,21 +1356,30 @@ class JsonFieldModuleTest {
     @Test
     fun `decoding can resume inside an object whose start token was already consumed`() {
         val expected =
-            RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1), "b" to RawJson.Arr.of(listOf(RawJson.Num.of("2.0")))))
-        assertEquals(expected, readAfterStart("""{"a":1,"b":[2.0]}""", object : TypeReference<RawJson>() {}))
-        assertSame(RawJson.Obj.EMPTY, readAfterStart("""{}""", object : TypeReference<RawJson>() {}))
+            JsonValue.JsonObject.of(
+                mapOf(
+                    "a" to JsonValue.JsonNumber.of(1),
+                    "b" to JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("2.0"))),
+                ),
+            )
+        assertEquals(expected, readAfterStart("""{"a":1,"b":[2.0]}""", object : TypeReference<JsonValue>() {}))
+        assertSame(JsonValue.JsonObject.EMPTY, readAfterStart("""{}""", object : TypeReference<JsonValue>() {}))
 
         val mapField = object : TypeReference<JsonField<Map<String, Int>>>() {}
         assertEquals(JsonField.Known(mapOf("a" to 1)), readAfterStart("""{"a":1}""", mapField))
         assertEquals(JsonField.Known(emptyMap<String, Int>()), readAfterStart("""{}""", mapField))
         assertEquals(
-            JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Str("x")))),
+            JsonField.Raw(JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonString("x")))),
             readAfterStart("""{"a":"x"}""", mapField),
         )
         // Every remaining member is buffered, not just the one the parser stands on.
         assertEquals(JsonField.Known(mapOf("a" to 1, "b" to 2)), readAfterStart("""{"a":1,"b":2}""", mapField))
         assertEquals(
-            JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1), "b" to RawJson.Str("x")))),
+            JsonField.Raw(
+                JsonValue.JsonObject.of(
+                    mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")),
+                ),
+            ),
             readAfterStart("""{"a":1,"b":"x"}""", mapField),
         )
     }
@@ -1358,7 +1392,11 @@ class JsonFieldModuleTest {
         assertEquals(
             listOf(
                 JsonField.Known(mapOf("a" to 1, "b" to 2)),
-                JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1), "b" to RawJson.Str("x")))),
+                JsonField.Raw(
+                    JsonValue.JsonObject.of(
+                        mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")),
+                    ),
+                ),
                 JsonField.Known(mapOf("c" to 3)),
                 JsonField.Known(emptyMap<String, Int>()),
             ),
@@ -1377,16 +1415,16 @@ class JsonFieldModuleTest {
         val deep = JsonMapper.builder(factory).addModule(JsonFieldModule()).build()
         val json = "[".repeat(depth) + "]".repeat(depth)
 
-        fun levels(root: RawJson): Int {
+        fun levels(root: JsonValue): Int {
             var node = root
             var levels = 0
-            while (node is RawJson.Arr && !node.isEmpty()) {
+            while (node is JsonValue.JsonArray && !node.isEmpty()) {
                 node = node[0]
                 levels++
             }
             return levels
         }
-        assertEquals(depth - 1, levels(deep.readValue(json, RawJson::class.java)))
+        assertEquals(depth - 1, levels(deep.readValue(json, JsonValue::class.java)))
         // A JsonField buffers the value and rebuilds it as Raw, both without recursion.
         val field = deep.readValue(json, object : TypeReference<JsonField<Int>>() {})
         assertEquals(depth - 1, levels(assertIs<JsonField.Raw>(field).json))
@@ -1400,25 +1438,25 @@ class JsonFieldModuleTest {
                     writeStartArray()
                     writeNumber(1)
                 }.asParser()
-        assertFailsWith<MismatchedInputException> { mapper.readValue(truncated(), RawJson::class.java) }
+        assertFailsWith<MismatchedInputException> { mapper.readValue(truncated(), JsonValue::class.java) }
         assertFailsWith<MismatchedInputException> {
             mapper.readValue(truncated(), object : TypeReference<JsonField<Int>>() {})
         }
     }
 
     @Test
-    fun `RawJson numbers keep their integral or decimal type through a TokenBuffer`() {
-        assertEquals(5, mapper.convertValue(RawJson.Num.of("5"), Int::class.java))
-        assertEquals(BigDecimal("1.10"), mapper.convertValue(RawJson.Num.of("1.10"), BigDecimal::class.java))
+    fun `JsonValue numbers keep their integral or decimal type through a TokenBuffer`() {
+        assertEquals(5, mapper.convertValue(JsonValue.JsonNumber.of("5"), Int::class.java))
+        assertEquals(BigDecimal("1.10"), mapper.convertValue(JsonValue.JsonNumber.of("1.10"), BigDecimal::class.java))
         val obj =
-            RawJson.Obj.of(
+            JsonValue.JsonObject.of(
                 mapOf(
-                    "n" to RawJson.Num.of(7),
-                    "l" to RawJson.Num.of("9000000000000000000"),
-                    "b" to RawJson.Num.of("123456789012345678901234567890"),
-                    "f" to RawJson.Num.of("0.5"),
-                    "e" to RawJson.Num.of("1e400"),
-                    "E" to RawJson.Num.of("1E+2"),
+                    "n" to JsonValue.JsonNumber.of(7),
+                    "l" to JsonValue.JsonNumber.of("9000000000000000000"),
+                    "b" to JsonValue.JsonNumber.of("123456789012345678901234567890"),
+                    "f" to JsonValue.JsonNumber.of("0.5"),
+                    "e" to JsonValue.JsonNumber.of("1e400"),
+                    "E" to JsonValue.JsonNumber.of("1E+2"),
                 ),
             )
         val tree: JsonNode = mapper.valueToTree(obj)
@@ -1429,23 +1467,36 @@ class JsonFieldModuleTest {
         // An exponent makes a literal a float even without a decimal point (and 1e400 is a double infinity).
         assertTrue(tree["E"].isFloatingPointNumber)
         assertTrue(tree["e"].isFloatingPointNumber)
-        assertEquals(obj, mapper.convertValue(obj, RawJson::class.java))
-        assertEquals(mapper.readTree("[7]"), mapper.valueToTree<JsonNode>(RawJson.Arr.of(listOf(RawJson.Num.of(7)))))
+        assertEquals(obj, mapper.convertValue(obj, JsonValue::class.java))
+        assertEquals(
+            mapper.readTree("[7]"),
+            mapper.valueToTree<JsonNode>(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7)))),
+        )
     }
 
     @Test
     fun `a TokenBuffer holding a Raw value replays as JSON`() {
-        val raw = RawJson.Arr.of(listOf(RawJson.Num.of(5), RawJson.Num.of("-0"), RawJson.Num.of("1.10")))
+        val raw =
+            JsonValue.JsonArray.of(
+                listOf(JsonValue.JsonNumber.of(5), JsonValue.JsonNumber.of("-0"), JsonValue.JsonNumber.of("1.10")),
+            )
         val buffer = TokenBuffer(mapper, false)
         mapper.writeValue(buffer, IntHolder(JsonField.Raw(raw)))
         // Negative zero is integral but unsigned in Jackson's own representation.
         assertEquals("""{"n":[5,0,1.10]}""", mapper.writeValueAsString(buffer))
 
-        val converted = mapper.convertValue(RawJson.Arr.of(listOf(RawJson.Num.of(7))), TokenBuffer::class.java)
+        val converted =
+            mapper.convertValue(
+                JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7))),
+                TokenBuffer::class.java,
+            )
         assertEquals("[7]", mapper.writeValueAsString(converted))
 
         // Exponent-only literals are floats, replayed verbatim.
-        val exponents = RawJson.Obj.of(mapOf("e" to RawJson.Num.of("1e400"), "E" to RawJson.Num.of("1E+2")))
+        val exponents =
+            JsonValue.JsonObject.of(
+                mapOf("e" to JsonValue.JsonNumber.of("1e400"), "E" to JsonValue.JsonNumber.of("1E+2")),
+            )
         val replayed = mapper.convertValue(exponents, TokenBuffer::class.java)
         assertEquals("""{"e":1e400,"E":1E+2}""", mapper.writeValueAsString(replayed))
     }
@@ -1453,14 +1504,14 @@ class JsonFieldModuleTest {
     @Test
     fun `byte arrays become Base64 while other embedded values and lenient non-numeric numbers are rejected`() {
         val bytes = mapOf("v" to byteArrayOf(1, 2, 3))
-        val converted = mapper.convertValue(bytes, object : TypeReference<Map<String, RawJson>>() {})
-        assertEquals(mapOf("v" to RawJson.Str("AQID")), converted)
-        assertEquals(mapper.readValue<Map<String, RawJson>>(mapper.writeValueAsString(bytes)), converted)
+        val converted = mapper.convertValue(bytes, object : TypeReference<Map<String, JsonValue>>() {})
+        assertEquals(mapOf("v" to JsonValue.JsonString("AQID")), converted)
+        assertEquals(mapper.readValue<Map<String, JsonValue>>(mapper.writeValueAsString(bytes)), converted)
 
         val embedded = TokenBuffer(mapper, false).apply { writeEmbeddedObject(Any()) }
-        assertFailsWith<MismatchedInputException> { mapper.readValue(embedded.asParser(), RawJson::class.java) }
+        assertFailsWith<MismatchedInputException> { mapper.readValue(embedded.asParser(), JsonValue::class.java) }
 
-        val error = assertFailsWith<MismatchedInputException> { lenient.readValue("NaN", RawJson::class.java) }
+        val error = assertFailsWith<MismatchedInputException> { lenient.readValue("NaN", JsonValue::class.java) }
         assertTrue(error.originalMessage.contains("NaN"), error.originalMessage)
 
         // Through a JsonField the bind fails under strict coercion, and the Raw rebuild rejects the token in the
@@ -1479,48 +1530,48 @@ class JsonFieldModuleTest {
     // ----- registration -----
 
     @Test
-    fun `JacksonSerde from a bare mapper wires JsonField and RawJson`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule())
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+    fun `JacksonSerde from a bare mapper wires JsonField and JsonValue`() {
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
+        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
         val decimal = serde.deserializer.deserialize("""{"d":1.000000000000000001}""", DecimalHolder::class.java)
         assertEquals(JsonField.Known(BigDecimal("1.000000000000000001")), decimal.d)
         val raw = serde.deserializer.deserialize("""{"n":{"v":1e400}}""", IntHolder::class.java)
-        assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("v" to RawJson.Num.of("1e400")))), raw.n)
+        assertEquals(JsonField.Raw(JsonValue.JsonObject.of(mapOf("v" to JsonValue.JsonNumber.of("1e400")))), raw.n)
         assertEquals("""{"n":{"v":1e400}}""", serde.serializer.serialize(raw))
     }
 
     @Test
     fun `JacksonSerde from a default mapper registers the module harmlessly and leaves a bare mapper untouched`() {
-        val serde = JacksonSerde.from(JacksonObjectMappers.defaultObjectMapper())
-        val mixed = Mixed(pet = JsonField.known(Dog("rex")), n = JsonField.Raw(RawJson.Num.of("1e400")))
+        val serde = JacksonSerde.create(JacksonObjectMappers.createDefault())
+        val mixed = Mixed(pet = JsonField.known(Dog("rex")), n = JsonField.Raw(JsonValue.JsonNumber.of("1e400")))
         val json = serde.serializer.serialize(mixed)
         assertEquals("""{"pet":{"type":"dog","name":"rex"},"n":1e400}""", json)
         assertEquals(mixed, serde.deserializer.deserialize(json, Mixed::class.java))
 
         val bare = ObjectMapper().registerKotlinModule()
-        JacksonSerde.from(bare)
-        assertNotEquals("""{}""", bare.writeValueAsString(Holder(JsonField.Missing)))
+        JacksonSerde.create(bare)
+        assertNotEquals("""{}""", bare.writeValueAsString(Holder(JsonField.Absent)))
     }
 
     @Test
     fun `JacksonSerde from wires JsonField even when Tristate registration is skipped`() {
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule(), registerTristate = false)
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule(), registerTristateModule = false)
+        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
     }
 
     @Test
     fun `JacksonSerde from a mapper subclass without copy wires the supplied mapper itself`() {
-        for (registerTristate in listOf(true, false)) {
+        for (registerTristateModule in listOf(true, false)) {
             val noCopy = NoCopyMapper().registerKotlinModule()
-            val serde = JacksonSerde.from(noCopy, registerTristate)
-            assertSame(noCopy, serde.mapper, "registerTristate=$registerTristate")
-            assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+            val serde = JacksonSerde.create(noCopy, registerTristateModule)
+            assertSame(noCopy, serde.mapper, "registerTristateModule=$registerTristateModule")
+            assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
             val raw = serde.deserializer.deserialize("""{"d":1e400}""", DoubleHolder::class.java)
-            assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), raw.d)
+            assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e400")), raw.d)
             assertEquals("""{"d":1e400}""", serde.serializer.serialize(raw))
             // Tristate.Absent is omitted only when the Tristate module was registered too.
             val absentOmitted = serde.serializer.serialize(Patch()) == "{}"
-            assertEquals(registerTristate, absentOmitted, "registerTristate=$registerTristate")
+            assertEquals(registerTristateModule, absentOmitted, "registerTristateModule=$registerTristateModule")
         }
     }
 
@@ -1528,12 +1579,12 @@ class JsonFieldModuleTest {
     fun `the module registered by from takes precedence over a caller module, but not over a later one`() {
         fun marking(): SimpleModule =
             SimpleModule()
-                .addSerializer(RawJson::class.java, MarkerSerializer())
+                .addSerializer(JsonValue::class.java, MarkerSerializer())
                 .addSerializer(JsonField::class.java, MarkerSerializer())
-        val raw = RawJson.Num.of("1e400")
+        val raw = JsonValue.JsonNumber.of("1e400")
         val known = Holder(JsonField.known("v"))
 
-        val shadowed = JacksonSerde.from(ObjectMapper().registerKotlinModule().registerModule(marking()))
+        val shadowed = JacksonSerde.create(ObjectMapper().registerKotlinModule().registerModule(marking()))
         assertEquals("1e400", shadowed.serializer.serialize(raw))
         assertEquals("""{"x":"v"}""", shadowed.serializer.serialize(known))
 
@@ -1541,14 +1592,14 @@ class JsonFieldModuleTest {
         customised.mapper.registerModule(marking())
         assertEquals("\"custom\"", customised.serializer.serialize(raw))
         assertEquals("""{"x":"custom"}""", customised.serializer.serialize(known))
-        // Missing is still omitted: that is the property writer's job, not the value serializer's.
-        assertEquals("""{}""", customised.serializer.serialize(Holder(JsonField.Missing)))
+        // Absent is still omitted: that is the property writer's job, not the value serializer's.
+        assertEquals("""{}""", customised.serializer.serialize(Holder(JsonField.Absent)))
     }
 
     @Test
     fun `a caller module that shares the simple name does not shadow the SDK module`() {
         val sameName = SimpleModule("JsonFieldModule", Version.unknownVersion())
-        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule().registerModule(sameName))
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+        val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule().registerModule(sameName))
+        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
     }
 }

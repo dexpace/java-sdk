@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
@@ -27,16 +27,16 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  */
 internal class RequestAdapter(
     private val logger: ClientLogger,
-    droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+    droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
 ) {
     private val headerPolicy =
         OutboundHeaderPolicy(
-            restrictedNames = restrictedHeaders,
+            restrictedNames = RESTRICTED_HEADERS,
             droppedHeaderLogging = droppedHeaderLogging,
         )
 
     /**
-     * Adapts [request] into a JDK [HttpRequest]. [responseTimeout] is applied per-request via
+     * Adapts [request] into a JDK [HttpRequest]. [requestTimeout] is applied per-request via
      * `HttpRequest.Builder.timeout(...)` when non-null, which the transport passes on JDK 11-15 only.
      *
      * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] or if
@@ -47,7 +47,7 @@ internal class RequestAdapter(
      */
     fun adapt(
         request: SdkRequest,
-        responseTimeout: Duration?,
+        requestTimeout: Duration?,
     ): HttpRequest {
         val uri = adaptUri(request.url)
         val builder =
@@ -70,18 +70,18 @@ internal class RequestAdapter(
             builder.header(name, value)
         }
         attachDerivedContentType(builder, request)
-        responseTimeout?.let { builder.timeout(it) }
+        requestTimeout?.let { builder.timeout(it) }
         return builder.build()
     }
 
     private fun adaptUri(url: URL): URI {
-        require(UrlParts.isHttpScheme(url.protocol)) {
+        require(UrlSyntax.isHttpScheme(url.protocol)) {
             "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
         }
         // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host,
         // an authority paired with a non-slash path fuses into a different authority on `toURI()`,
         // and authority-embedded delimiters split or terminate the authority early.
-        UrlParts.requireValidAuthorityAndPath(url, "URI")
+        UrlSyntax.requireValidAuthorityAndPath(url, "URI")
         val uri =
             try {
                 url.toURI()
@@ -103,7 +103,7 @@ internal class RequestAdapter(
     }
 
     private fun refusalReason(uri: URI): String =
-        if (UrlParts.isHttpScheme(uri.scheme)) {
+        if (UrlSyntax.isHttpScheme(uri.scheme)) {
             "missing host"
         } else {
             "scheme '${uri.scheme}' is not http or https"
@@ -113,11 +113,11 @@ internal class RequestAdapter(
         builder: HttpRequest.Builder,
         request: SdkRequest,
     ) {
-        val derived = OutboundHeaderPolicy.derivedContentType(request) ?: return
+        val derived = OutboundHeaderPolicy.fallbackBodyContentType(request) ?: return
         try {
             builder.header("Content-Type", derived)
         } catch (e: IllegalArgumentException) {
-            logger.atVerbose()
+            logger.atDebug()
                 .event("transport.jdkhttp.header.rejected")
                 .field("name", "Content-Type")
                 .cause(e)
@@ -133,11 +133,11 @@ internal class RequestAdapter(
             Method.GET -> builder.GET()
             Method.HEAD -> builder.method("HEAD", HttpRequest.BodyPublishers.noBody())
             Method.TRACE -> builder.method("TRACE", HttpRequest.BodyPublishers.noBody())
-            Method.POST -> builder.POST(BodyPublishers.adaptBody(request.body))
-            Method.PUT -> builder.PUT(BodyPublishers.adaptBody(request.body))
-            Method.DELETE -> builder.method("DELETE", BodyPublishers.adaptBody(request.body))
-            Method.PATCH -> builder.method("PATCH", BodyPublishers.adaptBody(request.body))
-            Method.OPTIONS -> builder.method("OPTIONS", BodyPublishers.adaptBody(request.body))
+            Method.POST -> builder.POST(JdkRequestBodyAdapter.adaptBody(request.body))
+            Method.PUT -> builder.PUT(JdkRequestBodyAdapter.adaptBody(request.body))
+            Method.DELETE -> builder.method("DELETE", JdkRequestBodyAdapter.adaptBody(request.body))
+            Method.PATCH -> builder.method("PATCH", JdkRequestBodyAdapter.adaptBody(request.body))
+            Method.OPTIONS -> builder.method("OPTIONS", JdkRequestBodyAdapter.adaptBody(request.body))
             Method.CONNECT -> throw IllegalArgumentException(
                 "java.net.http.HttpClient does not support user-issued CONNECT requests. " +
                     "Configure a proxy on the underlying HttpClient instead.",
@@ -149,7 +149,7 @@ internal class RequestAdapter(
         private const val MAX_PORT: Int = 65535
 
         // Headers the JDK client rejects (`DISALLOWED_HEADERS_SET`) or recomputes for framing.
-        internal val restrictedHeaders: Set<String> =
+        internal val RESTRICTED_HEADERS: Set<String> =
             setOf(
                 "connection",
                 "content-length",
@@ -165,7 +165,7 @@ internal class RequestAdapter(
          * 65535 (SD-29, TRANSPORT-38).
          */
         internal fun canSend(url: URL): Boolean {
-            if (!UrlParts.isHttpScheme(url.protocol) || UrlParts.hasMalformedAuthorityOrPath(url)) {
+            if (!UrlSyntax.isHttpScheme(url.protocol) || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
                 return false
             }
             val uri =

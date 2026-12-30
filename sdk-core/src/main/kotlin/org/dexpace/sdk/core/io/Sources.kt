@@ -25,7 +25,7 @@ internal const val READ_CHUNK_BYTES: Long = 8192L
  * @throws IOException if the underlying read fails or returns `0` for a positive [byteCount].
  */
 @Throws(IOException::class)
-internal fun Source.readNonZero(
+internal fun Source.readStrict(
     sink: Buffer,
     byteCount: Long,
 ): Long {

@@ -26,7 +26,7 @@ class UrlResolverTest {
         for (reference in listOf("ht!tp://x", "1http://x", "a b:c", ":x", "_x:y/z")) {
             assertNull(UrlResolver.resolveReference(base, reference), reference)
             assertIs<UrlResolver.LinkResolution.Unresolvable>(
-                UrlResolver.resolveFollowableLink(base, reference),
+                UrlResolver.resolveHttpTarget(base, reference),
                 reference,
             )
         }

@@ -8,9 +8,10 @@
 package org.dexpace.sdk.core.instrumentation
 
 /**
- * Default [Tracer] implementation that returns the shared [Span.NOOP] singleton for every
- * [startSpan] call — zero allocation, no recording. Used when no concrete tracer is configured
- * on [org.dexpace.sdk.core.http.pipeline.plugins.Logging].
+ * [Tracer] implementation that returns the shared [Span.NOOP] singleton for every [startSpan]
+ * call — zero allocation, no recording. Stands in where a [Tracer] is required but nothing should
+ * be recorded; a pipeline that installs no [org.dexpace.sdk.core.http.pipeline.plugins.Tracing]
+ * needs none.
  */
 public object NoopTracer : Tracer {
     override fun startSpan(

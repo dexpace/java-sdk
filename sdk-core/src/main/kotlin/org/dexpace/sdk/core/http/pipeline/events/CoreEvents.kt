@@ -59,8 +59,8 @@ public object CoreEvents {
 
     /** Raised by the runtime on its own thread as a call unwinds after its call deadline expires. */
     @JvmField
-    public val DEADLINE_EXCEEDED: EventDefinition<DeadlineExceeded> =
-        EventDefinition.of("dexpace.deadline.exceeded", DeadlineExceeded::class.java)
+    public val CALL_DEADLINE_EXCEEDED: EventDefinition<CallDeadlineExceeded> =
+        EventDefinition.of("dexpace.call.deadline.exceeded", CallDeadlineExceeded::class.java)
 
     /** Raised by the runtime on its own thread as a call unwinds after cancellation. */
     @JvmField

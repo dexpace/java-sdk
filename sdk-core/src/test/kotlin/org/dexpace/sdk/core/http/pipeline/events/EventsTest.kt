@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
@@ -34,7 +35,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -113,7 +114,7 @@ class EventsTest {
 
     private fun buildPipelinesWithAndWithoutSlot(
         transport: HttpTransport,
-        clock: FixedClock,
+        clock: ManualClock,
         configure: (HttpPipeline.Builder) -> Unit = {},
     ): Pair<HttpPipeline, HttpPipeline> {
         val withoutSlot =
@@ -143,7 +144,7 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sinkA)
+                .addEventSink(sinkA)
                 .onRequest(Position.CALL) { req, call ->
                     call.emitIfObserved(defA) { "from-A" }
                     call.emitIfObserved(defB) { "from-B" }
@@ -190,8 +191,8 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sink1)
-                .eventSink(sink2)
+                .addEventSink(sink1)
+                .addEventSink(sink2)
                 .build()
 
         pipeline.send(sampleReq).close()
@@ -211,14 +212,14 @@ class EventsTest {
         val observeNothing = RecordingSink { false }
         val observeAll = RecordingSink { true }
         val selectiveFinish = RecordingSink { it === CoreEvents.CALL_FINISHED }
-        val clock = FixedClock()
+        val clock = ManualClock()
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
 
         val (fastPath2, withSlot) =
             buildPipelinesWithAndWithoutSlot(transport, clock) { b ->
-                b.eventSink(observeNothing)
-                b.eventSink(observeAll)
-                b.eventSink(selectiveFinish)
+                b.addEventSink(observeNothing)
+                b.addEventSink(observeAll)
+                b.addEventSink(selectiveFinish)
             }
 
         for (pipeline in listOf(fastPath2, withSlot)) {
@@ -249,7 +250,7 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(dynamicSink)
+                .addEventSink(dynamicSink)
                 .onRequest(Position.CALL) { req, _ ->
                     enabled.set(true)
                     req
@@ -278,7 +279,7 @@ class EventsTest {
                 .build()
 
         fun runCase(withSlot: Boolean): List<RecordedEvent> {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val sink = RecordingSink()
             val transport =
                 HttpTransport { r, _ ->
@@ -290,7 +291,7 @@ class EventsTest {
                     .remove(Redirect.ID)
                     .remove(Retry.ID)
                     .clock(clock)
-                    .eventSink(sink)
+                    .addEventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -362,7 +363,7 @@ class EventsTest {
         val secretMsg = "failed connecting to https://u:S3CR3T@api.example/v1?token=PLANTED"
 
         fun runCase(withSlot: Boolean): List<RecordedEvent> {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val sink = RecordingSink()
             val transport =
                 HttpTransport { _, _ ->
@@ -374,7 +375,7 @@ class EventsTest {
                     .remove(Redirect.ID)
                     .remove(Retry.ID)
                     .clock(clock)
-                    .eventSink(sink)
+                    .addEventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -413,7 +414,7 @@ class EventsTest {
     @Test
     fun `deadline exceeded during transport reports TRANSPORT phase on fast path 2 and slotted engine`() {
         for (withSlot in listOf(false, true)) {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val sink = RecordingSink()
             val transport =
                 HttpTransport { _, _ ->
@@ -425,7 +426,7 @@ class EventsTest {
                     .remove(Redirect.ID)
                     .remove(Retry.ID)
                     .clock(clock)
-                    .eventSink(sink)
+                    .addEventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -437,14 +438,14 @@ class EventsTest {
                     CoreEvents.CALL_STARTED,
                     CoreEvents.ATTEMPT_STARTED,
                     CoreEvents.ATTEMPT_FINISHED,
-                    CoreEvents.DEADLINE_EXCEEDED,
+                    CoreEvents.CALL_DEADLINE_EXCEEDED,
                     CoreEvents.CALL_FINISHED,
                 ),
                 sink.events.map { it.definition },
             )
-            val deadlineEvt = assertIs<DeadlineExceeded>(sink.events[3].payload)
+            val deadlineEvt = assertIs<CallDeadlineExceeded>(sink.events[3].payload)
             assertEquals(CallPhase.TRANSPORT, deadlineEvt.phase)
-            assertEquals(Duration.ofSeconds(2).toNanos(), deadlineEvt.elapsedNanos)
+            assertEquals(Duration.ofSeconds(2).toNanos(), deadlineEvt.durationNanos)
 
             val finished = assertIs<CallFinished>(sink.events[4].payload)
             assertEquals(CallFinished.Outcome.DEADLINE_EXCEEDED, finished.outcome)
@@ -458,13 +459,13 @@ class EventsTest {
     fun `deadline exceeded in handler and wait phases report exact phase and zero attempts`() {
         // 1. HANDLER phase before transport
         run {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val sink = RecordingSink()
             val transport = FakeHttpTransport().respond { req, _ -> response(req) }
             val pipeline =
                 HttpPipeline.builder(transport)
                     .clock(clock)
-                    .eventSink(sink)
+                    .addEventSink(sink)
                     .onRequest(Position.CALL) { req, _ ->
                         clock.advance(Duration.ofSeconds(3))
                         req
@@ -474,10 +475,10 @@ class EventsTest {
             assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
-                listOf(CoreEvents.CALL_STARTED, CoreEvents.DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
+                listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
                 sink.events.map { it.definition },
             )
-            val deadlineEvt = assertIs<DeadlineExceeded>(sink.events[1].payload)
+            val deadlineEvt = assertIs<CallDeadlineExceeded>(sink.events[1].payload)
             assertEquals(CallPhase.HANDLER, deadlineEvt.phase)
             val finished = assertIs<CallFinished>(sink.events[2].payload)
             assertEquals(CallFinished.Outcome.DEADLINE_EXCEEDED, finished.outcome)
@@ -486,13 +487,13 @@ class EventsTest {
 
         // 2. WAIT phase (Call.sleep)
         run {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val sink = RecordingSink()
             val transport = FakeHttpTransport().respond { req, _ -> response(req) }
             val pipeline =
                 HttpPipeline.builder(transport)
                     .clock(clock)
-                    .eventSink(sink)
+                    .addEventSink(sink)
                     .onRequest(Position.CALL) { req, call ->
                         call.sleep(Duration.ofSeconds(5))
                         req
@@ -502,10 +503,10 @@ class EventsTest {
             assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
-                listOf(CoreEvents.CALL_STARTED, CoreEvents.DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
+                listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
                 sink.events.map { it.definition },
             )
-            val deadlineEvt = assertIs<DeadlineExceeded>(sink.events[1].payload)
+            val deadlineEvt = assertIs<CallDeadlineExceeded>(sink.events[1].payload)
             assertEquals(CallPhase.WAIT, deadlineEvt.phase)
             val finished = assertIs<CallFinished>(sink.events[2].payload)
             assertEquals(CallFinished.Outcome.DEADLINE_EXCEEDED, finished.outcome)
@@ -542,7 +543,7 @@ class EventsTest {
                 HttpPipeline.builder(blockingTransport)
                     .remove(Redirect.ID)
                     .remove(Retry.ID)
-                    .eventSink(sink)
+                    .addEventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -601,14 +602,14 @@ class EventsTest {
                 .add(HttpHeaderName.SET_COOKIE, "csrf=second-secret-cookie")
                 .add("X-Subject-Token", "tok-secret-999")
                 .add(HttpHeaderName.AUTHORIZATION, "Bearer server-secret-token")
-                .addUnsafeNonAscii("Content-Disposition", "attachment; filename=\"caf\u00e9.txt\"")
+                .addInbound("Content-Disposition", "attachment; filename=\"caf\u00e9.txt\"")
                 .build()
         val transport = FakeHttpTransport().respond { req, _ -> response(req, Status.OK, respHeaders) }
 
         val sink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .build()
 
         pipeline.send(sampleReq).close()
@@ -635,12 +636,12 @@ class EventsTest {
                 .configureEventRedaction(
                     allowedHeaderLowerNames =
                         setOf(
-                            HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
-                            HttpHeaderName.CONTENT_TYPE.caseInsensitiveName,
+                            HttpHeaderName.AUTHORIZATION.canonicalName,
+                            HttpHeaderName.CONTENT_TYPE.canonicalName,
                         ),
                     allowedQueryParamLowerNames = setOf("api-version"),
                 )
-                .eventSink(sink2)
+                .addEventSink(sink2)
                 .build()
         allowAuthPipeline.send(sampleReq).close()
         val attempt2 = assertIs<AttemptFinished>(sink2.events[0].payload)
@@ -649,7 +650,7 @@ class EventsTest {
     }
 
     @Test
-    fun `URL-valued headers Location and Content-Location pass through UrlRedactor redactUrlValue`() {
+    fun `URL-valued headers Location and Content-Location pass through UrlRedactor redact`() {
         val respHeaders =
             Headers.builder()
                 .add(HttpHeaderName.LOCATION, "https://b.example/cb?code=planted&api-version=2026-01")
@@ -658,10 +659,10 @@ class EventsTest {
                 .build()
         val transport = FakeHttpTransport().respond { req, _ -> response(req, Status.FOUND, respHeaders) }
 
-        // Default allow-list includes Location (redacted via redactUrlValue) and excludes Content-Location (REDACTED).
+        // Default allow-list includes Location (redacted via redact) and excludes Content-Location (REDACTED).
         val defaultSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
-            .eventSink(defaultSink)
+            .addEventSink(defaultSink)
             .build()
             .send(sampleReq)
             .close()
@@ -674,18 +675,18 @@ class EventsTest {
         assertEquals("REDACTED", defaultAttempt.headers.get(HttpHeaderName.CONTENT_LOCATION))
         assertFalse(defaultAttempt.headers.toString().contains("planted"))
 
-        // When Content-Location is allow-listed, it also passes through redactUrlValue.
+        // When Content-Location is allow-listed, it also passes through UrlRedactor.redact.
         val customSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
             .configureEventRedaction(
                 allowedHeaderLowerNames =
                     setOf(
-                        HttpHeaderName.LOCATION.caseInsensitiveName,
-                        HttpHeaderName.CONTENT_LOCATION.caseInsensitiveName,
+                        HttpHeaderName.LOCATION.canonicalName,
+                        HttpHeaderName.CONTENT_LOCATION.canonicalName,
                     ),
                 allowedQueryParamLowerNames = setOf("api-version"),
             )
-            .eventSink(customSink)
+            .addEventSink(customSink)
             .build()
             .send(sampleReq)
             .close()
@@ -710,7 +711,7 @@ class EventsTest {
 
         for ((rawUrl, expectedUrl) in urls) {
             val sink = RecordingSink()
-            val pipeline = HttpPipeline.builder(transport).eventSink(sink).build()
+            val pipeline = HttpPipeline.builder(transport).addEventSink(sink).build()
             val req = Request.builder().method(Method.GET).url(rawUrl).build()
             pipeline.send(req).close()
 
@@ -725,6 +726,26 @@ class EventsTest {
                 assertFalse(evt.payload.toString().contains("S3CR3T"))
                 assertFalse(evt.payload.toString().contains("MYSECRET"))
             }
+        }
+    }
+
+    @Test
+    fun `a registered secret query parameter stays masked in event URLs though Logging allows its name`() {
+        val sink = RecordingSink()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> response(req) })
+                .addEventSink(sink)
+                .addSecretQueryParameter("api_key")
+                .install(Logging.builder().allowedQueryParameterNames(setOf("api_key", "page")).build())
+                .build()
+        val url = URL("https://api.example/v1/items?api_key=TOP_SECRET&page=2")
+
+        pipeline.send(Request.builder().method(Method.GET).url(url).build()).close()
+
+        val started = assertIs<CallStarted>(sink.events[0].payload)
+        assertEquals("https://api.example/v1/items?api_key=***&page=2", started.url)
+        for (evt in sink.events) {
+            assertFalse(evt.payload.toString().contains("TOP_SECRET"), evt.payload.toString())
         }
     }
 
@@ -762,9 +783,9 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(throwingObservesSink)
-                .eventSink(throwingAcceptSink)
-                .eventSink(healthySink)
+                .addEventSink(throwingObservesSink)
+                .addEventSink(throwingAcceptSink)
+                .addEventSink(healthySink)
                 .build()
 
         val resp = pipeline.send(sampleReq)
@@ -793,7 +814,7 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     if (call.isObserved(pluginEvent)) {
                         call.emit(pluginEvent, 42)
@@ -815,7 +836,7 @@ class EventsTest {
         val transport = FakeHttpTransport().respond { req, _ -> response(req, Status.NOT_FOUND) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onResponse(Position.CALL) { resp, _ ->
                     throw HttpExceptionFactory.fromResponse(resp)
                 }
@@ -842,7 +863,7 @@ class EventsTest {
                 CoreEvents.AUTH_CHALLENGED,
                 CoreEvents.CREDENTIAL_REFRESHED,
                 CoreEvents.SECRET_STRIPPED,
-                CoreEvents.DEADLINE_EXCEEDED,
+                CoreEvents.CALL_DEADLINE_EXCEEDED,
                 CoreEvents.CALL_CANCELLED,
             )
         assertEquals(11, allDefs.toSet().size)
@@ -859,9 +880,9 @@ class EventsTest {
         val mutableRemoved = linkedSetOf("Authorization")
         val redir1 = RedirectFollowed(1L, "https://a.example", "https://b.example", 302, true, mutableRemoved)
         mutableRemoved.add("Cookie")
-        assertEquals(setOf("Authorization"), redir1.removedHeaders)
+        assertEquals(setOf("Authorization"), redir1.removedHeaderNames)
         assertFailsWith<UnsupportedOperationException> {
-            (redir1.removedHeaders as MutableSet<String>).add("X")
+            (redir1.removedHeaderNames as MutableSet<String>).add("X")
         }
         val redir2 = RedirectFollowed(1L, "https://a.example", "https://b.example", 302, true, setOf("Authorization"))
         assertEquals(redir1, redir2)
@@ -902,9 +923,9 @@ class EventsTest {
         assertTrue(emptyStripped.headerNames.isEmpty())
         assertTrue(emptyStripped.queryParameterNames.isEmpty())
 
-        // DeadlineExceeded & CallCancelled
-        val dl1 = DeadlineExceeded(1L, CallPhase.QUEUED, 100L)
-        val dl2 = DeadlineExceeded(1L, CallPhase.QUEUED, 100L)
+        // CallDeadlineExceeded & CallCancelled
+        val dl1 = CallDeadlineExceeded(1L, CallPhase.QUEUED, 100L)
+        val dl2 = CallDeadlineExceeded(1L, CallPhase.QUEUED, 100L)
         assertEquals(dl1, dl2)
         assertEquals(dl1.hashCode(), dl2.hashCode())
 
@@ -926,7 +947,7 @@ class EventsTest {
                 HttpPipeline.builder(transport)
                     .remove(Redirect.ID)
                     .remove(Retry.ID)
-                    .eventSink(sink)
+                    .addEventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -946,7 +967,7 @@ class EventsTest {
 
     @Test
     fun `queued async call whose call deadline expires before running reports CallPhase QUEUED`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val sink = RecordingSink()
         val transport = FakeHttpTransport().respond { req, _ -> response(req) }
         val heldTasks = java.util.ArrayDeque<Runnable>()
@@ -955,7 +976,7 @@ class EventsTest {
             HttpPipeline.builder(transport)
                 .clock(clock)
                 .executor(deferredExecutor)
-                .eventSink(sink)
+                .addEventSink(sink)
                 .onRequest(Position.CALL) { req, _ -> req }
                 .build()
 
@@ -969,7 +990,9 @@ class EventsTest {
         val ex = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(5, TimeUnit.SECONDS) }
         assertIs<DeadlineExceededException>(ex.cause)
         val deadlineEvt =
-            assertIs<DeadlineExceeded>(sink.events.first { it.definition === CoreEvents.DEADLINE_EXCEEDED }.payload)
+            assertIs<CallDeadlineExceeded>(
+                sink.events.first { it.definition === CoreEvents.CALL_DEADLINE_EXCEEDED }.payload,
+            )
         assertEquals(CallPhase.QUEUED, deadlineEvt.phase)
     }
 
@@ -977,7 +1000,7 @@ class EventsTest {
     fun `503 then 302 then 200 emits RetryScheduled and RedirectFollowed in occurrence order across both drivers`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val scheduler = ManualScheduler(clock)
             val sink = RecordingSink()
             val transport = scripted503Then302Transport(async)
@@ -986,7 +1009,7 @@ class EventsTest {
                     .clock(clock)
                     .executor(direct)
                     .scheduler(scheduler)
-                    .eventSink(sink)
+                    .addEventSink(sink)
                     .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(50)).build())
                     .build()
             if (async) {
@@ -1023,7 +1046,7 @@ class EventsTest {
 
     private fun scripted503Then302Transport(async: Boolean): FakeHttpTransport {
         val step = AtomicInteger(0)
-        return FakeHttpTransport(asyncMode = async).respond { req, _ ->
+        return FakeHttpTransport(nonBlocking = async).respond { req, _ ->
             when (step.getAndIncrement()) {
                 0 -> response(req, Status.SERVICE_UNAVAILABLE)
                 1 ->
@@ -1039,7 +1062,7 @@ class EventsTest {
 
     @Test
     fun `scripted call across Auth challenge refresh Redirect and SecretStripped emits all slot events`() {
-        val xSecret = HttpHeaderName.fromString("X-Hook-Secret")
+        val xSecret = HttpHeaderName.of("X-Hook-Secret")
         val sink = RecordingSink()
         val tokenSeq = AtomicInteger(0)
         val bearer =
@@ -1051,10 +1074,15 @@ class EventsTest {
             )
         val pipeline =
             HttpPipeline.builder(scripted401Then302Transport())
-                .clock(FixedClock())
-                .secretHeader(xSecret)
-                .eventSink(sink)
-                .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("bearer")).build())
+                .clock(ManualClock())
+                .addSecretHeader(xSecret)
+                .addEventSink(sink)
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("bearer"))
+                        .build(),
+                )
                 .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().setHeader(xSecret, "SECRET_H").build() }
                 .build()
 
@@ -1079,8 +1107,8 @@ class EventsTest {
         )
         assertTrue(assertIs<AttemptStarted>(sink.events[6].payload).isReplay, "replay must mark isReplay=true")
         assertTrue(assertIs<AuthChallenged>(sink.events[5].payload).isReplayed)
-        assertFalse(assertIs<CredentialRefreshed>(sink.events[1].payload).isAheadOfExpiry)
-        assertTrue(xSecret.caseSensitiveName in assertIs<SecretStripped>(sink.events[9].payload).headerNames)
+        assertFalse(assertIs<CredentialRefreshed>(sink.events[1].payload).isProactive)
+        assertTrue(xSecret.rawName in assertIs<SecretStripped>(sink.events[9].payload).headerNames)
         val callId = sink.events.first().callId
         assertTrue(sink.events.all { it.callId == callId }, "every event in one call must share callId")
         assertTrue(sink.events.none { it.payload.toString().contains("SECRET_") }, "no secret may appear in events")
@@ -1119,14 +1147,14 @@ class EventsTest {
             val stage = CompletableFuture<Response>()
             val entered = CountDownLatch(1)
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                     entered.countDown()
                     stage
                 }
             val pipeline =
                 HttpPipeline.builder(transport)
                     .executor(pool)
-                    .eventSink(sink)
+                    .addEventSink(sink)
                     .build()
             val future = pipeline.sendAsync(sampleReq)
             assertTrue(entered.await(5, TimeUnit.SECONDS))

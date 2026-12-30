@@ -16,8 +16,8 @@ import java.io.IOException
  * Inline request-transforming hook executed before downstream stages at its [Position] (PLUG-3).
  *
  * Hooks run inline without allocating a blocking frame and MUST NOT block. A handler MUST NOT
- * call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes through [Call.send],
- * [Call.sideSender], or [Call.fork].
+ * call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes through [Call.sendSubrequest],
+ * [Call.detachedSideSender], or [Call.fork].
  */
 public fun interface RequestHook {
     /** Inspects or transforms [request] for [call], returning the request to send downstream. */
@@ -33,7 +33,7 @@ public fun interface RequestHook {
  * (PLUG-3).
  *
  * Hooks run inline and MUST NOT block. A handler MUST NOT call its own pipeline's `send` or
- * `sendAsync` (`PIPE-61`); side work goes through [Call.send], [Call.sideSender], or [Call.fork].
+ * `sendAsync` (`PIPE-61`); side work goes through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].
  */
 public fun interface ResponseHook {
     /**
@@ -59,7 +59,7 @@ public fun interface ResponseHook {
  * observe the failure, but the call ends cancelled whatever they return.
  *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
- * through [Call.send], [Call.sideSender], or [Call.fork].
+ * through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].
  */
 public fun interface FailureHook {
     /** Observes or replaces [error] for [call], returning the [IOException] to propagate. */
@@ -78,7 +78,7 @@ public fun interface FailureHook {
  * multiple times (each re-proceed closes the previous response and re-runs the position's hooks).
  *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
- * through [Call.send], [Call.sideSender], or [Call.fork].
+ * through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].
  */
 public fun interface Interceptor {
     /**

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Typical usage:
  * ```
- * logger.atVerbose()
+ * logger.atDebug()
  *     .event("http.request")
  *     .field("method", "GET")
  *     .field("status", 200)
@@ -104,32 +104,28 @@ public class ClientLogger private constructor(
     /** Returns a [LoggingEvent] at [LogLevel.ERROR] (SLF4J `ERROR`); see the class KDoc for the disabled-level NOOP fast path. */
     public fun atError(): LoggingEvent = LoggingEvent.create(this, LogLevel.ERROR)
 
-    /** Returns a [LoggingEvent] at [LogLevel.WARNING] (SLF4J `WARN`); see the class KDoc for the disabled-level NOOP fast path. */
-    public fun atWarning(): LoggingEvent = LoggingEvent.create(this, LogLevel.WARNING)
+    /** Returns a [LoggingEvent] at [LogLevel.WARN] (SLF4J `WARN`); see the class KDoc for the disabled-level NOOP fast path. */
+    public fun atWarn(): LoggingEvent = LoggingEvent.create(this, LogLevel.WARN)
 
     /** Returns a [LoggingEvent] at [LogLevel.INFO] (SLF4J `INFO`); see the class KDoc for the disabled-level NOOP fast path. */
     public fun atInfo(): LoggingEvent = LoggingEvent.create(this, LogLevel.INFO)
 
-    /** Returns a [LoggingEvent] at [LogLevel.VERBOSE] (SLF4J `DEBUG`); see the class KDoc for the disabled-level NOOP fast path. */
-    public fun atVerbose(): LoggingEvent = LoggingEvent.create(this, LogLevel.VERBOSE)
+    /** Returns a [LoggingEvent] at [LogLevel.DEBUG] (SLF4J `DEBUG`); see the class KDoc for the disabled-level NOOP fast path. */
+    public fun atDebug(): LoggingEvent = LoggingEvent.create(this, LogLevel.DEBUG)
 
     /**
      * Returns `true` when the underlying SLF4J logger has [level] enabled. Useful for guarding
      * field computation that is expensive enough to warrant skipping when the event would be
      * discarded anyway.
-     *
-     * Equivalent to SLF4J `Logger.isEnabledForLevel(Level)`; named `canLog` to read naturally
-     * at call sites such as `if (logger.canLog(LogLevel.VERBOSE)) { … }`.
      */
-    public fun canLog(level: LogLevel): Boolean = slf4j.isEnabledForLevel(slf4jLevel(level))
+    public fun isEnabled(level: LogLevel): Boolean = slf4j.isEnabledForLevel(slf4jLevel(level))
 
     internal fun slf4jLevel(level: LogLevel): Level =
         when (level) {
             LogLevel.ERROR -> Level.ERROR
-            LogLevel.WARNING -> Level.WARN
+            LogLevel.WARN -> Level.WARN
             LogLevel.INFO -> Level.INFO
-            // SLF4J has no VERBOSE; map to DEBUG (the closest convention).
-            LogLevel.VERBOSE -> Level.DEBUG
+            LogLevel.DEBUG -> Level.DEBUG
         }
 
     /**

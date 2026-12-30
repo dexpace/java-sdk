@@ -17,7 +17,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.io.readNonZero
+import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -45,7 +45,7 @@ internal class BodyObservation(
  * before recording a source-open error, invoking [onComplete], or closing [original], so
  * [sourceLock] and [previewLock] are never nested. [previewLock] (a non-pinning [ReentrantLock])
  * guards [previewBuffer] while bytes are still being retained and when taking the final snapshot
- * in [emitOnce]; once [previewBuffer] reaches [maxPreviewBytes] (or when [maxPreviewBytes] is `0`),
+ * in [notifyOnce]; once [previewBuffer] reaches [maxPreviewBytes] (or when [maxPreviewBytes] is `0`),
  * subsequent chunks update [totalBytesRead] atomically without acquiring [previewLock]. An atomic
  * [emitted] once-guard ensures [onComplete] runs exactly once across EOF, read errors, and
  * concurrent [close] calls.
@@ -107,11 +107,11 @@ internal class ObservedResponseBody(
     }
 
     override fun close() {
-        // Emit BEFORE closing original so superseded responses (Retry/Redirect) log their body
+        // Notify BEFORE closing original so superseded responses (Retry/Redirect) log their body
         // line before the underlying transport body is closed (BODY-38).
         var emitFailure: Throwable? = null
         try {
-            emitOnce(error = null)
+            notifyOnce(error = null)
         } catch (t: Throwable) {
             emitFailure = t
         }
@@ -123,7 +123,7 @@ internal class ObservedResponseBody(
         }
     }
 
-    private fun emitOnce(error: Throwable?) {
+    private fun notifyOnce(error: Throwable?) {
         if (!emitted.compareAndSet(false, true)) {
             return
         }
@@ -182,7 +182,7 @@ internal class ObservedResponseBody(
         recordReadError(primary)
         var toThrow = primary
         try {
-            emitOnce(primary)
+            notifyOnce(primary)
         } catch (vm: VirtualMachineError) {
             if (primary !is VirtualMachineError) {
                 vm.addSuppressed(primary)
@@ -226,14 +226,14 @@ internal class ObservedResponseBody(
             val offsetBefore = sink.size
             val n =
                 try {
-                    delegateSource.readNonZero(sink, byteCount)
+                    delegateSource.readStrict(sink, byteCount)
                 } catch (t: Throwable) {
                     failAndClose(t)
                 }
             if (n < 0L) {
                 var emitFailure: Throwable? = null
                 try {
-                    emitOnce(error = null)
+                    notifyOnce(error = null)
                 } catch (t: Throwable) {
                     emitFailure = t
                 }

@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
-import org.dexpace.sdk.core.io.readNonZero
+import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -22,7 +22,7 @@ import java.io.InterruptedIOException
  *
  * Delegates parsing to the internal push-based [ServerSentEventParser] (SD-83). Each call to
  * [next] polls the parser first and reads one chunk from [source] via the zero-read-safe
- * [readNonZero] helper (SD-107, IO-1) only when no complete event is already queued.
+ * [readStrict] helper (SD-107, IO-1) only when no complete event is already queued.
  *
  * Each call to [next] returns one event, or `null` at stream end. The reader is stateful — only
  * the BOM consumption flag, partial line bytes, and pending event state persist across calls;
@@ -42,7 +42,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
 
     /** Whether [next] returns an event it has already parsed, reading nothing. */
     @get:JvmSynthetic
-    internal val hasParsedEvent: Boolean get() = parser.hasEvent
+    internal val hasBufferedEvent: Boolean get() = parser.hasEvent
 
     /**
      * Returns the next event from the stream, or `null` once the stream is exhausted.
@@ -71,7 +71,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
                 return null
             }
             val buffer = readBuffer ?: Io.provider.buffer().also { readBuffer = it }
-            val bytesRead = source.readNonZero(buffer, READ_CHUNK_BYTES)
+            val bytesRead = source.readStrict(buffer, READ_CHUNK_BYTES)
             if (bytesRead == -1L) {
                 eof = true
                 parser.endOfInput()

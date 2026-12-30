@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.Serializer
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -136,14 +136,14 @@ class ResponseExtensionsTest {
     @Test
     fun `throwOnError buffered body is replayable and readable more than once`() {
         // bufferErrorBody produces a replayable in-memory body: each source() call re-reads the full
-        // bytes. So the caught exception's body can be decoded via bodyAs AND then read again via
+        // bytes. So the caught exception's body can be decoded via deserializeBodyOrNull AND then read again via
         // string(), both seeing the complete buffered payload.
         val bodyText = """{"error":"boom","detail":"buffered and replayable"}"""
         val r = response(Status.INTERNAL_SERVER_ERROR, bodyText)
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
 
-        // First read: decode via bodyAs using a deserializer that consumes the whole stream.
-        val firstRead = ex.bodyAs(streamReadingDeserializer(), String::class.java)
+        // First read: decode via deserializeBodyOrNull using a deserializer that consumes the whole stream.
+        val firstRead = ex.deserializeBodyOrNull(streamReadingDeserializer(), String::class.java)
         assertEquals(bodyText, firstRead)
 
         // Second read: the buffered body is replayable, so string() re-reads the full bytes.
@@ -235,22 +235,22 @@ class ResponseExtensionsTest {
         assertEquals(oneMib, bytes.size)
     }
 
-    // ---- HttpException.bodyAs --------------------------------------------------------
+    // ---- HttpException.deserializeBodyOrNull --------------------------------------------------------
 
     data class ErrorPayload(val code: String)
 
     @Test
-    fun `bodyAs decodes body with Deserializer`() {
+    fun `deserializeBodyOrNull decodes body with Deserializer`() {
         val expected = ErrorPayload("err_code")
         val fakeDeserializer = constantDeserializer(expected)
         val r = response(Status.BAD_REQUEST, """{"code":"err_code"}""")
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
-        val result = ex.bodyAs(fakeDeserializer, ErrorPayload::class.java)
+        val result = ex.deserializeBodyOrNull(fakeDeserializer, ErrorPayload::class.java)
         assertEquals(expected, result)
     }
 
     @Test
-    fun `bodyAs returns null when exception body is null`() {
+    fun `deserializeBodyOrNull returns null when exception body is null`() {
         val neverDeserializer = throwingDeserializer()
         val ex =
             object : HttpException(
@@ -258,18 +258,18 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = null,
             ) {}
-        assertNull(ex.bodyAs(neverDeserializer, ErrorPayload::class.java))
+        assertNull(ex.deserializeBodyOrNull(neverDeserializer, ErrorPayload::class.java))
     }
 
     @Test
-    fun `bodyAs returns null when Deserializer throws`() {
+    fun `deserializeBodyOrNull returns null when Deserializer throws`() {
         val r = response(Status.INTERNAL_SERVER_ERROR, """{"x":1}""")
         val ex = assertFailsWith<HttpException> { r.throwOnError() }
-        assertNull(ex.bodyAs(throwingDeserializer(), ErrorPayload::class.java))
+        assertNull(ex.deserializeBodyOrNull(throwingDeserializer(), ErrorPayload::class.java))
     }
 
     @Test
-    fun `bodyAs closes the body on success`() {
+    fun `deserializeBodyOrNull closes the body on success`() {
         var closed = false
         val fakeBody = trackingBody { closed = true }
         val ex =
@@ -278,12 +278,12 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = fakeBody,
             ) {}
-        ex.bodyAs(constantDeserializer("ok"), String::class.java)
+        ex.deserializeBodyOrNull(constantDeserializer("ok"), String::class.java)
         assertTrue(closed, "ResponseBody.close() must be called after successful decode")
     }
 
     @Test
-    fun `bodyAs closes the body when Deserializer throws`() {
+    fun `deserializeBodyOrNull closes the body when Deserializer throws`() {
         var closed = false
         val fakeBody = trackingBody { closed = true }
         val ex =
@@ -292,7 +292,7 @@ class ResponseExtensionsTest {
                 headers = Headers.Builder().build(),
                 body = fakeBody,
             ) {}
-        ex.bodyAs(throwingDeserializer(), String::class.java)
+        ex.deserializeBodyOrNull(throwingDeserializer(), String::class.java)
         assertTrue(closed, "ResponseBody.close() must be called even when the deserializer throws")
     }
 

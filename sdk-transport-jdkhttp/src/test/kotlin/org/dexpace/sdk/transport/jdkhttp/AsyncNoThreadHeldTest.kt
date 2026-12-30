@@ -17,9 +17,9 @@ import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -66,7 +66,7 @@ class AsyncNoThreadHeldTest {
         val releaseSecondHeaders = CountDownLatch(1)
         server.dispatcher = retryThenHoldDispatcher(requestCount, secondRequestReceived, releaseSecondHeaders)
 
-        val clock = FixedClock()
+        val clock = ManualClock()
         val manualScheduler = ManualScheduler(clock)
         val scheduler = BlockingFutureScheduler(manualScheduler)
         val pool = newDaemonPool()
@@ -107,7 +107,7 @@ class AsyncNoThreadHeldTest {
 
     private fun buildPipeline(
         transport: JdkHttpTransport,
-        clock: FixedClock,
+        clock: ManualClock,
         scheduler: ScheduledExecutorService,
         executor: Executor,
         requestHooks: AtomicInteger,

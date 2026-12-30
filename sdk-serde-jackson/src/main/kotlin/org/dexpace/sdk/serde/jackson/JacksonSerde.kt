@@ -29,7 +29,7 @@ import java.io.OutputStream
  * delegate to a single [ObjectMapper], so the SDK's request and response pipelines can pull
  * one injection point and round-trip values without library types leaking past the seam.
  *
- * The mapper itself is constructed via [JacksonObjectMappers.defaultObjectMapper] (which sets
+ * The mapper itself is constructed via [JacksonObjectMappers.createDefault] (which sets
  * the SDK-correct defaults — see that file's KDoc) when callers use [withDefaults]; consumers
  * with bespoke serialization needs can pass their own pre-configured [ObjectMapper] instead.
  *
@@ -39,7 +39,7 @@ import java.io.OutputStream
  * (`List<MyDto>`, `Map<String, OtherDto>`, ...). The [Deserializer.deserialize] overloads inherited
  * from `sdk-core` carry an explicit `Class<T>` token (and a reified extension that forwards it), so
  * **non-parametric** targets materialize as their real type with no unchecked cast. For
- * **parametric** targets a raw `Class` is insufficient — use the [deserializeAs] family below
+ * **parametric** targets a raw `Class` is insufficient — use the [deserialize] family below
  * (which accepts a [TypeReference]).
  *
  * ## Thread-safety
@@ -64,20 +64,20 @@ public class JacksonSerde private constructor(
      *
      * @throws DeserializationException if [input] is malformed or does not match [type].
      */
-    public fun <T> deserializeAs(
+    public fun <T> deserialize(
         input: String,
         type: TypeReference<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, type) }, type.type.typeName)
+    ): T = requireNonNull(translateDeserializationExceptions { mapper.readValue(input, type) }, type.type.typeName)
 
     /**
-     * Deserialize from a [ByteArray]. See [deserializeAs] for type-reference rationale.
+     * Deserialize from a [ByteArray]. See [deserialize] for type-reference rationale.
      *
      * @throws DeserializationException if [input] is malformed or does not match [type].
      */
-    public fun <T> deserializeAs(
+    public fun <T> deserialize(
         input: ByteArray,
         type: TypeReference<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, type) }, type.type.typeName)
+    ): T = requireNonNull(translateDeserializationExceptions { mapper.readValue(input, type) }, type.type.typeName)
 
     /**
      * Deserialize by streaming from [inputStream]. The implementation reads to EOF but does
@@ -85,7 +85,7 @@ public class JacksonSerde private constructor(
      *
      * @throws DeserializationException if the payload is malformed or does not match [type].
      */
-    public fun <T> deserializeAs(
+    public fun <T> deserialize(
         inputStream: InputStream,
         type: TypeReference<T>,
     ): T = mapper.decodeStream(inputStream, type.type.typeName) { mapper.readValue(it, type) }
@@ -93,7 +93,7 @@ public class JacksonSerde private constructor(
     public companion object {
         /** Build a [JacksonSerde] backed by an [ObjectMapper] with the SDK-correct defaults. */
         @JvmStatic
-        public fun withDefaults(): JacksonSerde = JacksonSerde(JacksonObjectMappers.defaultObjectMapper())
+        public fun withDefaults(): JacksonSerde = JacksonSerde(JacksonObjectMappers.createDefault())
 
         /**
          * Build a [JacksonSerde] backed by a caller-supplied [mapper].
@@ -104,10 +104,10 @@ public class JacksonSerde private constructor(
          * `copy()` throws `IllegalStateException` for a subclass that does not override it. For such
          * a subclass the SDK no longer fails construction: it falls back to using the supplied mapper
          * directly (registering [OpenEnumModule] and [JsonFieldModule], plus [TristateModule] when
-         * [registerTristate] is `true`, on it) instead of throwing. In that fallback the caller's
+         * [registerTristateModule] is `true`, on it) instead of throwing. In that fallback the caller's
          * instance *is* mutated by the module registration.
          * Modules registered on [mapper] *after* this call are not reflected in the copy — register
-         * them before calling [from], or register them on the returned serde's [mapper].
+         * them before calling [create], or register them on the returned serde's [mapper].
          *
          * ## Tristate PATCH semantics
          *
@@ -115,10 +115,10 @@ public class JacksonSerde private constructor(
          * registered on the underlying mapper. Without it, [org.dexpace.sdk.core.serde.Tristate.Absent]
          * and [org.dexpace.sdk.core.serde.Tristate.Null] are indistinguishable on the wire — both
          * serialize to a non-absent representation, silently corrupting `PATCH` payloads. By default,
-         * [from] registers [TristateModule] automatically — on the defensive copy, or on the supplied
+         * [create] registers [TristateModule] automatically — on the defensive copy, or on the supplied
          * mapper itself in the subclass fallback described above.
          *
-         * Pass `registerTristate = false` only when the caller's mapper already carries a
+         * Pass `registerTristateModule = false` only when the caller's mapper already carries a
          * manually-registered [TristateModule] (or a compatible substitute) and a second
          * registration is undesirable.
          *
@@ -135,15 +135,15 @@ public class JacksonSerde private constructor(
          * annotate it with `@JsonSerialize` / `@JsonDeserialize(using = ...)`, which Jackson checks
          * before module handlers, or register the custom module on the returned serde's [mapper].
          *
-         * ## JsonField and RawJson
+         * ## JsonField and JsonValue
          *
          * [JsonFieldModule] is always registered: [org.dexpace.sdk.core.serde.JsonField] and
-         * [org.dexpace.sdk.core.serde.RawJson] have no other Jackson wiring, and registering it again
+         * [org.dexpace.sdk.core.serde.JsonValue] have no other Jackson wiring, and registering it again
          * on a mapper that already has it is harmless (a no-op under Jackson's default duplicate-module
          * handling).
          *
          * As with [OpenEnumModule], when [mapper] does not already carry [JsonFieldModule], the one
-         * registered here takes precedence over any `JsonField` or `RawJson` (de)serializer [mapper]'s own
+         * registered here takes precedence over any `JsonField` or `JsonValue` (de)serializer [mapper]'s own
          * modules provide. To customise them, annotate the property with `@JsonSerialize` /
          * `@JsonDeserialize(using = ...)`, which Jackson checks before module handlers, or register the
          * custom module on the returned serde's [mapper].
@@ -154,15 +154,15 @@ public class JacksonSerde private constructor(
          * caller's [OutputStream]/[InputStream] is left open.
          *
          * @param mapper The mapper to copy and use as the serialization engine.
-         * @param registerTristate When `true` (the default), [TristateModule] is registered on the
+         * @param registerTristateModule When `true` (the default), [TristateModule] is registered on the
          *   engine ([mapper]'s defensive copy, or [mapper] itself in the subclass fallback). Pass
          *   `false` when the caller has already registered the module or a compatible substitute.
          */
         @JvmStatic
         @JvmOverloads
-        public fun from(
+        public fun create(
             mapper: ObjectMapper,
-            registerTristate: Boolean = true,
+            registerTristateModule: Boolean = true,
         ): JacksonSerde {
             val engine =
                 try {
@@ -174,7 +174,7 @@ public class JacksonSerde private constructor(
                     mapper
                 }
             engine.registerModule(JsonFieldModule())
-            if (registerTristate) engine.registerModule(TristateModule())
+            if (registerTristateModule) engine.registerModule(TristateModule())
             engine.registerModule(OpenEnumModule())
             return JacksonSerde(engine)
         }
@@ -190,10 +190,11 @@ internal class JacksonSerializer internal constructor(
     private val mapper: ObjectMapper,
 ) : Serializer {
     /** @throws SerializationException if [input] cannot be encoded. */
-    override fun serialize(input: Any): String = serializing { mapper.writeValueAsString(input) }
+    override fun serialize(input: Any): String = translateSerializationExceptions { mapper.writeValueAsString(input) }
 
     /** @throws SerializationException if [input] cannot be encoded. */
-    override fun serializeToByteArray(input: Any): ByteArray = serializing { mapper.writeValueAsBytes(input) }
+    override fun serializeToByteArray(input: Any): ByteArray =
+        translateSerializationExceptions { mapper.writeValueAsBytes(input) }
 
     /** @throws SerializationException if [input] cannot be encoded. */
     override fun serialize(
@@ -202,10 +203,10 @@ internal class JacksonSerializer internal constructor(
     ) {
         // The caller owns closing the stream. AUTO_CLOSE_TARGET is disabled on the per-call
         // generator instance (not the shared factory), so the caller-supplied mapper is never
-        // mutated and the stream is left open after close()/flush — see JacksonSerde.from(...).
+        // mutated and the stream is left open after close()/flush — see JacksonSerde.create(...).
         val generator = mapper.factory.createGenerator(outputStream).disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
         generator.use { gen ->
-            serializing { mapper.writeValue(gen, input) }
+            translateSerializationExceptions { mapper.writeValue(gen, input) }
         }
     }
 
@@ -228,7 +229,7 @@ internal class JacksonSerializer internal constructor(
                 "offset $offset out of bounds for buffer of size ${buffer.size}.",
             )
         }
-        val encoded = serializing { mapper.writeValueAsBytes(input) }
+        val encoded = translateSerializationExceptions { mapper.writeValueAsBytes(input) }
         val remaining = buffer.size - offset
         if (encoded.size > remaining) {
             throw IndexOutOfBoundsException(
@@ -246,7 +247,7 @@ internal class JacksonSerializer internal constructor(
  *
  * Each overload binds the target type via the caller-supplied [Class] token (`readValue(input,
  * type)`), so there is no unchecked cast and a non-parametric DTO materializes as its real type.
- * Parametric targets (`List<MyDto>`) need a [TypeReference]; use [JacksonSerde.deserializeAs].
+ * Parametric targets (`List<MyDto>`) need a [TypeReference]; use [JacksonSerde.deserialize].
  *
  * `internal` for the same reason as [JacksonSerializer].
  */
@@ -257,13 +258,13 @@ internal class JacksonDeserializer internal constructor(
     override fun <T> deserialize(
         input: String,
         type: Class<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, type) }, type.typeName)
+    ): T = requireNonNull(translateDeserializationExceptions { mapper.readValue(input, type) }, type.typeName)
 
     /** @throws DeserializationException if [input] is malformed or does not match [type]. */
     override fun <T> deserialize(
         input: ByteArray,
         type: Class<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, type) }, type.typeName)
+    ): T = requireNonNull(translateDeserializationExceptions { mapper.readValue(input, type) }, type.typeName)
 
     /** @throws DeserializationException if the payload is malformed or does not match [type]. */
     override fun <T> deserialize(
@@ -280,7 +281,11 @@ internal class JacksonDeserializer internal constructor(
     override fun <T> deserialize(
         input: String,
         ref: TypeRef<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, mapper.constructType(ref.type)) }, ref.type.typeName)
+    ): T =
+        requireNonNull(
+            translateDeserializationExceptions { mapper.readValue(input, mapper.constructType(ref.type)) },
+            ref.type.typeName,
+        )
 
     /**
      * Byte-array counterpart to the string [TypeRef] overload; resolves the parametric target via
@@ -291,7 +296,11 @@ internal class JacksonDeserializer internal constructor(
     override fun <T> deserialize(
         input: ByteArray,
         ref: TypeRef<T>,
-    ): T = nonNull(deserializing { mapper.readValue(input, mapper.constructType(ref.type)) }, ref.type.typeName)
+    ): T =
+        requireNonNull(
+            translateDeserializationExceptions { mapper.readValue(input, mapper.constructType(ref.type)) },
+            ref.type.typeName,
+        )
 
     /**
      * Streaming counterpart to the string [TypeRef] overload. Reads to EOF but does **not** close the
@@ -315,7 +324,7 @@ internal class JacksonDeserializer internal constructor(
  * write failure, not a serde problem) to propagate untouched, matching the caller-owned-stream
  * contract on [Serializer.serialize].
  */
-private inline fun <T> serializing(block: () -> T): T =
+private inline fun <T> translateSerializationExceptions(block: () -> T): T =
     try {
         block()
     } catch (e: JsonProcessingException) {
@@ -327,11 +336,11 @@ private inline fun <T> serializing(block: () -> T): T =
  * [DeserializationException] so no `com.fasterxml.*` type escapes the `Serde` SPI. The original
  * Jackson failure is chained as the cause.
  *
- * As with [serializing], only [JsonProcessingException] (malformed input, shape/type mismatch) is
+ * As with [translateSerializationExceptions], only [JsonProcessingException] (malformed input, shape/type mismatch) is
  * wrapped; a genuine stream [IOException] propagates unchanged so existing `catch (IOException)`
  * sites on the read path keep working (see [decodeStream] for one Jackson itself wraps).
  */
-private inline fun <T> deserializing(block: () -> T): T =
+private inline fun <T> translateDeserializationExceptions(block: () -> T): T =
     try {
         block()
     } catch (e: JsonProcessingException) {
@@ -340,7 +349,7 @@ private inline fun <T> deserializing(block: () -> T): T =
 
 /**
  * Decodes [input] with [read], leaving it open: the caller owns closing it, so a per-call parser reads it with
- * AUTO_CLOSE_SOURCE off, as a caller-supplied mapper (see [JacksonSerde.from]) may have it on and is not mutated.
+ * AUTO_CLOSE_SOURCE off, as a caller-supplied mapper (see [JacksonSerde.create]) may have it on and is not mutated.
  *
  * An [IOException] that [input] itself threw is rethrown unwrapped (SERDE-12). Jackson lets most of them through but
  * wraps one raised while it reads an element of a collection, a map or an array in a [JsonProcessingException].
@@ -350,10 +359,10 @@ private inline fun <T> ObjectMapper.decodeStream(
     typeName: String,
     read: (JsonParser) -> T,
 ): T {
-    val source = FailureRecordingStream(input)
+    val source = FailureRecordingInputStream(input)
     return factory.createParser(source).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE).use { parser ->
         try {
-            nonNull(deserializing { read(parser) }, typeName)
+            requireNonNull(translateDeserializationExceptions { read(parser) }, typeName)
         } catch (e: DeserializationException) {
             throw source.failure ?: e
         }
@@ -361,7 +370,7 @@ private inline fun <T> ObjectMapper.decodeStream(
 }
 
 /** Remembers the [failure] of a read of [input], to tell it from what Jackson or a model threw. */
-private class FailureRecordingStream(input: InputStream) : FilterInputStream(input) {
+private class FailureRecordingInputStream(input: InputStream) : FilterInputStream(input) {
     var failure: IOException? = null
         private set
 
@@ -383,13 +392,13 @@ private class FailureRecordingStream(input: InputStream) : FilterInputStream(inp
 }
 
 /**
- * Guards the non-null return contract of the `deserialize`/`deserializeAs` overloads. Jackson's
+ * Guards the non-null return contract of the `deserialize` overloads. Jackson's
  * `readValue` yields a Java `null` when the document is the JSON literal `null`; left unchecked that
  * `null` flows through the non-null generic `T` return and detonates as a `NullPointerException` far
  * from the decode site. Convert it here into a [DeserializationException] naming [typeName], so the
  * failure is reported where it happens and callers catch the SDK's stable serde type.
  */
-private fun <T> nonNull(
+private fun <T> requireNonNull(
     value: T?,
     typeName: String,
 ): T =

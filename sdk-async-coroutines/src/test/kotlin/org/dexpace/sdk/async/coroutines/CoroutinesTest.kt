@@ -38,14 +38,14 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.core.testing.SseTestBodies
-import org.dexpace.sdk.io.OkioIoProvider
-import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
-import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
+import org.dexpace.sdk.core.testing.StalledResponseBody
+import org.dexpace.sdk.core.testing.StubAsyncSender
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
+import org.dexpace.sdk.plugin.testing.StalledSseTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -188,7 +188,7 @@ class CoroutinesTest {
     fun `sendAwait surfaces unwrapped failure from sendAsync`() =
         runBlocking {
             val sender =
-                FutureSender {
+                StubAsyncSender {
                     CompletableFuture<Response>().apply {
                         completeExceptionally(
                             CompletionException(IOException("net")),
@@ -205,7 +205,7 @@ class CoroutinesTest {
             val started = CountDownLatch(1)
             val underlying = CompletableFuture<Response>()
             val sender =
-                FutureSender {
+                StubAsyncSender {
                     started.countDown()
                     underlying
                 }
@@ -227,7 +227,7 @@ class CoroutinesTest {
     @Test
     fun `cancelling coroutine aborts the call at the wire`() =
         runBlocking {
-            WireCancelProbeServer(headersHoldMs = 10_000L).use { probe ->
+            DelayedHeadersTestServer(headersHoldMs = 10_000L).use { probe ->
                 OkHttpTransport.builder().build().use { transport ->
                     val pipeline = HttpPipeline.builder(transport).build()
                     val request = Request.builder().method(Method.GET).url(probe.url("/cancel-wire")).build()
@@ -507,7 +507,7 @@ class CoroutinesTest {
     @Test
     fun `serverSentEvents cancellation mid-stream aborts blocked read and closes response`() =
         runBlocking {
-            StalledSseProbeServer().use { probe ->
+            StalledSseTestServer().use { probe ->
                 OkHttpTransport.builder().readTimeout(Duration.ZERO).build().use { transport ->
                     val pipeline = HttpPipeline.builder(transport).build()
                     val request = Request.builder().method(Method.GET).url(probe.url("/sse")).build()
@@ -560,9 +560,11 @@ class CoroutinesTest {
         val collectorThread = namedExecutor("collector")
         val ioPool = namedExecutor("io")
         try {
-            val errorBody = AbortableErrorBody()
+            val errorBody = StalledResponseBody()
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor(ioPool)
                     .build()
             runBlocking {
@@ -588,10 +590,12 @@ class CoroutinesTest {
     @Test
     fun `serverSentEvents cancelled before its error body is read closes the response unread`() =
         runBlocking {
-            val errorBody = AbortableErrorBody()
+            val errorBody = StalledResponseBody()
             val queued = LinkedBlockingQueue<Runnable>()
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor { queued.add(it) }
                     .build()
             val collecting = launch(Dispatchers.IO) { pipeline.serverSentEvents(getRequest()).toList() }
@@ -706,7 +710,7 @@ class CoroutinesTest {
                 closeReleased.set(true)
                 assertTrue(
                     flagAfterRead.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                    "pre-existing interrupt on worker must survive ReadCancelState exit",
+                    "pre-existing interrupt on worker must survive WorkerCancellationState exit",
                 )
             } finally {
                 pool.shutdownNow()
@@ -766,7 +770,7 @@ class CoroutinesTest {
         future: CompletableFuture<Response>,
         subscribed: CountDownLatch,
     ): Sender =
-        FutureSender {
+        StubAsyncSender {
             subscribed.countDown()
             future
         }

@@ -33,12 +33,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Instances are **not** thread-safe. The [BufferedSource] returned by [source] should be read
  * from a single thread only. For repeatable in-memory access, materialize the response with
- * [Response.buffered].
+ * [Response.buffer].
  *
  * ## Single-use contract
  *
  * The base `ResponseBody` can only be read once — [source] returns the same [BufferedSource] on
- * every call, and once that source is consumed, the bytes are gone. Use [Response.buffered] for
+ * every call, and once that source is consumed, the bytes are gone. Use [Response.buffer] for
  * repeatable access, or [Response.peek] for a bounded lookahead preview.
  */
 public abstract class ResponseBody : Closeable {
@@ -116,7 +116,7 @@ public abstract class ResponseBody : Closeable {
     public companion object {
         /**
          * Creates a new response body wrapping [source]. The returned body is single-use
-         * (single underlying [BufferedSource]); use [Response.buffered] for repeatable reads.
+         * (single underlying [BufferedSource]); use [Response.buffer] for repeatable reads.
          *
          * When the opt-in leak detector is enabled
          * ([org.dexpace.sdk.core.config.Configuration.DEXPACE_LEAK_DETECTION]), a body from this factory
@@ -149,7 +149,7 @@ public abstract class ResponseBody : Closeable {
                     // Honor the idempotent-close contract even if the wrapped source throws on a
                     // second close: only the first call reaches through to the source.
                     if (closed.compareAndSet(false, true)) {
-                        leakTracker?.closed()
+                        leakTracker?.markClosed()
                         source.close()
                     }
                 }

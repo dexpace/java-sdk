@@ -93,7 +93,7 @@ class NoSlf4jPropagationTest {
 
             val pipeline =
                 HttpPipeline.builder(okTransport())
-                    .propagate(propagator)
+                    .addContextPropagator(propagator)
                     .configureCallSpan(
                         object : CallSpanLifecycle {
                             override fun start(
@@ -173,8 +173,8 @@ class NoSlf4jPropagationTest {
             }
         val pipeline =
             HttpPipeline.builder(okTransport())
-                .eventSink(throwingObserves)
-                .eventSink(throwingAccept)
+                .addEventSink(throwingObserves)
+                .addEventSink(throwingAccept)
                 .build()
 
         pipeline.send(sampleRequest()).use { response ->

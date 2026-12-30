@@ -286,7 +286,7 @@ class AuthChallengeParserTest {
         // AUTH-13: the parser never throws, and keeps the params parsed before a malformed tail.
         // The value after `nonce=` is cut off by the end of the header, not by a quote or a comma.
         val challenges = AuthChallengeParser.parse("""Digest realm="x", nonce=""")
-        assertEquals(listOf(AuthenticateChallenge("digest", mapOf("realm" to "x"))), challenges)
+        assertEquals(listOf(AuthChallenge("digest", mapOf("realm" to "x"))), challenges)
     }
 
     @Test

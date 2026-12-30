@@ -29,10 +29,10 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -127,7 +127,7 @@ class AuthChallengeAndHardeningTest {
                     .scheduler(scheduler)
                     .install(
                         Auth.builder()
-                            .authenticator(HttpBearerAuthenticator("oauth", credential))
+                            .addAuthenticator(HttpBearerAuthenticator("oauth", credential))
                             .defaultSecurity(SecurityRequirement.of("oauth"))
                             .build(),
                     )
@@ -195,7 +195,7 @@ class AuthChallengeAndHardeningTest {
         try {
             val auth =
                 Auth.builder()
-                    .authenticator(custom)
+                    .addAuthenticator(custom)
                     .defaultSecurity(SecurityRequirement.of("custom"))
                     .build()
             val pipeline = HttpPipeline.builder(transport).executor(pool).install(auth).build()
@@ -266,15 +266,15 @@ class AuthChallengeAndHardeningTest {
             }
         val security =
             SecurityRequirement.builder()
-                .alternative(mapOf("first" to emptyList(), "second" to emptyList()))
+                .addAlternative(mapOf("first" to emptyList(), "second" to emptyList()))
                 .build()
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(recordingEventSink(events))
+                .addEventSink(recordingEventSink(events))
                 .install(
                     Auth.builder()
-                        .authenticator(firstDeclinesAsync)
-                        .authenticator(secondHandles)
+                        .addAuthenticator(firstDeclinesAsync)
+                        .addAuthenticator(secondHandles)
                         .defaultSecurity(security)
                         .build(),
                 )
@@ -326,10 +326,10 @@ class AuthChallengeAndHardeningTest {
                 HttpPipeline.builder(transport)
                     .remove(Retry.ID)
                     .executor(pool)
-                    .eventSink(recordingEventSink(events))
+                    .addEventSink(recordingEventSink(events))
                     .install(
                         Auth.builder()
-                            .authenticator(failingAsync)
+                            .addAuthenticator(failingAsync)
                             .defaultSecurity(SecurityRequirement.of("fail"))
                             .build(),
                     )
@@ -421,7 +421,7 @@ class AuthChallengeAndHardeningTest {
                 val bearer = HttpBearerAuthenticator("oauth", credential)
                 val auth =
                     Auth.builder()
-                        .authenticator(bearer)
+                        .addAuthenticator(bearer)
                         .defaultSecurity(SecurityRequirement.of("oauth"))
                         .build()
                 val pipeline =
@@ -450,7 +450,7 @@ class AuthChallengeAndHardeningTest {
         try {
             val auth =
                 Auth.builder()
-                    .authenticator(bearer)
+                    .addAuthenticator(bearer)
                     .defaultSecurity(SecurityRequirement.of("oauth"))
                     .build()
             val pipeline =
@@ -469,7 +469,7 @@ class AuthChallengeAndHardeningTest {
     }
 
     @Test
-    fun `throwing Clock monotonic during async waiter failure handling detaches waiter and fails future`() {
+    fun `throwing Clock nanoTime during async waiter failure handling detaches waiter and fails future`() {
         val pool = Executors.newFixedThreadPool(4)
         try {
             val fetchEntered = CountDownLatch(1)
@@ -495,12 +495,12 @@ class AuthChallengeAndHardeningTest {
             val bearer = HttpBearerAuthenticator("oauth", credential)
             val auth =
                 Auth.builder()
-                    .authenticator(bearer)
+                    .addAuthenticator(bearer)
                     .defaultSecurity(SecurityRequirement.of("oauth"))
                     .build()
             val runnerPipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
-                    .clock(FixedClock(Instant.EPOCH))
+                    .clock(ManualClock(Instant.EPOCH))
                     .install(auth)
                     .build()
             val waiterExecutor =
@@ -533,8 +533,8 @@ class AuthChallengeAndHardeningTest {
             assertEquals(2, bearer.activeWaiterCount(emptyList()))
             assertEquals(1, scheduler.pendingCount)
 
-            // Break monotonic() on waiterPipeline, then cancel the inline runner so
-            // handleAsyncOutcome runs canAsyncWaiterRetry -> isCallDeadlineExceededNow -> monotonic().
+            // Break nanoTime() on waiterPipeline, then cancel the inline runner so
+            // handleAsyncOutcome runs canAsyncWaiterRetry -> isCallDeadlineExceededNow -> nanoTime().
             failMonotonic.set(true)
             runner.cancel(true)
 
@@ -572,12 +572,12 @@ class AuthChallengeAndHardeningTest {
             val bearer = HttpBearerAuthenticator("oauth", credential)
             val auth =
                 Auth.builder()
-                    .authenticator(bearer)
+                    .addAuthenticator(bearer)
                     .defaultSecurity(SecurityRequirement.of("oauth"))
                     .build()
             val runnerPipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
-                    .clock(FixedClock(Instant.EPOCH))
+                    .clock(ManualClock(Instant.EPOCH))
                     .install(auth)
                     .build()
             val waiterExecutor =
@@ -620,7 +620,7 @@ class AuthChallengeAndHardeningTest {
     fun `ahead-of-expiry failure survives Instant MAX adjacent wall clock without overflow`() {
         val pool = Executors.newSingleThreadExecutor()
         try {
-            val clock = FixedClock(Instant.MAX.minusSeconds(1))
+            val clock = ManualClock(Instant.MAX.minusSeconds(1))
             val fetches = AtomicInteger(0)
             val credential =
                 TokenCredential { _, _ ->
@@ -633,7 +633,7 @@ class AuthChallengeAndHardeningTest {
             val bearer = HttpBearerAuthenticator("oauth", credential, Duration.ofSeconds(30))
             val auth =
                 Auth.builder()
-                    .authenticator(bearer)
+                    .addAuthenticator(bearer)
                     .defaultSecurity(SecurityRequirement.of("oauth"))
                     .build()
             val pipeline =
@@ -648,7 +648,7 @@ class AuthChallengeAndHardeningTest {
                 assertEquals("Bearer near-max-tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
             }
             // Second call sees now = Instant.MAX - 1s within refreshAhead=30s (must not overflow),
-            // starts detached refresh which fails and saturates aheadRefreshPausedUntil to Instant.MAX.
+            // starts detached refresh which fails and saturates proactiveRefreshPausedUntil to Instant.MAX.
             pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS).use {
                 assertEquals("Bearer near-max-tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
             }
@@ -694,7 +694,7 @@ class AuthChallengeAndHardeningTest {
             )
         val auth =
             Auth.builder()
-                .authenticator(bearer)
+                .addAuthenticator(bearer)
                 .defaultSecurity(SecurityRequirement.of("oauth"))
                 .build()
         val pipeline =
@@ -737,7 +737,7 @@ class AuthChallengeAndHardeningTest {
 
     @Test
     fun `null and already-expired token errors include the authenticator scheme name`() {
-        val clock = FixedClock(Instant.EPOCH)
+        val clock = ManualClock(Instant.EPOCH)
         val expiredBearer =
             HttpBearerAuthenticator(
                 "my-oauth",
@@ -745,7 +745,7 @@ class AuthChallengeAndHardeningTest {
             )
         val expiredAuth =
             Auth.builder()
-                .authenticator(expiredBearer)
+                .addAuthenticator(expiredBearer)
                 .defaultSecurity(SecurityRequirement.of("my-oauth"))
                 .build()
         val expiredPipeline =
@@ -776,7 +776,7 @@ class AuthChallengeAndHardeningTest {
         val nullBearer = HttpBearerAuthenticator("null-scheme", nullCred)
         val nullAuth =
             Auth.builder()
-                .authenticator(nullBearer)
+                .addAuthenticator(nullBearer)
                 .defaultSecurity(SecurityRequirement.of("null-scheme"))
                 .build()
         val nullPipeline =
@@ -853,7 +853,7 @@ class AuthChallengeAndHardeningTest {
             val bearer = HttpBearerAuthenticator("oauth", credential)
             val auth =
                 Auth.builder()
-                    .authenticator(bearer)
+                    .addAuthenticator(bearer)
                     .defaultSecurity(SecurityRequirement.of("oauth"))
                     .build()
             val pipeline =
@@ -879,7 +879,7 @@ class AuthChallengeAndHardeningTest {
 
     @Test
     fun `ApiKeyAuthenticator header and cookie reject CR LF control and non-ASCII characters at construction`() {
-        val headerName = HttpHeaderName.fromString("X-Api-Key")
+        val headerName = HttpHeaderName.of("X-Api-Key")
         val badValues =
             listOf(
                 "secret\r\nX-Injected: evil",
@@ -938,10 +938,10 @@ class AuthChallengeAndHardeningTest {
 
     @Test
     fun `Auth Builder defaultSecurity accepts null to clear inherited default back to anonymous`() {
-        val keyHeader = HttpHeaderName.fromString("X-Api-Key")
+        val keyHeader = HttpHeaderName.of("X-Api-Key")
         val initial =
             Auth.builder()
-                .authenticator(ApiKeyAuthenticator.header("k", keyHeader, "secret"))
+                .addAuthenticator(ApiKeyAuthenticator.header("k", keyHeader, "secret"))
                 .defaultSecurity(SecurityRequirement.of("k"))
                 .build()
         val cleared = initial.newBuilder().defaultSecurity(null).build()
@@ -966,7 +966,7 @@ class AuthChallengeAndHardeningTest {
                         "oauth",
                         TokenCredential { _, _ -> BearerToken("tok-${fetches.incrementAndGet()}", null) },
                     )
-                val clock = FixedClock(Instant.EPOCH)
+                val clock = ManualClock(Instant.EPOCH)
                 val builder =
                     HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
                         .clock(clock)
@@ -979,7 +979,7 @@ class AuthChallengeAndHardeningTest {
                         }
                         .install(
                             Auth.builder()
-                                .authenticator(bearer)
+                                .addAuthenticator(bearer)
                                 .defaultSecurity(SecurityRequirement.of("oauth"))
                                 .build(),
                         )
@@ -1071,9 +1071,14 @@ class AuthChallengeAndHardeningTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
-                .trustOrigin("http://api.example")
-                .eventSink(sink)
-                .install(Auth.builder().authenticator(custom).defaultSecurity(SecurityRequirement.of("custom")).build())
+                .addTrustedOrigin("http://api.example")
+                .addEventSink(sink)
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(custom)
+                        .defaultSecurity(SecurityRequirement.of("custom"))
+                        .build(),
+                )
                 .build()
         return try {
             pipeline.send(getRequest()).close()
@@ -1138,8 +1143,8 @@ class AuthChallengeAndHardeningTest {
 
     @Test
     fun `BearerTokenCache isCallerBoundFailure ignores ambient thread interrupt on async call`() {
-        val syncCall = Call(id = 1L, options = RequestOptions.EMPTY, clock = FixedClock())
-        val asyncCall = Call(id = 2L, options = RequestOptions.EMPTY, clock = FixedClock()).apply { markAsync() }
+        val syncCall = Call(id = 1L, options = RequestOptions.EMPTY, clock = ManualClock())
+        val asyncCall = Call(id = 2L, options = RequestOptions.EMPTY, clock = ManualClock()).apply { markAsync() }
         val ioInterrupt = InterruptedIOException("upstream reset")
 
         Thread.currentThread().interrupt()
@@ -1174,7 +1179,7 @@ class AuthChallengeAndHardeningTest {
         object : Clock {
             override fun now(): Instant = nowFn()
 
-            override fun monotonic(): Long = monotonicFn()
+            override fun nanoTime(): Long = monotonicFn()
 
             override fun sleep(duration: Duration) {
                 Clock.SYSTEM.sleep(duration)

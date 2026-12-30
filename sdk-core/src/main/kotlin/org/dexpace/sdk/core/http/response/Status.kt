@@ -15,24 +15,24 @@ package org.dexpace.sdk.core.http.response
  * without throwing or losing the wire value.
  *
  * Canonical codes recognized by the SDK are exposed as named constants in the companion object
- * (e.g. [OK], [NOT_FOUND]); each carries a human-readable [statusName]. Any other code is
- * represented by a [Status] with that [code] and a `null` [statusName].
+ * (e.g. [OK], [NOT_FOUND]); each carries a human-readable [name]. Any other code is
+ * represented by a [Status] with that [code] and a `null` [name].
  *
  * Two [Status] values are equal when their [code]s are equal, so `Status.fromCode(200) == Status.OK`.
  *
  * @property code Numeric status code as it appears on the wire.
- * @property statusName Human-readable name for canonical codes, or `null` for unrecognized codes.
+ * @property name Human-readable name for canonical codes, or `null` for unrecognized codes.
  */
 @Suppress("unused")
 public class Status private constructor(
     public val code: Int,
-    public val statusName: String?,
+    public val name: String?,
 ) {
     /** True when the code is in the 1xx informational range. */
     public val isInformational: Boolean get() = code in 100..199
 
     /** True when the code is in the 2xx success range. */
-    public val isSuccess: Boolean get() = code in 200..299
+    public val isSuccessful: Boolean get() = code in 200..299
 
     /** True when the code is in the 3xx redirect range. */
     public val isRedirect: Boolean get() = code in 300..399
@@ -50,7 +50,7 @@ public class Status private constructor(
 
     override fun hashCode(): Int = code
 
-    override fun toString(): String = if (statusName != null) "$statusName($code)" else "HTTP $code"
+    override fun toString(): String = if (name != null) "$name($code)" else "HTTP $code"
 
     public companion object {
         // Informational responses (100–199)
@@ -185,12 +185,14 @@ public class Status private constructor(
         // Non-standard status codes (e.g., Apache)
         @JvmField public val THIS_IS_FINE: Status = Status(218, "THIS_IS_FINE") // Used by some Apache modules
 
+        // Follows the deeply-immutable-constant naming used by RequestOptions.EMPTY; see #590.
+
         /**
          * The canonical [Status] constants recognized by the SDK, in declaration order.
          * Unrecognized codes produced by [fromCode] are **not** in this list.
          */
         @JvmField
-        public val canonicalStatuses: List<Status> =
+        public val CANONICAL: List<Status> =
             listOf(
                 CONTINUE, SWITCHING_PROTOCOLS, PROCESSING, EARLY_HINTS,
                 OK, CREATED, ACCEPTED, NON_AUTHORITATIVE_INFORMATION, NO_CONTENT, RESET_CONTENT,
@@ -210,12 +212,12 @@ public class Status private constructor(
                 THIS_IS_FINE,
             )
 
-        private val LOOKUP: Map<Int, Status> = canonicalStatuses.associateBy { it.code }
+        private val LOOKUP: Map<Int, Status> = CANONICAL.associateBy { it.code }
 
         /**
          * Returns a [Status] for [code]. This function is **total**: it returns the canonical
          * constant when [code] is recognized, otherwise a new [Status] carrying [code] with a
-         * `null` [statusName]. It never throws, so transports can faithfully surface
+         * `null` [name]. It never throws, so transports can faithfully surface
          * vendor-specific codes.
          */
         @JvmStatic

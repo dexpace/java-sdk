@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.client
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import java.io.InterruptedIOException
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -37,7 +37,7 @@ class CallTest {
         assertEquals(1, none.attempt)
         assertEquals(0, none.hop)
         assertFalse(none.isCancelled)
-        assertNull(none.remaining())
+        assertNull(none.remainingTime())
 
         val invoked = AtomicInteger(0)
         none.onAbort { invoked.incrementAndGet() }
@@ -55,7 +55,7 @@ class CallTest {
                 (0 until count).map {
                     pool.submit(
                         Callable {
-                            val clock = FixedClock()
+                            val clock = ManualClock()
                             // First wave uses barrier when pool permits; call creation itself is concurrent across 8 threads.
                             val call = Call(id = Call.nextId(), options = RequestOptions.EMPTY, clock = clock)
                             call.id
@@ -73,35 +73,35 @@ class CallTest {
 
     @Test
     fun `deadline arithmetic covers timeout, attemptTimeout, min, 1ns, overflow, and post-expiry`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         // No deadline -> clock never read
         val noTimeout = Call(Call.nextId(), RequestOptions.EMPTY, clock)
-        assertNull(noTimeout.remaining())
+        assertNull(noTimeout.remainingTime())
         assertEquals(0L, clock.readCount, "no-deadline call must not read the clock")
 
         // timeout alone
         val timeoutOnly =
             Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), clock)
-        assertEquals(Duration.ofSeconds(10), timeoutOnly.remaining())
+        assertEquals(Duration.ofSeconds(10), timeoutOnly.remainingTime())
         clock.advance(Duration.ofSeconds(4))
-        assertEquals(Duration.ofSeconds(6), timeoutOnly.remaining())
+        assertEquals(Duration.ofSeconds(6), timeoutOnly.remainingTime())
         clock.advance(Duration.ofSeconds(10))
-        assertEquals(Duration.ZERO, timeoutOnly.remaining(), "remaining must never be negative")
+        assertEquals(Duration.ZERO, timeoutOnly.remainingTime(), "remaining must never be negative")
 
         // attemptTimeout alone
-        val attemptClock = FixedClock()
+        val attemptClock = ManualClock()
         val attemptOnly =
             Call(Call.nextId(), RequestOptions.builder().attemptTimeout(Duration.ofSeconds(3)).build(), attemptClock)
-        assertNull(attemptOnly.remaining(), "attempt deadline is not in force before startAttemptDeadline")
+        assertNull(attemptOnly.remainingTime(), "attempt deadline is not in force before startAttemptDeadline")
         attemptOnly.startAttemptDeadline()
-        assertEquals(Duration.ofSeconds(3), attemptOnly.remaining())
+        assertEquals(Duration.ofSeconds(3), attemptOnly.remainingTime())
         attemptClock.advance(Duration.ofSeconds(1))
-        assertEquals(Duration.ofSeconds(2), attemptOnly.remaining())
+        assertEquals(Duration.ofSeconds(2), attemptOnly.remainingTime())
         attemptOnly.stopAttemptDeadline()
-        assertNull(attemptOnly.remaining(), "attempt deadline clears on stopAttemptDeadline")
+        assertNull(attemptOnly.remainingTime(), "attempt deadline clears on stopAttemptDeadline")
 
         // Both set: smaller wins
-        val bothClock = FixedClock()
+        val bothClock = ManualClock()
         val both =
             Call(
                 Call.nextId(),
@@ -112,36 +112,36 @@ class CallTest {
                 bothClock,
             )
         both.startAttemptDeadline()
-        assertEquals(Duration.ofSeconds(2), both.remaining())
+        assertEquals(Duration.ofSeconds(2), both.remainingTime())
         both.stopAttemptDeadline()
         bothClock.advance(Duration.ofSeconds(9))
         both.startAttemptDeadline()
         // Call deadline has 1s left, attempt deadline has 2s -> call deadline (1s) wins
-        assertEquals(Duration.ofSeconds(1), both.remaining())
+        assertEquals(Duration.ofSeconds(1), both.remainingTime())
 
         // 1 ns timeout
-        val nanoClock = FixedClock()
+        val nanoClock = ManualClock()
         val oneNano = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofNanos(1)).build(), nanoClock)
-        assertEquals(Duration.ofNanos(1), oneNano.remaining())
+        assertEquals(Duration.ofNanos(1), oneNano.remainingTime())
         nanoClock.advance(Duration.ofNanos(1))
-        assertEquals(Duration.ZERO, oneNano.remaining())
+        assertEquals(Duration.ZERO, oneNano.remainingTime())
 
         // The platform's largest duration sets no call or attempt deadline at any clock reading,
         // one below zero included, where adding it would wrap around.
         for (seconds in listOf(0L, -5L)) {
-            val clock = FixedClock().apply { current = current.plusSeconds(seconds) }
-            val reading = clock.monotonic()
+            val clock = ManualClock().apply { current = current.plusSeconds(seconds) }
+            val reading = clock.nanoTime()
             val largest = Duration.ofSeconds(Long.MAX_VALUE, 999_999_999L)
-            assertNull(Call(Call.nextId(), RequestOptions.builder().timeout(largest).build(), clock).remaining())
+            assertNull(Call(Call.nextId(), RequestOptions.builder().timeout(largest).build(), clock).remainingTime())
             val attempt = Call(Call.nextId(), RequestOptions.builder().attemptTimeout(largest).build(), clock)
             attempt.startAttemptDeadline()
-            assertNull(attempt.remaining(), "an attempt deadline at clock reading $reading")
+            assertNull(attempt.remainingTime(), "an attempt deadline at clock reading $reading")
         }
     }
 
     @Test
     fun `bound call inherits parent call and attempt deadlines without collapsing them`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val parent =
             Call(
                 Call.nextId(),
@@ -154,7 +154,7 @@ class CallTest {
         parent.startAttemptDeadline()
         val child = Call(Call.nextId(), RequestOptions.EMPTY, clock, parent = parent)
 
-        assertEquals(Duration.ofSeconds(2), child.remaining())
+        assertEquals(Duration.ofSeconds(2), child.remainingTime())
         clock.advance(Duration.ofSeconds(3))
         // Parent's attempt deadline passed with 57s of call deadline left -> retryable NetworkException
         val ex = assertFailsWith<NetworkException> { child.checkFlagsAndDeadlines() }
@@ -167,7 +167,7 @@ class CallTest {
 
     @Test
     fun `onAbort runs registered hooks once, tolerates throws, and runs late hooks immediately`() {
-        val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val first = AtomicInteger(0)
         val second = AtomicInteger(0)
         val late = AtomicInteger(0)
@@ -204,7 +204,7 @@ class CallTest {
         try {
             val races = 100_000
             for (i in 0 until races) {
-                val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+                val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
                 val ran = AtomicInteger(0)
                 val barrier = CyclicBarrier(2)
                 val f =
@@ -228,7 +228,7 @@ class CallTest {
         try {
             val races = 100_000
             for (i in 0 until races) {
-                val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+                val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
                 val hookRan = AtomicInteger(0)
                 call.onAbort { hookRan.incrementAndGet() }
                 val barrier = CyclicBarrier(2)
@@ -257,7 +257,7 @@ class CallTest {
     @Test
     fun `blocking region cancel clears delivered interrupt on exit and preserves pre-existing interrupt`() {
         // Case 1: delivered interrupt is cleared on outermost exit (no thread poisoning)
-        val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val call1 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val entered = CountDownLatch(1)
         val heldUntilInterrupted = CountDownLatch(1)
         val pool = Executors.newSingleThreadExecutor()
@@ -289,7 +289,7 @@ class CallTest {
             assertFalse(stillInterrupted, "the region must clear the interrupt its cancel delivered")
 
             // Case 2: pre-existing interrupt flag survives cancel inside a region
-            val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call2 = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             val entered2 = CountDownLatch(1)
             val cancelled2 = CountDownLatch(1)
             val survived =
@@ -323,7 +323,7 @@ class CallTest {
 
     @Test
     fun `entering a blocking region on an already cancelled call throws immediately`() {
-        val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         call.cancel()
         val ex = assertFailsWith<InterruptedIOException> { BlockingRegions.enter(call) }
         assertNotNull(ex.message)

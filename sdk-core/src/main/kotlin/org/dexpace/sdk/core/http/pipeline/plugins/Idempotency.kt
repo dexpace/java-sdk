@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
@@ -16,7 +17,6 @@ import org.dexpace.sdk.core.http.request.Method
 import java.util.Collections
 import java.util.EnumSet
 import java.util.UUID
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Built-in [HttpPlugin] that stamps an idempotency key header once per call at [Position.CALL]
@@ -25,7 +25,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * Because the hook runs at [Position.CALL], outside Retry and Redirect, every retry attempt of a
  * matching request carries the same key. Requests whose method is not in the configured method
  * set (default `POST`, `PUT`, `PATCH`) pass through untouched without invoking the generator. When
- * `respectExisting` is `true` (the default), a request that already carries the configured header
+ * `preserveExisting` is `true` (the default), a request that already carries the configured header
  * (default `Idempotency-Key`, matched case-insensitively) is left unchanged and the generator is
  * not invoked.
  *
@@ -37,14 +37,14 @@ public class Idempotency private constructor(
     internal val headerName: HttpHeaderName,
     private val methods: Set<Method>,
     private val keyGenerator: IdempotencyKeyGenerator,
-    private val respectExisting: Boolean,
+    private val preserveExisting: Boolean,
 ) : HttpPlugin {
     override val id: String
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.CALL) { request, _ ->
-            if (request.method !in methods || (respectExisting && request.headers.contains(headerName))) {
+            if (request.method !in methods || (preserveExisting && request.headers.contains(headerName))) {
                 request
             } else {
                 val key = requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey")
@@ -57,20 +57,20 @@ public class Idempotency private constructor(
     public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
-        "Idempotency(headerName=${headerName.caseSensitiveName}, methods=$methods, respectExisting=$respectExisting)"
+        "Idempotency(headerName=${headerName.rawName}, methods=$methods, preserveExisting=$preserveExisting)"
 
     /** Mutable builder for [Idempotency]. */
     public class Builder private constructor() : SdkBuilder<Idempotency> {
         private var headerName: HttpHeaderName = DEFAULT_HEADER_NAME
         private var methods: Set<Method> = DEFAULT_METHODS
         private var keyGenerator: IdempotencyKeyGenerator = defaultKeyGenerator
-        private var respectExisting: Boolean = DEFAULT_RESPECT_EXISTING
+        private var preserveExisting: Boolean = DEFAULT_PRESERVE_EXISTING
 
         private constructor(plugin: Idempotency) : this() {
             headerName = plugin.headerName
             methods = plugin.methods
             keyGenerator = plugin.keyGenerator
-            respectExisting = plugin.respectExisting
+            preserveExisting = plugin.preserveExisting
         }
 
         /** Sets the header name to write. Defaults to [HttpHeaderName.IDEMPOTENCY_KEY]. */
@@ -98,9 +98,9 @@ public class Idempotency private constructor(
          * Sets whether an existing [headerName] on the request is preserved without invoking
          * [keyGenerator]. Defaults to `true`.
          */
-        public fun respectExisting(value: Boolean): Builder =
+        public fun preserveExisting(value: Boolean): Builder =
             apply {
-                respectExisting = value
+                preserveExisting = value
             }
 
         /** Builds an immutable [Idempotency] plugin. */
@@ -109,12 +109,12 @@ public class Idempotency private constructor(
                 headerName = headerName,
                 methods = methods,
                 keyGenerator = keyGenerator,
-                respectExisting = respectExisting,
+                preserveExisting = preserveExisting,
             )
 
         override fun toString(): String =
-            "Idempotency.Builder(headerName=${headerName.caseSensitiveName}, methods=$methods, " +
-                "respectExisting=$respectExisting)"
+            "Idempotency.Builder(headerName=${headerName.rawName}, methods=$methods, " +
+                "preserveExisting=$preserveExisting)"
 
         internal companion object {
             @JvmSynthetic
@@ -139,7 +139,7 @@ public class Idempotency private constructor(
             Collections.unmodifiableSet(EnumSet.of(Method.POST, Method.PUT, Method.PATCH))
 
         /** Default behaviour: preserve a caller-supplied idempotency header. */
-        public const val DEFAULT_RESPECT_EXISTING: Boolean = true
+        public const val DEFAULT_PRESERVE_EXISTING: Boolean = true
 
         private val defaultKeyGenerator: IdempotencyKeyGenerator =
             IdempotencyKeyGenerator { UUID.randomUUID().toString() }

@@ -24,14 +24,14 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.core.testing.SseTestBodies
-import org.dexpace.sdk.io.OkioIoProvider
-import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
-import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
+import org.dexpace.sdk.core.testing.StalledResponseBody
+import org.dexpace.sdk.core.testing.StubAsyncSender
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
+import org.dexpace.sdk.plugin.testing.StalledSseTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
@@ -189,7 +189,7 @@ class ReactorTest {
     fun `sendMono surfaces unwrapped errors via onError`() {
         val sentinel = IOException("net")
         val sender =
-            FutureSender {
+            StubAsyncSender {
                 CompletableFuture<Response>().apply {
                     completeExceptionally(
                         CompletionException(sentinel),
@@ -203,7 +203,7 @@ class ReactorTest {
 
     @Test
     fun `cancelling sendMono subscription aborts the call at the wire`() {
-        WireCancelProbeServer(headersHoldMs = 10_000L).use { probe ->
+        DelayedHeadersTestServer(headersHoldMs = 10_000L).use { probe ->
             OkHttpTransport.builder().build().use { transport ->
                 val pipeline = HttpPipeline.builder(transport).build()
                 val request = Request.builder().method(Method.GET).url(probe.url("/reactor-cancel")).build()
@@ -279,7 +279,7 @@ class ReactorTest {
             thrown.cause is IllegalStateException,
             "expected IllegalStateException on Reactor NonBlocking thread, got ${thrown.cause}",
         )
-        assertEquals(0, transport.callCount, "rejected NonBlocking call must never hit transport")
+        assertEquals(0, transport.requestCount, "rejected NonBlocking call must never hit transport")
 
         StepVerifier.create(pipeline.sendMono(getRequest(), RequestOptions.EMPTY, parallelExecutor))
             .expectError(IllegalStateException::class.java)
@@ -412,12 +412,14 @@ class ReactorTest {
 
     @Test
     fun `serverSentEvents reads an error body on its scheduler, where disposal reaches it`() {
-        val errorBody = AbortableErrorBody()
+        val errorBody = StalledResponseBody()
         val pool = namedExecutor("sender")
         val scheduler = Schedulers.newSingle("sse-reader")
         try {
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor(pool)
                     .build()
             val subscription =
@@ -438,9 +440,9 @@ class ReactorTest {
 
     @Test
     fun `serverSentEvents disposed before its error body is read closes the response unread`() {
-        val errorBody = AbortableErrorBody()
+        val errorBody = StalledResponseBody()
         val pipeline =
-            HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+            HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
                 .executor { it.run() }
                 .build()
         // Holds every task, so the read is still queued when the flux is disposed.
@@ -551,7 +553,7 @@ class ReactorTest {
 
     @Test
     fun `serverSentEvents cancel mid-stream aborts blocked read on OkHttp`() {
-        StalledSseProbeServer().use { probe ->
+        StalledSseTestServer().use { probe ->
             OkHttpTransport.builder().readTimeout(Duration.ZERO).build().use { transport ->
                 val pipeline = HttpPipeline.builder(transport).build()
                 val request = Request.builder().method(Method.GET).url(probe.url("/sse")).build()
@@ -642,7 +644,7 @@ class ReactorTest {
         future: CompletableFuture<Response>,
         subscribed: CountDownLatch,
     ): Sender =
-        FutureSender {
+        StubAsyncSender {
             subscribed.countDown()
             future
         }

@@ -10,7 +10,7 @@ package org.dexpace.sdk.transport.okhttp
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test

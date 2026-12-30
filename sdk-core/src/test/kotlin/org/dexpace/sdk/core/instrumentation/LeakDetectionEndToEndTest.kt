@@ -31,7 +31,7 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakSystemProperties
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.IOException
@@ -112,7 +112,7 @@ class LeakDetectionEndToEndTest {
     fun `bodies and streams created while detection is disabled are not tracked`() {
         withLeakDetection(null) {
             val body = ResponseBody.create(Io.provider.source(PAYLOAD))
-            val stream = SseStream.from(body.source(), body)
+            val stream = SseStream.of(body.source(), body)
             assertNull(trackerOf(body))
             assertNull(trackerOf(stream))
             stream.close()
@@ -331,7 +331,7 @@ class LeakDetectionEndToEndTest {
                         },
                     )
                 val body = ResponseBody.create(Io.provider.source(dropping))
-                val stream = SseStream.from(body.source(), body)
+                val stream = SseStream.of(body.source(), body)
                 val events = stream.iterator()
                 assertEquals(listOf("a"), events.next().data)
                 assertFailsWith<IOException> { events.hasNext() }
@@ -349,7 +349,7 @@ class LeakDetectionEndToEndTest {
         val sentinels =
             withLeakDetection(settings) {
                 val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-                val stream = SseStream.from(body.source(), body)
+                val stream = SseStream.of(body.source(), body)
                 stream.close()
                 listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
             }
@@ -365,7 +365,7 @@ class LeakDetectionEndToEndTest {
         val stream =
             withLeakDetection(settings) {
                 val failing = Closeable { throw IOException("release failed") }
-                val stream = SseStream.from(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                val stream = SseStream.of(Io.provider.source("data: a\n\n".toByteArray()), failing)
                 assertFailsWith<IOException> { stream.close() }
                 WeakReference(stream)
             }
@@ -382,7 +382,7 @@ class LeakDetectionEndToEndTest {
         val stream =
             withLeakDetection(settings) {
                 val failing = Closeable { throw IOException("release failed") }
-                val stream = SseStream.from(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                val stream = SseStream.of(Io.provider.source("data: a\n\n".toByteArray()), failing)
                 // The end-of-stream release logs and swallows the failure: the events were delivered.
                 assertEquals(listOf("a"), stream.single().data)
                 WeakReference(stream)
@@ -407,7 +407,7 @@ class LeakDetectionEndToEndTest {
                             override fun read(): Int = throw IOException("connection reset")
                         },
                     )
-                val stream = SseStream.from(Io.provider.source(dropping), Closeable { throw releaseFailure })
+                val stream = SseStream.of(Io.provider.source(dropping), Closeable { throw releaseFailure })
                 val events = stream.iterator()
                 assertEquals(listOf("a"), events.next().data)
                 val readFailure = assertFailsWith<IOException> { events.hasNext() }
@@ -445,7 +445,7 @@ class LeakDetectionEndToEndTest {
     /** Opens a stream over a fresh body, closes only the body, and drops the stream unclosed. */
     private fun dropStreamOverClosedBody() {
         val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-        SseStream.from(body.source(), body)
+        SseStream.of(body.source(), body)
         body.close()
     }
 
@@ -455,7 +455,7 @@ class LeakDetectionEndToEndTest {
      */
     private fun openStream(consume: Boolean): List<WeakReference<Any>> {
         val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-        val stream = SseStream.from(body.source(), body)
+        val stream = SseStream.of(body.source(), body)
         if (consume) {
             assertEquals(listOf("a"), stream.single().data)
         }

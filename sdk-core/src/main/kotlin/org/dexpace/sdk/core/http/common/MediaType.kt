@@ -60,8 +60,8 @@ public data class MediaType private constructor(
         }
     }
 
-    /** The bare type/subtype form, without any parameters. */
-    val fullType: String
+    /** The bare type/subtype essence, without any parameters (RFC 9110 / WHATWG MIME). */
+    public val essence: String
         get() = "$type/$subtype"
 
     /**
@@ -114,7 +114,7 @@ public data class MediaType private constructor(
             parameters.entries.joinToString(separator = ";") { (key, value) ->
                 "$key=${formatParameterValue(value)}"
             }
-        return if (formattedParams.isEmpty()) fullType else "$fullType;$formattedParams"
+        return if (formattedParams.isEmpty()) essence else "$essence;$formattedParams"
     }
 
     /**

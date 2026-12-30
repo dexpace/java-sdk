@@ -21,7 +21,7 @@ private const val HTTP_REQUEST_METHOD_ATTRIBUTE: String = "http.request.method"
  * `"http.request.method"` start as [SpanKind.CLIENT]; all others start as [SpanKind.INTERNAL].
  * Callbacks never throw non-fatal exceptions into the request path.
  */
-internal class OpenTelemetryTracer internal constructor(
+public class OpenTelemetryTracer private constructor(
     private val delegate: OtelTracer,
 ) : Tracer {
     override fun startSpan(
@@ -52,4 +52,10 @@ internal class OpenTelemetryTracer internal constructor(
         }
 
     override fun toString(): String = "OpenTelemetryTracer"
+
+    public companion object {
+        /** Wraps an OpenTelemetry [OtelTracer] in an SDK [Tracer]. */
+        @JvmStatic
+        public fun create(delegate: OtelTracer): Tracer = OpenTelemetryTracer(delegate)
+    }
 }

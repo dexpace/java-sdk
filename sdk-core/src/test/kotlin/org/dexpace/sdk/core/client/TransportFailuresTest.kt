@@ -13,10 +13,10 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.Retryable
+import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.ManualClock
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
@@ -49,7 +49,7 @@ class TransportFailuresTest {
 
     @Test
     fun `checkBeforeSend enforces cancelled, call deadline, thread interrupt, and attempt deadline in order`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val live = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
         TransportFailures.checkBeforeSend(live)
 
@@ -61,8 +61,8 @@ class TransportFailuresTest {
 
         // Call deadline wins over thread interrupt
         val expiredCall =
-            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), FixedClock())
-        (expiredCall.clock as FixedClock).advance(Duration.ofSeconds(2))
+            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), ManualClock())
+        (expiredCall.clock as ManualClock).advance(Duration.ofSeconds(2))
         Thread.currentThread().interrupt()
         try {
             assertFailsWith<DeadlineExceededException> { TransportFailures.checkBeforeSend(expiredCall) }
@@ -76,14 +76,14 @@ class TransportFailuresTest {
         try {
             assertFailsWith<InterruptedIOException> { TransportFailures.checkBeforeSend(Call.NONE) }
             assertFailsWith<InterruptedIOException> {
-                TransportFailures.checkBeforeSend(Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()))
+                TransportFailures.checkBeforeSend(Call(Call.nextId(), RequestOptions.EMPTY, ManualClock()))
             }
         } finally {
             Thread.interrupted()
         }
 
         // Attempt deadline with call time left -> retryable NetworkException
-        val attemptClock = FixedClock()
+        val attemptClock = ManualClock()
         val attemptExpired =
             Call(
                 Call.nextId(),
@@ -102,7 +102,7 @@ class TransportFailuresTest {
     @Test
     fun `classify applies strict priority order over flags, interrupt, timeouts, and generic IOExceptions`() {
         // 1. Cancelled call -> InterruptedIOException with cause kept
-        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock()).apply { cancel() }
         val rawIo = IOException("socket closed")
         val cancelOut = TransportFailures.classify(rawIo, cancelled)
         assertIs<InterruptedIOException>(cancelOut)
@@ -117,7 +117,7 @@ class TransportFailuresTest {
         assertSame(ste, cancelSte.cause)
 
         // 2. Call deadline passed -> DeadlineExceededException (isRetryable = false)
-        val clock = FixedClock()
+        val clock = ManualClock()
         val deadlineCall = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), clock)
         clock.advance(Duration.ofSeconds(2))
         val deadlineOut = TransportFailures.classify(SocketTimeoutException("timed out"), deadlineCall)
@@ -125,7 +125,7 @@ class TransportFailuresTest {
         assertFalse(deadlineOut.isRetryable)
 
         // 3. Thread interrupt flag set -> InterruptedIOException even for ClosedByInterruptException
-        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         Thread.currentThread().interrupt()
         try {
             val cbie = ClosedByInterruptException()
@@ -152,12 +152,12 @@ class TransportFailuresTest {
     }
 
     @Test
-    fun `interrupted restores thread interrupt flag and returns InterruptedIOException with cause`() {
-        val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+    fun `classifyInterrupted restores thread interrupt flag and returns InterruptedIOException with cause`() {
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val cause = InterruptedException("wait interrupted")
         assertFalse(Thread.currentThread().isInterrupted)
         try {
-            val result = TransportFailures.interrupted(cause, call)
+            val result = TransportFailures.classifyInterrupted(cause, call)
             assertTrue(Thread.currentThread().isInterrupted, "interrupted() must restore the thread flag")
             assertSame(cause, result.cause)
             assertEquals("wait interrupted", result.message)
@@ -187,7 +187,7 @@ class TransportFailuresTest {
                 .build()
         assertFalse(TransportFailures.isBodyResendable(oneShot))
 
-        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         assertFalse(TransportFailures.isCancelledOrInterrupted(live))
         live.cancel()
         assertTrue(TransportFailures.isCancelledOrInterrupted(live))
@@ -239,7 +239,7 @@ class TransportFailuresTest {
         assertSame(emptyEnvelope, TransportFailures.classifyAsync(emptyEnvelope, Call.NONE))
 
         // Cancelled call classifies CancellationException and InterruptedIOException as InterruptedIOException
-        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock()).apply { cancel() }
         val cancelMapped = TransportFailures.classifyAsync(CancellationException("aborted"), cancelled)
         assertIs<InterruptedIOException>(cancelMapped)
         val iio = InterruptedIOException("interrupted")
@@ -248,7 +248,7 @@ class TransportFailuresTest {
 
     @Test
     fun `classifyAsync ignores the interrupt flag of the thread it runs on`() {
-        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val failures =
             listOf(
                 ConnectException("refused"),
@@ -271,13 +271,13 @@ class TransportFailuresTest {
     fun `classifyAsync maps a CancellationException by the call's flags, keeping it as the cause`() {
         // TRANSPORT-32: a cancelled call gives an interrupted-I/O error with the cause kept, a call
         // past its deadline the deadline error, and any other call the cancellation unchanged.
-        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock()).apply { cancel() }
         val onCancelled = CancellationException("aborted")
         val cancelMapped = TransportFailures.classifyAsync(CompletionException(onCancelled), cancelled)
         assertIs<InterruptedIOException>(cancelMapped)
         assertSame(onCancelled, cancelMapped.cause)
 
-        val clock = FixedClock()
+        val clock = ManualClock()
         val expired = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), clock)
         clock.advance(Duration.ofSeconds(2))
         val onExpired = CancellationException("timer fired")
@@ -285,7 +285,7 @@ class TransportFailuresTest {
         assertIs<DeadlineExceededException>(deadlineMapped)
         assertSame(onExpired, deadlineMapped.cause)
 
-        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val foreign = CancellationException("someone else's stage")
         assertSame(foreign, TransportFailures.classifyAsync(foreign, live))
         val wrappedForeign = CompletionException(foreign)
@@ -298,27 +298,27 @@ class TransportFailuresTest {
         try {
             // Submitting thread interrupt does not fail non-blocking executeAsync
             TransportFailures.checkBeforeSendAsync(Call.NONE)
-            val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
             TransportFailures.checkBeforeSendAsync(live)
             assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must remain set")
         } finally {
             Thread.interrupted()
         }
 
-        val clock = FixedClock()
+        val clock = ManualClock()
         val expired = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), clock)
         clock.advance(Duration.ofSeconds(2))
         assertFailsWith<DeadlineExceededException> { TransportFailures.checkBeforeSendAsync(expired) }
 
-        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock()).apply { cancel() }
         assertFailsWith<InterruptedIOException> { TransportFailures.checkBeforeSendAsync(cancelled) }
     }
 
     @Test
-    fun `classify preserves Retryable IOExceptions and wrapped non-retryable Retryable causes`() {
-        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+    fun `classify preserves RetryClassifiable IOExceptions and wrapped non-retryable RetryClassifiable causes`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
         val nonRetryable =
-            object : IOException("non-retryable"), Retryable {
+            object : IOException("non-retryable"), RetryClassifiable {
                 override val isRetryable: Boolean = false
             }
         val deadline = DeadlineExceededException("nested deadline")

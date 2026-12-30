@@ -191,23 +191,23 @@ class UrlRedactorTest {
         assertTrue(!out.endsWith("&"), "trailing '&' must be dropped; got: $out")
     }
 
-    // ---- redactUrlValue: absolute vs relative header-value redaction ---------------------
+    // ---- redact: absolute vs relative header-value redaction ---------------------
 
     @Test
-    fun `redactUrlValue redacts a disallowed query credential on an absolute URL`() {
+    fun `redact redacts a disallowed query credential on an absolute URL`() {
         // An OAuth authorization code in the query of an absolute (e.g. Location) header value
         // must be redacted just like redact(URL) does.
-        val out = UrlRedactor.redactUrlValue("https://cb/?code=SECRET")
+        val out = UrlRedactor.redact("https://cb/?code=SECRET")
         assertTrue(out.contains("code="), "the query key should be kept: $out")
         assertTrue(out.contains("***"), "the credential value should be redacted: $out")
         assertTrue(!out.contains("SECRET"), "raw authorization code leaked: $out")
     }
 
     @Test
-    fun `redactUrlValue redacts an implicit-flow access token in the fragment`() {
+    fun `redact redacts an implicit-flow access token in the fragment`() {
         // Implicit-flow tokens ride in the URL fragment as key=value tokens; they must be redacted
         // under the same allow-list as query parameters.
-        val out = UrlRedactor.redactUrlValue("https://cb/#access_token=SECRET")
+        val out = UrlRedactor.redact("https://cb/#access_token=SECRET")
         assertTrue(out.contains("#"), "fragment marker should be present: $out")
         assertTrue(out.contains("access_token="), "fragment key should be kept: $out")
         assertTrue(out.contains("***"), "fragment token value should be redacted: $out")
@@ -215,10 +215,10 @@ class UrlRedactorTest {
     }
 
     @Test
-    fun `redactUrlValue keeps the path but drops the query for a relative value`() {
+    fun `redact keeps the path but drops the query for a relative value`() {
         // A relative Location value is not a parseable absolute URL, so the whole query (which may
         // carry an OAuth code / pre-signed signature) is dropped while the path stays visible.
-        val out = UrlRedactor.redactUrlValue("/cb?code=SECRET")
+        val out = UrlRedactor.redact("/cb?code=SECRET")
         assertEquals("/cb?***", out)
         assertTrue(out.startsWith("/cb"), "the path must be preserved: $out")
         assertTrue(!out.contains("SECRET"), "raw query credential leaked from a relative value: $out")
@@ -243,8 +243,8 @@ class UrlRedactorTest {
             assertEquals("[malformed url]", out, "expected malformed sentinel for $raw")
             assertTrue(!out.contains("S3CR3T"), "secret leaked for $raw: $out")
 
-            val valueOut = UrlRedactor.redactUrlValue(raw)
-            assertEquals("[malformed url]", valueOut, "expected malformed sentinel from redactUrlValue for $raw")
+            val valueOut = UrlRedactor.redact(raw)
+            assertEquals("[malformed url]", valueOut, "expected malformed sentinel from redact for $raw")
         }
     }
 
@@ -271,29 +271,29 @@ class UrlRedactorTest {
     }
 
     @Test
-    fun `redactUrlValue redacts scheme-relative userinfo and empty-authority scheme-relative values`() {
-        val schemeRel = UrlRedactor.redactUrlValue("//u:S3CR3T@h.example/x")
+    fun `redact redacts scheme-relative userinfo and empty-authority scheme-relative values`() {
+        val schemeRel = UrlRedactor.redact("//u:S3CR3T@h.example/x")
         assertEquals("//***:***@h.example/x", schemeRel)
         assertTrue(!schemeRel.contains("S3CR3T"), "password leaked: $schemeRel")
 
-        val emptyAuth = UrlRedactor.redactUrlValue("///u:S3CR3T@h.example/x")
+        val emptyAuth = UrlRedactor.redact("///u:S3CR3T@h.example/x")
         assertEquals("[malformed url]", emptyAuth)
         assertTrue(!emptyAuth.contains("S3CR3T"), "password leaked: $emptyAuth")
     }
 
     @Test
-    fun `redactUrlValue masks userinfo on unknown-scheme URLs with and without query`() {
-        val withQuery = UrlRedactor.redactUrlValue("wss://u:S3CR3T@h.example/x?a=1")
+    fun `redact masks userinfo on unknown-scheme URLs with and without query`() {
+        val withQuery = UrlRedactor.redact("wss://u:S3CR3T@h.example/x?a=1")
         assertEquals("wss://***:***@h.example/x?***", withQuery)
         assertTrue(!withQuery.contains("S3CR3T"), "password leaked: $withQuery")
 
-        val plain = UrlRedactor.redactUrlValue("wss://bob@corp:S3CR3T@h.example/x")
+        val plain = UrlRedactor.redact("wss://bob@corp:S3CR3T@h.example/x")
         assertEquals("wss://***:***@h.example/x", plain)
         assertTrue(!plain.contains("S3CR3T"), "password leaked: $plain")
     }
 
     @Test
-    fun `redactUrlValue masks userinfo in values with no scheme and in slash and backslash spellings`() {
+    fun `redact masks userinfo in values with no scheme and in slash and backslash spellings`() {
         val expected =
             mapOf(
                 "user:S3CR3T@h.example" to "***:***@h.example",
@@ -317,16 +317,16 @@ class UrlRedactorTest {
                 "user:S3CR3T@h.example//x@y" to "***:***@h.example//x@y",
             )
         for ((value, redacted) in expected) {
-            assertEquals(redacted, UrlRedactor.redactUrlValue(value), value)
+            assertEquals(redacted, UrlRedactor.redact(value), value)
         }
     }
 
     @Test
-    fun `redactUrlValue keeps an at sign that belongs to a relative path`() {
+    fun `redact keeps an at sign that belongs to a relative path`() {
         val paths =
             listOf("/users/@me", "/a@b.example/x", "./a@b", "users/a@b.example", "/x:y@z", "../@me", " /a", "a/b//c@d")
         for (path in paths) {
-            assertEquals(path, UrlRedactor.redactUrlValue(path))
+            assertEquals(path, UrlRedactor.redact(path))
         }
     }
 

@@ -15,21 +15,21 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
 
 /**
  * Adapts an SDK [SdkRequest] into OkHttp's [Request].
  *
  * Adaptation steps:
- *  1. URL: validated via [UrlParts.requireValidAuthorityAndPath] (rejecting missing authority for
+ *  1. URL: validated via [UrlSyntax.requireValidAuthorityAndPath] (rejecting missing authority for
  *     `http`/`https`, fused authority+non-slash path, and authority-embedded delimiters
  *     `?`/`#`/`/`/`\`, whitespace, or control characters), then parsed via
  *     `url.toExternalForm().toHttpUrl()` so `ws:`/`wss:` are rejected identically to
  *     [org.dexpace.sdk.transport.okhttp.OkHttpTransport.canSend]. Any [IllegalArgumentException]
  *     from OkHttp is rethrown with only [UrlRedactor.redact] and no native cause (TRANSPORT-38,
  *     XCUT-19).
- *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
+ *  2. Headers: copied via [OutboundHeaderPolicy], dropping [RESTRICTED_HEADERS] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: an SDK body is wrapped in [SdkRequestBodyAdapter]. Body-less POST/PUT/PATCH
  *     requests receive an empty zero-length body per
@@ -39,17 +39,17 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  */
 internal class RequestAdapter(
     private val logger: ClientLogger,
-    droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+    droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
 ) {
     private val headerPolicy =
         OutboundHeaderPolicy(
-            restrictedNames = restrictedHeaders,
+            restrictedNames = RESTRICTED_HEADERS,
             droppedHeaderLogging = droppedHeaderLogging,
         )
 
     fun adapt(request: SdkRequest): Request {
         val url = request.url
-        UrlParts.requireValidAuthorityAndPath(url, "URL")
+        UrlSyntax.requireValidAuthorityAndPath(url, "URL")
         val builder =
             try {
                 // Parse via toHttpUrl() rather than Request.Builder.url(String), which silently
@@ -69,13 +69,13 @@ internal class RequestAdapter(
         ) { name, value ->
             builder.addHeader(name, value)
         }
-        val methodToken = request.method.method
+        val methodToken = request.method.token
         val body = request.body
         val explicitContentType = request.headers.get("Content-Type")
         val okhttpBody =
             when {
                 body != null -> SdkRequestBodyAdapter(body, explicitContentType)
-                OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent(request.method) -> emptyBody
+                OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent(request.method) -> EMPTY_BODY
                 else -> null
             }
         builder.method(methodToken, okhttpBody)
@@ -85,7 +85,7 @@ internal class RequestAdapter(
     private companion object {
         // Headers OkHttp recomputes from the body or connection. `Connection` is intentionally
         // excluded because OkHttp accepts a `Connection: close` hint.
-        private val restrictedHeaders: Set<String> =
+        private val RESTRICTED_HEADERS: Set<String> =
             setOf(
                 "content-length",
                 "host",
@@ -93,6 +93,6 @@ internal class RequestAdapter(
             )
 
         // Shared zero-length body substituted for a body-less POST/PUT/PATCH (TRANSPORT-26).
-        private val emptyBody: RequestBody = ByteArray(0).toRequestBody()
+        private val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody()
     }
 }

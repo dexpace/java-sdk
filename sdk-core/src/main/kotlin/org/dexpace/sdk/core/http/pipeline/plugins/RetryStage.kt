@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.IDEMPOTENT_METHODS
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.time.Duration
@@ -34,8 +34,8 @@ import java.time.Duration
 internal class RetryStage(
     private val config: Retry,
 ) : SlotStage {
-    private val isDefaultPredicate: Boolean = config.shouldRetry === Retry.defaultShouldRetry()
-    private val hasCustomDelay: Boolean = config.delay != null
+    private val isDefaultPredicate: Boolean = config.retryPredicate === Retry.defaultPredicate()
+    private val hasCustomDelay: Boolean = config.delayStrategy != null
 
     override val description: String =
         buildString {
@@ -106,7 +106,7 @@ internal class RetryStage(
                 retriesUsed += 1
             }
         } finally {
-            call.clearExpiredAttempt()
+            call.clearExpiredAttemptAbortMarker()
         }
     }
 
@@ -163,7 +163,7 @@ internal class RetryStage(
 
     private class ScheduledWait(
         val delay: Duration,
-        val isRetryAfterUsed: Boolean,
+        val isServerDirected: Boolean,
     )
 
     @Suppress("ReturnCount")
@@ -180,7 +180,7 @@ internal class RetryStage(
         }
         val attempt = attemptNumberFor(retriesUsed)
         if (isDefaultPredicate) {
-            if (!RetryUtils.isRetryable(response.status.code)) {
+            if (!RetryClassifier.isRetryable(response.status.code)) {
                 return null
             }
             if (DefaultRetryPredicate.isTerminalForRetry(call) || !isRetrySafe(request)) {
@@ -195,7 +195,7 @@ internal class RetryStage(
         val context = RetryContext.create(request, call, response, null, parsedHint)
         val shouldRetry =
             try {
-                config.shouldRetry.shouldRetry(context)
+                config.retryPredicate.shouldRetry(context)
             } catch (e: Error) {
                 throw e
             } catch (t: Throwable) {
@@ -259,7 +259,7 @@ internal class RetryStage(
             val ctx = RetryContext.create(request, call, null, error, null)
             val shouldRetry =
                 try {
-                    config.shouldRetry.shouldRetry(ctx)
+                    config.retryPredicate.shouldRetry(ctx)
                 } catch (e: Error) {
                     throw e
                 } catch (t: Throwable) {
@@ -290,7 +290,7 @@ internal class RetryStage(
         suppressed: List<Throwable>?,
     ): Duration? =
         try {
-            config.delay?.delay(context)
+            config.delayStrategy?.delay(context)
         } catch (e: Error) {
             throw e
         } catch (t: Throwable) {
@@ -304,7 +304,7 @@ internal class RetryStage(
         suppressed: List<Throwable>?,
     ): Duration? =
         try {
-            config.delay?.delay(context)
+            config.delayStrategy?.delay(context)
         } catch (e: Error) {
             throw e
         } catch (t: Throwable) {
@@ -324,7 +324,7 @@ internal class RetryStage(
                 ?: RetryBackoff.computeDelay(attempt, config.baseDelay, config.maxDelay)
         return ScheduledWait(
             RetryAfter.clampPacingDelay(delay),
-            isRetryAfterUsed = customDelay == null && parsedHint != null,
+            isServerDirected = customDelay == null && parsedHint != null,
         )
     }
 
@@ -334,15 +334,15 @@ internal class RetryStage(
     ): Boolean =
         DefaultRetryPredicate.isTerminalForRetry(call) ||
             delay > config.maxWait ||
-            hasWaitDeadlineExceeded(call, delay)
+            exceedsRemainingDeadline(call, delay)
 
-    private fun hasWaitDeadlineExceeded(
+    private fun exceedsRemainingDeadline(
         call: Call,
         delay: Duration,
     ): Boolean {
         // A backoff is outside the attempt, so the call's own attempt deadline does not bound it,
         // while a bound parent's still does (CALL-4, RETRY-46).
-        if (!call.hasAnyDeadlineInForce(includeOwnAttempt = false)) {
+        if (!call.hasActiveDeadline(includeOwnAttempt = false)) {
             return false
         }
         val remNanos = call.remainingNanos(includeOwnAttempt = false)
@@ -382,7 +382,7 @@ internal class RetryStage(
                 callId = call.id,
                 reason = reason,
                 delay = wait.delay,
-                isRetryAfterUsed = wait.isRetryAfterUsed,
+                isServerDirected = wait.isServerDirected,
                 nextAttempt = nextAttempt,
             )
         }

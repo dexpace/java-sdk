@@ -23,13 +23,13 @@ import java.io.IOException
  *
  * ## Retryability
  *
- * Implements [Retryable] with [isRetryable] always `true`. A transport-level failure with no
+ * Implements [RetryClassifiable] with [isRetryable] always `true`. A transport-level failure with no
  * response on the wire is by definition transient from the SDK's standpoint, so a retry can
  * attempt the request from scratch. The server may still have processed it, as after a read
  * timeout. Whether the operation is *safe* to retry depends on idempotency (HTTP method +
  * replayable body) — that decision lives in the Retry plugin, not here.
  *
- * @property isRetryable Always `true`; satisfies [Retryable] so the retry classifier treats
+ * @property isRetryable Always `true`; satisfies [RetryClassifiable] so the retry classifier treats
  *   transport failures uniformly with retryable [HttpException]s.
  */
 public open class NetworkException
@@ -37,7 +37,7 @@ public open class NetworkException
     constructor(
         message: String? = null,
         cause: Throwable? = null,
-    ) : IOException(message, cause), Retryable {
+    ) : IOException(message, cause), RetryClassifiable {
         /** Always `true`; see the class-level `## Retryability` section. */
         override val isRetryable: Boolean = true
     }

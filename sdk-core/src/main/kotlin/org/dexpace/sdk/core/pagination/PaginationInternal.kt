@@ -10,11 +10,11 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Origin
-import org.dexpace.sdk.core.http.pipeline.SecretCheck
+import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.net.MalformedURLException
 import java.util.Objects
@@ -78,7 +78,7 @@ internal fun <T> PaginationStrategy<T>.parseAndPrepareOrClose(
     sender: Sender,
 ): PreparedPage<T> =
     try {
-        val info: PageInfo<T> =
+        val info: PageResult<T> =
             Objects.requireNonNull(parse(response, initialRequest)) {
                 "PaginationStrategy ${javaClass.name} returned null from parse()"
             }
@@ -106,8 +106,8 @@ internal fun anchoredOptions(
  * - Targets judged same-origin (or scheme-and-raw-authority identical for origin-less URLs)
  *   against [initialRequest] via SD-40's [Origin.isSameOriginOrIdentity] are returned unchanged.
  * - Cross-origin or origin-less targets on another scheme or authority have every header in
- *   [SecretCheck.builtInHeaders] removed and URL userinfo stripped via SD-41's
- *   [UrlParts.stripUserinfo].
+ *   [OutboundSecretFilter.builtInHeaders] removed and URL userinfo stripped via SD-41's
+ *   [UrlSyntax.stripUserinfo].
  */
 @Suppress("ReturnCount")
 @JvmSynthetic
@@ -116,7 +116,7 @@ internal fun sanitizeNextPageRequest(
     initialRequest: Request,
 ): Request? {
     val targetUrl = nextRequest.url
-    if (!UrlParts.isHttpScheme(targetUrl.protocol)) {
+    if (!UrlSyntax.isHttpScheme(targetUrl.protocol)) {
         return null
     }
     if (Origin.isSameOriginOrIdentity(targetUrl, initialRequest.url)) {
@@ -124,12 +124,12 @@ internal fun sanitizeNextPageRequest(
     }
     val strippedUrl =
         try {
-            UrlParts.stripUserinfo(targetUrl)
+            UrlSyntax.stripUserinfo(targetUrl)
         } catch (_: MalformedURLException) {
             return null
         }
     val urlChanged = strippedUrl !== targetUrl
-    val hasBuiltInSecret = SecretCheck.builtInHeaders.any { nextRequest.headers.contains(it) }
+    val hasBuiltInSecret = OutboundSecretFilter.builtInHeaders.any { nextRequest.headers.contains(it) }
     if (!urlChanged && !hasBuiltInSecret) {
         return nextRequest
     }
@@ -138,7 +138,7 @@ internal fun sanitizeNextPageRequest(
         builder.url(strippedUrl)
     }
     if (hasBuiltInSecret) {
-        for (header in SecretCheck.builtInHeaders) {
+        for (header in OutboundSecretFilter.builtInHeaders) {
             if (nextRequest.headers.contains(header)) {
                 builder.removeHeader(header)
             }
@@ -165,7 +165,7 @@ internal fun prepareNextPageRequest(
     if (sender is HttpPipeline) {
         val urlForTransport =
             try {
-                UrlParts.stripUserinfo(sanitized.url)
+                UrlSyntax.stripUserinfo(sanitized.url)
             } catch (_: MalformedURLException) {
                 return null
             }

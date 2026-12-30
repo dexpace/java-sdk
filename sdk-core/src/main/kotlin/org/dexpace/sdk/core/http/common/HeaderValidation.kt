@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.common
 
 /**
  * Validates an HTTP header name at the transport-agnostic model layer and returns its trimmed
- * form. Shared by the String-keyed [Headers.Builder] API and the typed [HttpHeaderName.fromString]
+ * form. Shared by the String-keyed [Headers.Builder] API and the typed [HttpHeaderName.of]
  * entry point so a malformed name cannot slip through either one — the two were previously
  * inconsistent (only the String API validated, and only against the raw input). The trimmed name is
  * returned so callers reuse it instead of trimming a second time.
@@ -81,7 +81,7 @@ internal fun requireValidHeaderName(rawName: String): String {
  * shipped transport, and a value only some can encode is refused at construction rather than
  * silently dropped by the stricter one mid-dispatch. This governs **outbound, caller-set** values;
  * a header parsed from an already-received response takes the lenient
- * [requireValidInboundHeaderValue] path (via `Headers.Builder.addUnsafeNonAscii`), which preserves
+ * [requireValidInboundHeaderValue] path (via `Headers.Builder.addInbound`), which preserves
  * the obs-text a server may legitimately send. [name] only labels the error message; the value
  * itself is never echoed, so a secret or oversized value is not leaked into a log line.
  *

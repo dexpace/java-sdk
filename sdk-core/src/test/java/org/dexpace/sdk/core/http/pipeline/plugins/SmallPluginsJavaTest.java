@@ -34,7 +34,7 @@ final class SmallPluginsJavaTest {
                         .headerName(Idempotency.DEFAULT_HEADER_NAME)
                         .methods(EnumSet.of(Method.POST))
                         .keyGenerator(generator)
-                        .respectExisting(true)
+                        .preserveExisting(true)
                         .build();
         UserAgent userAgent =
                 UserAgent.builder()
@@ -69,9 +69,9 @@ final class SmallPluginsJavaTest {
     }
 
     @Test
-    void setDateAndThrowOnHttpErrorAreErgonomicFromJava() throws Exception {
-        SetDate setDate = SetDate.create();
-        ThrowOnHttpError throwOnError = ThrowOnHttpError.create();
+    void dateHeaderAndHttpErrorMappingAreErgonomicFromJava() throws Exception {
+        DateHeader dateHeader = DateHeader.INSTANCE;
+        HttpErrorMapping throwOnError = HttpErrorMapping.INSTANCE;
 
         HttpTransport transport =
                 (req, call) ->
@@ -83,7 +83,7 @@ final class SmallPluginsJavaTest {
                                 .build();
 
         HttpPipeline pipeline =
-                HttpPipeline.builder(transport).install(setDate).install(throwOnError).build();
+                HttpPipeline.builder(transport).install(dateHeader).install(throwOnError).build();
 
         Request get =
                 Request.builder().method(Method.GET).url(new URL("https://api.example/date")).build();
@@ -92,7 +92,7 @@ final class SmallPluginsJavaTest {
             assertNotNull(resp.getHeaders().get("Echo-Date"));
         }
 
-        assertEquals("dexpace.set-date", SetDate.ID);
-        assertEquals("dexpace.throw-on-http-error", ThrowOnHttpError.ID);
+        assertEquals("dexpace.date-header", DateHeader.ID);
+        assertEquals("dexpace.http-error-mapping", HttpErrorMapping.ID);
     }
 }

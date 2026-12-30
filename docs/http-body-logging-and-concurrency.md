@@ -47,8 +47,8 @@ underlying stream or blocking callers on eager drains.
 |-----------------------------|------------------------|------------|-------------------------------------------------------------------------|
 | `RequestBody.kt`            | `http.request`         | public     | Abstract request body with factory methods (`writeTo(BufferedSink)`)    |
 | `ResponseBody.kt`           | `http.response`        | public     | Abstract response body exposing `source(): BufferedSource`              |
-| `ResponseExtensions.kt`     | `http.response`        | public     | `Response.buffered(maxBytes)` and `Response.peek(maxBytes)` helpers     |
-| `LoggableRequestBody.kt`    | `http.request`         | internal   | Tee-write wrapper used only for non-replayable request bodies (`BODY-41`) |
+| `ResponseExtensions.kt`     | `http.response`        | public     | `Response.buffer(maxBytes)` and `Response.peek(maxBytes)` helpers     |
+| `ObservedRequestBody.kt`    | `http.request`         | internal   | Tee-write wrapper used only for non-replayable request bodies (`BODY-41`) |
 | `ObservedResponseBody.kt`   | `http.pipeline.plugins`| internal   | Record-as-read wrapper emitting `http.response.body` once (`BODY-38`)   |
 | `RequestBodyPreview.kt`     | `http.pipeline.plugins`| internal   | Bounded preview capture for replayable bodies vs. teeing single-use ones |
 | `LoggingStage.kt`           | `http.pipeline.plugins`| internal   | `Logging` plugin slot stage (`http.request`, `http.response`, `http.response.body`) |
@@ -111,7 +111,7 @@ so nothing is lost by speaking the SDK's I/O abstraction at the contract.
 
 **Single-use contract**: `source()` returns the same source instance, and once consumed the
 bytes are gone. The body **must be closed** after use to release the underlying connection —
-prefer `use {}`. When you need a repeatable in-memory copy, call `response.buffered(maxBytes)`;
+prefer `use {}`. When you need a repeatable in-memory copy, call `response.buffer(maxBytes)`;
 when you only need a bounded prefix ahead of reading the live tail, call `response.peek(maxBytes)`.
 
 ### The I/O Seam
@@ -121,7 +121,7 @@ Both bodies are written against `sdk-core`'s I/O interfaces, never a concrete im
 always wins; otherwise `ServiceLoader` auto-discovers a single provider on the classpath (such as
 `OkioIoProvider` from `sdk-io-okio3`). Zero or multiple discoverable providers with no explicit
 install throw `IllegalStateException` with an actionable message. Tests use the test-fixtures
-helper `org.dexpace.sdk.core.testing.withProvider` for scoped overrides. See the
+helper `org.dexpace.sdk.core.testing.withIoProvider` for scoped overrides. See the
 [I/O Module](io.md) document for the segment model behind `Buffer`.
 
 ---
@@ -136,16 +136,16 @@ default (`BODY-38`, `BODY-41`, `OBS-36`):
 
 - **Request side (`BODY-41`)**: replayable bodies are previewed through a separate bounded
   read/write and passed to the transport **unwrapped**. Only non-replayable bodies are wrapped
-  in the internal `LoggableRequestBody`, which tees bytes as they stream to the transport
+  in the internal `ObservedRequestBody`, which tees bytes as they stream to the transport
   (`BODY-17`).
 - **Response side (`BODY-38`)**: by default, the response body is wrapped in the internal
   `ObservedResponseBody`, which records up to `bodyPreviewMaxBytes` (default 8 KiB) **as the
   caller reads** and emits one `http.response.body` event on EOF, read error, or close — whichever
-  comes first. Eager read-ahead is strictly opt-in via `Logging.Builder.readAheadPreview(true)`
+  comes first. Eager read-ahead is strictly opt-in via `Logging.Builder.enableReadAheadPreview(true)`
   and runs only via `Response.peek(maxBytes)` for known-length, non-SSE responses at or below
   `bodyPreviewMaxBytes`.
 
-Side calls (for example, token refreshes issued by `Auth` through `Call.sideSender`) are capped
+Side calls (for example, token refreshes issued by `Auth` through `Call.detachedSideSender`) are capped
 at `HttpLogLevel.HEADERS`, so side requests never log bodies.
 
 ### Request Logging — Preview Replayable Bodies, Tee Single-Use Bodies
@@ -162,7 +162,7 @@ at `HttpLogLevel.HEADERS`, so side requests never log bodies.
    - Because the outgoing `Request` is **unwrapped**, transports still see `FileRequestBody`
      and can stream it directly from disk.
 2. **Non-replayable body (`BODY-17`)**: `Logging` wraps the body in `internal class
-   LoggableRequestBody`, which mirrors writes through a `TeeSink` (via `TeeSink.Tap`) into a
+   ObservedRequestBody`, which mirrors writes through a `TeeSink` (via `TeeSink.Tap`) into a
    `ReentrantLock`-guarded `BoundedPreviewBuffer` capped at `bodyPreviewMaxBytes`, switching to
    lock-free `AtomicLong` byte counting once full (`XCUT-11`):
 
@@ -183,7 +183,7 @@ delegate.writeTo(...)
 Each `writeTo` clears the tap and resets `totalBytesWritten`, so retries do not accumulate bytes
 from earlier attempts. If the delegate's `writeTo` throws partway, `snapshot(maxBytes)` returns
 the bytes mirrored up to the failure point. If a transport calls `toReplayable()` on a wrapped
-single-use body before writing, the returned `LoggableRequestBody` shares the same internal
+single-use body before writing, the returned `ObservedRequestBody` shares the same internal
 `CaptureState` so the original wrapper still reports the captured preview and total byte count.
 
 Request body fields (`request.body.size`, `request.body.preview`, `request.body.truncated`) are
@@ -230,12 +230,12 @@ when a caller discards the body or only reads headers. Recording as read observe
 bytes the caller pulls, never blocks header delivery, never buffers the whole body, and works
 identically on sync, async, chunked, and streaming responses.
 
-**Opt-in read-ahead (`Logging.Builder.readAheadPreview(true)`).**
+**Opt-in read-ahead (`Logging.Builder.enableReadAheadPreview(true)`).**
 
 Callers who want a preview logged immediately even if the consumer never reads the body can opt
 in to bounded read-ahead. `Logging` enables it **only** when all three conditions hold:
 
-1. `Logging.Builder.readAheadPreview(true)` is set (default is `false`).
+1. `Logging.Builder.enableReadAheadPreview(true)` is set (default is `false`).
 2. `body.contentLength()` is known and `in 0L..bodyPreviewMaxBytes.toLong()`.
 3. The response `MediaType` is not `text/event-stream`.
 
@@ -275,7 +275,7 @@ tell whether `response.body.preview` was clipped.
 When application code (not just logging) needs to read a response body more than once or inspect
 a prefix before passing the response onward, use the public helpers in `ResponseExtensions.kt`:
 
-- **`response.buffered(maxBytes: Long): Response`** — reads the entire body into memory up to
+- **`response.buffer(maxBytes: Long): Response`** — reads the entire body into memory up to
   `maxBytes`, closes the original response body, and returns a copy backed by an untracked,
   replayable in-memory `ResponseBody`. Fails with `IOException` if the body exceeds `maxBytes`
   (never silently truncates).
@@ -304,7 +304,7 @@ into a tap while forwarding the full payload to a primary sink (`IO-25`..`IO-29`
   directly to `primary` without staging.
 - **`TeeSink.Tap` constructor**: delivers mirrored slices to a callback using the same split
   (staged string writes, direct `write(ByteArray)` and `OutputStream` writes), used by
-  `LoggableRequestBody` to copy up to `tapLimit` bytes into a `ReentrantLock`-guarded
+  `ObservedRequestBody` to copy up to `tapLimit` bytes into a `ReentrantLock`-guarded
   `BoundedPreviewBuffer` and then count remaining bytes lock-free with `AtomicLong`.
 
 `TeeSink.close()`, `flush()`, and `emit()` forward to the primary sink only (`IO-29`), leaving
@@ -321,7 +321,7 @@ the **full** payload continues to the primary sink — the wire body is never tr
 
 ### Why ReentrantLock Over synchronized
 
-`ObservedResponseBody` and `LoggableRequestBody` use `ReentrantLock` rather than `synchronized`
+`ObservedResponseBody` and `ObservedRequestBody` use `ReentrantLock` rather than `synchronized`
 for virtual-thread compatibility:
 
 | Aspect                  | `synchronized`                                    | `ReentrantLock`                                  |
@@ -345,7 +345,7 @@ atomic `emitted` once-guard:
 - `closed.compareAndSet(false, true)` guarantees the delegate `ResponseBody` is closed at most
   once on every exit path.
 
-`LoggableRequestBody` assumes a single concurrent writer (`writeTo`), while readers on other
+`ObservedRequestBody` assumes a single concurrent writer (`writeTo`), while readers on other
 threads (for example, the pipeline thread logging an early response while an async transport's
 writer is still streaming) may call `snapshot`, `snapshotWithTotal`, and `totalBytesWritten`
 concurrently (`XCUT-11`). Its `CaptureState` guards `BoundedPreviewBuffer` appends, resets, and
@@ -378,7 +378,7 @@ try (ExecutorService vt = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Because `ObservedResponseBody` and `LoggableRequestBody` use `ReentrantLock` and never hold a lock
+Because `ObservedResponseBody` and `ObservedRequestBody` use `ReentrantLock` and never hold a lock
 across blocking I/O, virtual threads unmount cleanly from their carrier threads during reads,
 writes, and contention.
 
@@ -419,7 +419,7 @@ pipeline.sendMono(request)
 
 #### Netty (`sdk-async-netty`)
 
-Use `Sender.sendNetty(request, eventLoop, options, executor)` to bridge calls onto a Netty
+Use `Sender.sendNettyFuture(request, eventLoop, options, executor)` to bridge calls onto a Netty
 `EventExecutor` with bidirectional cancellation. Do not pass a Netty `EventExecutorGroup` as the
 pipeline's blocking call executor — `Sender.sendAsync` rejects event-loop executors
 synchronously with `IllegalStateException` so blocking work can never starve an event loop.
@@ -482,7 +482,7 @@ pipeline.send(request).use { response ->
 val logging = Logging.builder()
     .level(HttpLogLevel.BODY_AND_HEADERS)
     .bodyPreviewMaxBytes(8 * 1024)
-    .readAheadPreview(true)   // default is false; ignored for unknown-length and SSE responses
+    .enableReadAheadPreview(true)   // default is false; ignored for unknown-length and SSE responses
     .build()
 ```
 
@@ -490,7 +490,7 @@ val logging = Logging.builder()
 
 ```kotlin
 // Repeatable in-memory copy (fails with IOException if body exceeds maxBytes)
-val buffered = response.buffered(maxBytes = 1024 * 1024)
+val buffered = response.buffer(maxBytes = 1024 * 1024)
 val first = buffered.body?.source()?.readUtf8()
 val second = buffered.body?.source()?.readUtf8()
 

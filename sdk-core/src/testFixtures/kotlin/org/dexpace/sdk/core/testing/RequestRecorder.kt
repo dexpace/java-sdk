@@ -32,5 +32,5 @@ class RequestRecorder {
     fun snapshot(): List<Request> = lock.withLock { list.toList() }
 
     /** Number of requests captured so far. */
-    val callCount: Int get() = lock.withLock { list.size }
+    val requestCount: Int get() = lock.withLock { list.size }
 }

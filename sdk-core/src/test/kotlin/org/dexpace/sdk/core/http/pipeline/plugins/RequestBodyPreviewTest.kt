@@ -18,8 +18,8 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.file.Files
@@ -53,7 +53,7 @@ class RequestBodyPreviewTest {
 
     @Test
     fun `VirtualMachineError thrown during replayable body preview propagates instead of being swallowed`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val logger = ClientLogger.forTesting(fake)
         val oom = OutOfMemoryError("simulated preview OOM")
         val body =
@@ -77,7 +77,7 @@ class RequestBodyPreviewTest {
 
     @Test
     fun `FileRequestBody preview propagates ClosedByInterruptException as InterruptedIOException`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val logger = ClientLogger.forTesting(fake)
         val tempFile = Files.createTempFile("preview-interrupt", ".txt")
         try {
@@ -101,7 +101,7 @@ class RequestBodyPreviewTest {
 
     @Test
     fun `replayable body preview propagates thread interruption from writeTo`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val logger = ClientLogger.forTesting(fake)
         val body =
             object : RequestBody() {
@@ -128,7 +128,7 @@ class RequestBodyPreviewTest {
 
     @Test
     fun `replayable body preview caps bytes at maxPreviewBytes and reports truncation`() {
-        val fake = FakeSlf4jLogger()
+        val fake = RecordingSlf4jLogger()
         val logger = ClientLogger.forTesting(fake)
         val payload = "0123456789abcdef".toByteArray()
         val req = postRequest(RequestBody.create(payload, MediaType.parse("text/plain")))

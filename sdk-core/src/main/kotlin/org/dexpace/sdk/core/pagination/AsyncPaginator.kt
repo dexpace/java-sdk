@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
-import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
+import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -147,7 +147,7 @@ import java.util.function.Consumer
  * @property sender Sender used to execute each page request via `sendAsync`.
  * @property initialRequest Request used to fetch the first page; also passed to the strategy
  *   as a template for building subsequent page requests and used as the trust anchor.
- * @property strategy Strategy that parses each response into a [PageInfo].
+ * @property strategy Strategy that parses each response into a [PageResult].
  * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the walk will
  *   fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
  * @property options Per-call overrides applied to every page fetch (passed to
@@ -260,7 +260,7 @@ public class AsyncPaginator<T>
                 } catch (vm: VirtualMachineError) {
                     throw vm
                 } catch (t: Throwable) {
-                    return Futures.failed(asForeignCancellation(t))
+                    return Futures.failed(wrapForeignCancellation(t))
                 }
             val result = CompletableFuture<R>()
             Walk(pageSink, walkExecutor, captured, result, completeResult).start()
@@ -328,7 +328,7 @@ public class AsyncPaginator<T>
                         } else {
                             null
                         }
-                    val reported = closeSuppressing(staged, asForeignCancellation(cause))
+                    val reported = closeSuppressing(staged, wrapForeignCancellation(cause))
                     result.completeExceptionally(reported)
                     if (reported is VirtualMachineError) {
                         throw reported
@@ -368,7 +368,7 @@ public class AsyncPaginator<T>
             private fun failWalkTask(cause: Throwable) {
                 val staged = pendingResponse.getAndSet(null)
                 driving.set(false)
-                val reported = closeSuppressing(staged, asForeignCancellation(cause))
+                val reported = closeSuppressing(staged, wrapForeignCancellation(cause))
                 // Record in result without rethrowing out of the walk task (#603).
                 result.completeExceptionally(reported)
             }

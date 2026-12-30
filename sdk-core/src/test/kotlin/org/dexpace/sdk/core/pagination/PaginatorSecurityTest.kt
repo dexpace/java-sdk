@@ -57,8 +57,8 @@ import kotlin.test.assertTrue
  * PAGE-23, PAGE-37, TRUST-9; #268, #514, #556, #565).
  */
 class PaginatorSecurityTest {
-    private val xApiKey = HttpHeaderName.fromString("X-Api-Key")
-    private val xCustomSecret = HttpHeaderName.fromString("X-Custom-Secret")
+    private val xApiKey = HttpHeaderName.of("X-Api-Key")
+    private val xCustomSecret = HttpHeaderName.of("X-Custom-Secret")
     private val certs: Pair<HandshakeCertificates, HandshakeCertificates> = localhostCerts()
     private val pool = Executors.newFixedThreadPool(2)
 
@@ -121,7 +121,7 @@ class PaginatorSecurityTest {
                 .collectAllAsync()
                 .get(10, TimeUnit.SECONDS)
         } else {
-            Paginator(sender, initial, strategy, options = options).iterateAll().toList()
+            Paginator(sender, initial, strategy, options = options).items().toList()
         }
 
     private fun allBuiltInAuthenticators(): List<Pair<String, Authenticator>> =
@@ -161,15 +161,15 @@ class PaginatorSecurityTest {
                 val stripped = mutableListOf<SecretStripped>()
                 val auth =
                     Auth.builder()
-                        .authenticator(authenticator)
+                        .addAuthenticator(authenticator)
                         .defaultSecurity(SecurityRequirement.of("k"))
                         .build()
                 val pipeline =
                     HttpPipeline.builder(httpsTransport())
                         .install(auth)
-                        .secretHeader(xCustomSecret)
-                        .secretQueryParameter("api_key")
-                        .eventSink(secretStrippedSink(stripped))
+                        .addSecretHeader(xCustomSecret)
+                        .addSecretQueryParameter("api_key")
+                        .addEventSink(secretStrippedSink(stripped))
                         .build()
 
                 val initial =
@@ -264,7 +264,7 @@ class PaginatorSecurityTest {
                     HttpPipeline.builder(httpsTransport())
                         .install(
                             Auth.builder()
-                                .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET"))
+                                .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET"))
                                 .defaultSecurity(SecurityRequirement.of("k"))
                                 .build(),
                         )
@@ -304,7 +304,7 @@ class PaginatorSecurityTest {
                         HttpPipeline.builder(httpsTransport())
                             .install(
                                 Auth.builder()
-                                    .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET_KEY"))
+                                    .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET_KEY"))
                                     .defaultSecurity(SecurityRequirement.of("k"))
                                     .build(),
                             )
@@ -397,7 +397,7 @@ class PaginatorSecurityTest {
                 if (seen.size == 1) {
                     val headers =
                         Headers.Builder()
-                            .addUnsafeNonAscii("Link", "<https://\u00E9@a.example/p2>; rel=\"next\"")
+                            .addInbound("Link", "<https://\u00E9@a.example/p2>; rel=\"next\"")
                             .build()
                     Response.builder()
                         .request(req)
@@ -447,7 +447,7 @@ class PaginatorSecurityTest {
                 HttpPipeline.builder(transport)
                     .install(
                         Auth.builder()
-                            .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "PIPELINE_KEY"))
+                            .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "PIPELINE_KEY"))
                             .defaultSecurity(SecurityRequirement.of("k"))
                             .build(),
                     )
@@ -480,7 +480,7 @@ class PaginatorSecurityTest {
                 HttpPipeline.builder(transport)
                     .install(
                         Auth.builder()
-                            .authenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET_KEY"))
+                            .addAuthenticator(ApiKeyAuthenticator.header("k", xApiKey, "SECRET_KEY"))
                             .defaultSecurity(SecurityRequirement.of("k"))
                             .build(),
                     )
@@ -545,7 +545,7 @@ class PaginatorSecurityTest {
     }
 
     @Test
-    fun `paginator over empty pipeline with secretHeader strips custom secret under trustAnchor`() {
+    fun `paginator over empty pipeline with addSecretHeader strips custom secret under trustAnchor`() {
         runBothDrivers { async ->
             val secretTransport =
                 FakeHttpTransport().respond { req, _ ->
@@ -555,7 +555,7 @@ class PaginatorSecurityTest {
                         textResponse(req, "p2")
                     }
                 }
-            val emptyWithSecret = HttpPipeline.emptyBuilder(secretTransport).secretHeader(xCustomSecret).build()
+            val emptyWithSecret = HttpPipeline.emptyBuilder(secretTransport).addSecretHeader(xCustomSecret).build()
             val initial =
                 Request.builder()
                     .url("https://a.example/p1")
@@ -568,7 +568,8 @@ class PaginatorSecurityTest {
             assertEquals("EMPTY_PIPE_SECRET", secretTransport.requests[0].headers.get(xCustomSecret))
             assertNull(
                 secretTransport.requests[1].headers.get(xCustomSecret),
-                "empty pipeline must stand down fast path under paginator anchor so SecretCheck strips X-Custom-Secret",
+                "empty pipeline must stand down fast path under paginator anchor so " +
+                    "OutboundSecretFilter strips X-Custom-Secret",
             )
             assertEquals("application/json", secretTransport.requests[1].headers.get(HttpHeaderName.ACCEPT))
         }
@@ -629,7 +630,7 @@ class PaginatorSecurityTest {
                             2 -> initial.newBuilder().url("file:///etc/hosts").build()
                             else -> null
                         }
-                    PageInfo(items, next)
+                    PageResult(items, next)
                 }
 
             val items = collectItems(lambda, templateWithBuiltInSecrets(), async, strategy = customStrategy)
@@ -649,7 +650,7 @@ class PaginatorSecurityTest {
         body: String,
         link: String,
     ): Response {
-        val headers = Headers.Builder().addUnsafeNonAscii("Link", link).build()
+        val headers = Headers.Builder().addInbound("Link", link).build()
         return Response.builder()
             .request(req)
             .protocol(Protocol.HTTP_1_1)

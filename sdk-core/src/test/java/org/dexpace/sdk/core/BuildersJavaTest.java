@@ -59,7 +59,7 @@ final class BuildersJavaTest {
         ProxyOptions proxy = proxyBuilder.build();
         assertTrue(proxy.bypassesProxy("db.internal.example.com"));
         ProxyOptions modifiedProxy = proxy.newBuilder().bypassAllHosts(true).build();
-        assertTrue(modifiedProxy.getBypassAllHosts());
+        assertTrue(modifiedProxy.isBypassAllHosts());
 
         ClientLogger logger = new ClientLogger(BuildersJavaTest.class);
         assertNotNull(logger);

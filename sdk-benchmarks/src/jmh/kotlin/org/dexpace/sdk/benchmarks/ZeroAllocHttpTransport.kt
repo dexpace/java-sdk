@@ -40,7 +40,7 @@ internal object ZeroAllocResponseBody : ResponseBody() {
  * the allocation gate measures only pipeline and engine overhead (SD-5).
  *
  * Mirrors the per-attempt contract of the reference transports by calling
- * [TransportFailures.checkBeforeSend], reading [Call.remaining] once, and registering one
+ * [TransportFailures.checkBeforeSend], reading [Call.remainingTime] once, and registering one
  * pre-built [Call.onAbort] hook without allocating any per-call objects of its own.
  */
 internal class ZeroAllocHttpTransport(
@@ -53,7 +53,7 @@ internal class ZeroAllocHttpTransport(
         call: Call,
     ): Response {
         TransportFailures.checkBeforeSend(call)
-        call.remaining()
+        call.remainingTime()
         call.onAbort(abortHook)
         return response
     }
@@ -74,7 +74,7 @@ internal class ZeroAllocCompletedAsyncTransport(
         call: Call,
     ): Response {
         TransportFailures.checkBeforeSend(call)
-        call.remaining()
+        call.remainingTime()
         call.onAbort(abortHook)
         return response
     }
@@ -84,7 +84,7 @@ internal class ZeroAllocCompletedAsyncTransport(
         call: Call,
     ): CompletionStage<Response> {
         TransportFailures.checkBeforeSendAsync(call)
-        call.remaining()
+        call.remainingTime()
         call.onAbort(abortHook)
         return completed
     }
@@ -107,7 +107,7 @@ internal class ScriptedEventPathTransport(
         call: Call,
     ): Response {
         TransportFailures.checkBeforeSend(call)
-        call.remaining()
+        call.remainingTime()
         call.onAbort(abortHook)
         val current = step
         return when (current) {

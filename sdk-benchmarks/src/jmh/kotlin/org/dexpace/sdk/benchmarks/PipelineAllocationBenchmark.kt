@@ -20,11 +20,13 @@ import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.NoopTracer
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Level
@@ -51,7 +53,7 @@ import java.util.concurrent.TimeUnit
 @Warmup(iterations = 1, time = 200, timeUnit = TimeUnit.MILLISECONDS)
 @Measurement(iterations = 2, time = 200, timeUnit = TimeUnit.MILLISECONDS)
 public open class PipelineAllocationBenchmark {
-    /** Trial state that enables [BenchmarkSlf4jProvider] for the `logHeaders` scenario only. */
+    /** Trial state that enables [BenchmarkSlf4jProvider] for enabled-logging scenarios only. */
     @State(Scope.Thread)
     public open class EnabledLoggingState {
         /** Enables silent INFO/WARN logging for the duration of the trial. */
@@ -79,6 +81,9 @@ public open class PipelineAllocationBenchmark {
     private lateinit var standardPipeline: HttpPipeline
     private lateinit var apiKeyPipeline: HttpPipeline
     private lateinit var logHeadersPipeline: HttpPipeline
+    private lateinit var tracingPipeline: HttpPipeline
+    private lateinit var tracingLogNonePipeline: HttpPipeline
+    private lateinit var tracingLogHeadersPipeline: HttpPipeline
     private lateinit var logHeadersDisabledPipeline: HttpPipeline
     private lateinit var transportDoneSender: Sender
     private lateinit var transportDoneMonitorIdlePipeline: HttpPipeline
@@ -149,7 +154,7 @@ public open class PipelineAllocationBenchmark {
             HttpPipeline.builder(transport)
                 .install(
                     Auth.builder()
-                        .authenticator(
+                        .addAuthenticator(
                             ApiKeyAuthenticator.header(API_KEY_SCHEME, HttpHeaderName.AUTHORIZATION, "bench-secret"),
                         )
                         .defaultSecurity(SecurityRequirement.of(API_KEY_SCHEME))
@@ -158,6 +163,20 @@ public open class PipelineAllocationBenchmark {
                 .build()
         logHeadersPipeline =
             HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
+                .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+                .build()
+        tracingPipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(NoopTracer))
+                .build()
+        tracingLogNonePipeline =
+            HttpPipeline.builder(transport)
+                .install(Tracing.create(NoopTracer))
+                .install(Logging.builder().level(HttpLogLevel.NONE).build())
+                .build()
+        tracingLogHeadersPipeline =
+            HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
+                .install(Tracing.create(NoopTracer))
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
         logHeadersDisabledPipeline =
@@ -196,7 +215,7 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun redirectRetry(): Response = redirectRetryPipeline.send(request)
 
-    /** Executes through the default pipeline with Logging installed at NONE and no tracer. */
+    /** Executes through the default pipeline with Logging installed at NONE and Tracing absent. */
     @Benchmark
     public open fun standard(): Response = standardPipeline.send(request)
 
@@ -209,6 +228,20 @@ public open class PipelineAllocationBenchmark {
     public open fun logHeaders(
         @Suppress("UNUSED_PARAMETER") loggingState: EnabledLoggingState,
     ): Response = logHeadersPipeline.send(logHeadersRequest)
+
+    /** Executes through the default pipeline with Tracing (NOOP span) and Logging absent. */
+    @Benchmark
+    public open fun tracing(): Response = tracingPipeline.send(request)
+
+    /** Executes the tracing scenario with an idle Logging at NONE (must allocate nothing more). */
+    @Benchmark
+    public open fun tracingLogNone(): Response = tracingLogNonePipeline.send(request)
+
+    /** Executes through the default pipeline with Tracing (NOOP span) and Logging at HEADERS. */
+    @Benchmark
+    public open fun tracingLogHeaders(
+        @Suppress("UNUSED_PARAMETER") loggingState: EnabledLoggingState,
+    ): Response = tracingLogHeadersPipeline.send(logHeadersRequest)
 
     /** Executes through the default pipeline with Logging at HEADERS and a disabled backend logger. */
     @Benchmark
@@ -265,7 +298,7 @@ public open class PipelineAllocationBenchmark {
                 .status(status)
                 .body(ZeroAllocResponseBody)
         if (headerName != null && headerValue != null) {
-            builder.addHeader(headerName.caseSensitiveName, headerValue)
+            builder.addHeader(headerName.rawName, headerValue)
         }
         return builder.build()
     }

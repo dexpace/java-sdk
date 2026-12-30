@@ -13,9 +13,9 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.CallDriver
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
-import org.dexpace.sdk.plugin.testing.Route
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import java.util.concurrent.CompletableFuture
@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 private const val SHUTDOWN_TIMEOUT_SECONDS = 30L
 
 /**
- * Runs the full [HttpPluginContract] suite with the Netty [sendNetty] route added (§6.12, §6.15).
+ * Runs the full [HttpPluginContract] suite with the Netty [sendNettyFuture] route added (§6.12, §6.15).
  */
 class NettyPluginContractTest : HttpPluginContract() {
     private val subject = UserAgent.builder().build()
@@ -54,13 +54,13 @@ class NettyPluginContractTest : HttpPluginContract() {
 
     override fun plugin(): HttpPlugin = subject
 
-    override fun routes(): Map<String, Route> =
+    override fun callDrivers(): Map<String, CallDriver> =
         mapOf(
             "netty" to
-                Route { pipeline, request, options ->
+                CallDriver { pipeline, request, options ->
                     val promiseExec = checkNotNull(promiseExecutor) { "promiseExecutor not initialized" }
                     val workerExec = checkNotNull(workerExecutor) { "workerExecutor not initialized" }
-                    val nettyFuture = pipeline.sendNetty(request, promiseExec, options, workerExec)
+                    val nettyFuture = pipeline.sendNettyFuture(request, promiseExec, options, workerExec)
                     bridgeNettyToCompletableFuture(nettyFuture)
                 },
         )

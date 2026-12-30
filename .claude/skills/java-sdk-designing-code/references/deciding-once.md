@@ -9,7 +9,7 @@ design rules.
 `decide-each-policy-once`
 
 - **Rule.** Before writing a status set, classifier, re-send check, backoff formula, limit,
-  default, constant or helper, search for code that already decides it (`Status`, `RetryUtils`,
+  default, constant or helper, search for code that already decides it (`Status`, `RetryClassifier`,
   `IDEMPOTENT_METHODS`), as
   `.claude/skills/java-sdk-reviewing-prs/references/reuse.md#mechanism-exists` does, and call it.
   Declare shared values once in the narrowest scope both reach (`internal const`,
@@ -44,7 +44,7 @@ design rules.
   ASCII, a value byte outside it bar HTAB, a body on GET, HEAD, TRACE or CONNECT (MUST:
   `docs/product-spec.md` XCUT-18, HTTP-7, HTTP-17), and a malformed or relative URL (SHOULD:
   HTTP-47). A check at one path holds at every other: `add`, `set`, `addAll`, `headers(Headers)`
-  carrying an inbound `addUnsafeNonAscii` value, each `url` overload, `ETag.parse`. Transports keep
+  carrying an inbound `addInbound` value, each `url` overload, `ETag.parse`. Transports keep
   the TRANSPORT-11 and TRANSPORT-12 drops. Until #455's suite lands, a test builds each bad value
   through each path.
 - **Why.** CR/LF header names (#140) and a GET body (#135) built, then OkHttp threw where the JDK
@@ -93,9 +93,9 @@ design rules.
 
 - **Rule.** No `X-Dexpace-Internal-*` header on the wire, only `http`/`https` followed, and 303
   re-issued as a body-less GET: hold each on the shared path (terminal dispatch, follow branch),
-  not an optional plugin, default predicate, `follow303`, or `URI.toURL()` exception
+  not an optional plugin, default predicate, `followSeeOther`, or `URI.toURL()` exception
   (`docs/product-spec.md` REDIR-5, REDIR-18, TRUST-1). Test under
-  `HttpPipeline.builder(transport).build()` and with `shouldRedirect = { true }`.
+  `HttpPipeline.builder(transport).build()` and with `redirectPredicate { true }`.
 - **Why.** The marker leaked under the default preset (#219); a `file:` target was followed (#245);
   a custom predicate re-sent a POST body on 303 (#246).
 - **Probe.** In a `FakeHttpClient` test at `941cb74`, the follow-up carried marker `1` after a

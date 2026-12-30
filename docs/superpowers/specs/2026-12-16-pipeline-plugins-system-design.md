@@ -1740,7 +1740,11 @@ no span and no allocation, held by the gate's `standard` ≤ `redirectRetry` + 8
 a call with `Logging.LEVEL = HEADERS` in its options → its headers are logged (a stage dropped at `build()` would log
 nothing, and SD-64's per-call level would be dead). *Rejected:* a builder-level `tracer(…)` (spans without Logging would
 contradict "Logging absent: no work"); dropping the stage at `build()` when the plugin's level is NONE (the per-call
-level the approved design §8 keeps would do nothing). *Evidence:* approved design §8, §10.2 rule 4.
+level the approved design §8 keeps would do nothing). *Evidence:* approved design §8, §10.2 rule 4. *Superseded in
+part by #613:* the tracer is an option of the `Tracing` plugin, not of Logging. `Tracing` fills a slot of its own
+directly outside Logging and opens the call span and the attempt spans whatever Logging's level is, and with Logging
+absent, so a pipeline can trace without logging; "Logging absent: no work" now speaks of Logging alone. PIPE-46, OBS-34,
+OBS-44 and OBS-45 in `docs/product-spec.md` hold the amended text.
 
 **SD-63 — Logging body observation.** Responses: an internal observer wraps the body source and records bytes as the
 caller reads them (bounded preview, total count, truncation flag, read error), logging `http.response.body` when the

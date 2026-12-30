@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.http.sse
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.Deserializer
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -38,7 +38,7 @@ class TypedSseStreamTest {
     private fun stream(
         text: String,
         resource: Closeable = CountingCloseable(),
-    ): SseStream = SseStream.from(source(text), resource)
+    ): SseStream = SseStream.of(source(text), resource)
 
     private class CountingCloseable : Closeable {
         val closeCount = AtomicInteger(0)
@@ -80,12 +80,12 @@ class TypedSseStreamTest {
     }
 
     /** Endpoint mapper: `[DONE]` ends the stream, comment-only events skip, else decode. */
-    private fun chunkMapper(deserializer: Deserializer): SseEventMapper<Chunk> =
-        SseEventMapper { _, data ->
+    private fun chunkMapper(deserializer: Deserializer): SseMapper<Chunk> =
+        SseMapper { _, data ->
             when {
-                data == "[DONE]" -> SseEventMapper.Result.Done
-                data.isEmpty() -> SseEventMapper.Result.Skip
-                else -> SseEventMapper.Result.Value(deserializer.deserialize(data, Chunk::class.java))
+                data == "[DONE]" -> SseMapper.Result.Done
+                data.isEmpty() -> SseMapper.Result.Skip
+                else -> SseMapper.Result.Value(deserializer.deserialize(data, Chunk::class.java))
             }
         }
 
@@ -172,7 +172,7 @@ class TypedSseStreamTest {
     @Test
     fun `a resource close failure on the done sentinel does not discard already-mapped values`() {
         val raw =
-            SseStream.from(
+            SseStream.of(
                 source(event(chunkJson("a")) + event("[DONE]")),
                 Closeable { throw IOException("release failed") },
             )
@@ -186,17 +186,28 @@ class TypedSseStreamTest {
 
     @Test
     fun `result factory helpers build the expected variants`() {
-        val value = SseEventMapper.value(Chunk("v"))
-        assertTrue(value is SseEventMapper.Result.Value)
-        assertEquals(Chunk("v"), value.model)
-        assertTrue(SseEventMapper.skip() === SseEventMapper.Result.Skip)
-        assertTrue(SseEventMapper.done() === SseEventMapper.Result.Done)
+        val value = SseMapper.value(Chunk("v"))
+        assertTrue(value is SseMapper.Result.Value)
+        assertEquals(Chunk("v"), value.value)
+        assertTrue(SseMapper.skip() === SseMapper.Result.Skip)
+        assertTrue(SseMapper.done() === SseMapper.Result.Done)
     }
 
     @Test
-    fun `typed extension wraps a stream`() {
+    fun `mapEvents extension decodes lazily and stops and closes on Done`() {
+        val resource = CountingCloseable()
         val deser = RecordingDeserializer()
-        val chunks = stream(event(chunkJson("z"))).typed(chunkMapper(deser)).toList()
-        assertTrue(chunks.contains(Chunk("z")))
+        val typed =
+            stream(event(chunkJson("a")) + event("[DONE]") + event(chunkJson("never")), resource)
+                .mapEvents(chunkMapper(deser))
+        val iter = typed.iterator()
+
+        assertEquals(0, deser.decoded.size, "mapEvents must be lazy before iteration starts")
+        assertTrue(iter.hasNext())
+        assertEquals(Chunk("a"), iter.next())
+        assertEquals(1, deser.decoded.size)
+        assertTrue(!iter.hasNext(), "Done sentinel must end iteration")
+        assertEquals(1, deser.decoded.size, "events after Done must not be decoded")
+        assertEquals(1, resource.closeCount.get(), "Done sentinel must close underlying stream")
     }
 }

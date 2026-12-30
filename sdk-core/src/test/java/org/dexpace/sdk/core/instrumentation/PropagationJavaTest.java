@@ -27,7 +27,7 @@ import org.dexpace.sdk.core.http.response.Status;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies Java 8 ergonomics for {@link ContextPropagator}, {@link Restorer},
+ * Verifies Java 8 ergonomics for {@link ContextPropagator}, {@link ContextSnapshot},
  * {@link ContextScope} (try-with-resources with no checked exception), and {@link CapturedContext}.
  */
 final class PropagationJavaTest {
@@ -73,7 +73,7 @@ final class PropagationJavaTest {
         AtomicReference<String> seen = new AtomicReference<>();
         HttpPipeline pipeline =
                 HttpPipeline.builder(transport)
-                        .propagate(propagator)
+                        .addContextPropagator(propagator)
                         .onRequest(
                                 Position.CALL,
                                 (req, call) -> {

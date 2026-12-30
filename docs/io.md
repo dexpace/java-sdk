@@ -65,7 +65,7 @@ The HTTP-pragmatic typed surface. This is what request/response body code actual
 ```kotlin
 interface BufferedSource : Source {
     val buffer: Buffer
-    fun exhausted(): Boolean
+    fun isExhausted(): Boolean
     fun readByte(): Byte
     fun readByteArray(): ByteArray
     fun readByteArray(byteCount: Long): ByteArray
@@ -153,7 +153,7 @@ found.
 already installed is a no-op, while installing a *different* provider over an existing one
 throws `IllegalStateException` rather than silently overwriting. For scoped overrides — the
 test pattern of swapping in a fake for the duration of a block — use
-`org.dexpace.sdk.core.testing.withProvider`, shipped in the `sdk-core` test-fixtures
+`org.dexpace.sdk.core.testing.withIoProvider`, shipped in the `sdk-core` test-fixtures
 artifact. It saves the current provider, installs the fake, runs the block, and restores
 the original even on exception, all over the same `internal` swap seam.
 
@@ -200,7 +200,7 @@ transport's sink from the interrupting thread while it is still in use.
 `Buffer.MAX_BYTE_ARRAY_SIZE` (`Int.MAX_VALUE - 8`) is the JVM's effective single-byte-array
 limit. `Buffer.snapshot()` throws `IllegalStateException` with an actionable message when
 the buffer exceeds it; callers should stream via `inputStream()` or `copyTo(out)` instead.
-`Response.buffered(maxBytes)` and `Response.peek(maxBytes)` enforce bounds within
+`Response.buffer(maxBytes)` and `Response.peek(maxBytes)` enforce bounds within
 `0..Buffer.MAX_BYTE_ARRAY_SIZE`.
 
 ## Lifecycle Integration
@@ -222,7 +222,7 @@ typed values from the source.
 
 Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin uses two `internal` wrappers:
 
-- **`LoggableRequestBody`** (in `http/request/`, `internal`) wraps only **non-replayable**
+- **`ObservedRequestBody`** (in `http/request/`, `internal`) wraps only **non-replayable**
   request bodies with a `TeeSink` (via `TeeSink.Tap`) into a `ReentrantLock`-guarded
   `BoundedPreviewBuffer` capped at `bodyPreviewMaxBytes`, switching to lock-free `AtomicLong`
   byte counting once full so concurrent snapshot reads stay thread-safe (`BODY-17`, `XCUT-11`).
@@ -232,7 +232,7 @@ Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin uses two `internal` 
 - **`ObservedResponseBody`** (in `http/pipeline/plugins/`, `internal`) wraps response bodies
   and records up to `bodyPreviewMaxBytes` **as the caller reads**, emitting `http.response.body`
   once on EOF, read error, or close (`BODY-38`). Opt-in read-ahead runs only via
-  `Response.peek(maxBytes)` when `Logging.Builder.readAheadPreview(true)` is enabled.
+  `Response.peek(maxBytes)` when `Logging.Builder.enableReadAheadPreview(true)` is enabled.
 
 `TeeSink` lives in `io/` as an `internal` helper — an implementation detail of request logging.
 See [HTTP Body Logging and Concurrency](http-body-logging-and-concurrency.md) for details.
@@ -273,7 +273,7 @@ The HTTP integration code is built to use these fast paths:
 - `ObservedResponseBody` copies only up to the remaining preview cap from the caller's read
   buffer using `sink.copyTo(scratch, offset, toCapture)` and allocates no scratch buffer once
   the cap is reached.
-- `LoggableRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink] with a
+- `ObservedRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink] with a
   `TeeSink.Tap` backed by a `ReentrantLock`-guarded `BoundedPreviewBuffer`. String writes
   (`writeUtf8`, `writeString`) encode **once** into a lazily allocated, reused scratch buffer,
   mirror up to the remaining `tapLimit` budget (segment-share `copyTo(tap)` for `Buffer` taps
@@ -281,7 +281,7 @@ The HTTP integration code is built to use these fast paths:
   `TeeSink.Tap`), and drain the full staged chunk to `primary.write(scratch, n)` (segment-move);
   whereas `write(ByteArray)` and `OutputStream` writes mirror directly into the tap and forward
   directly to `primary` without staging. Once `tapLimit` is reached, mirroring stops and
-  `LoggableRequestBody`'s tap bypasses the lock to update only an `AtomicLong` byte counter.
+  `ObservedRequestBody`'s tap bypasses the lock to update only an `AtomicLong` byte counter.
 - `RequestBody.create(formData, …)` percent-encodes the payload into a byte array at
   construction, so the send path is a plain `write(bytes)` with no provider lookup at all.
 
@@ -289,7 +289,7 @@ The HTTP integration code is built to use these fast paths:
 
 Logging multi-MB bodies as a single `ByteArray` is wasteful when you only want a small preview.
 `Logging` caps both request and response previews at `bodyPreviewMaxBytes` (default 8 KiB), and
-`LoggableRequestBody.snapshot(maxBytes: Int)` (and `snapshotWithTotal(maxBytes: Int)`) copies
+`ObservedRequestBody.snapshot(maxBytes: Int)` (and `snapshotWithTotal(maxBytes: Int)`) copies
 at most `maxBytes` from the `ReentrantLock`-guarded `BoundedPreviewBuffer` without mutating it.
 
 ### Adapter implementation guidance
@@ -302,7 +302,7 @@ If you're writing a new `IoProvider`:
 - Same for `Sink.write(source: Buffer, byteCount)` — fast path when source is your buffer.
 - Cache adapter wrappers across calls when bridging foreign primitives — Okio reuses the
   same buffer reference across a buffered consumer's lifetime, so the wrapper allocation
-  amortizes to zero (see `ForeignSourceAdapter` in `sdk-io-okio3`).
+  amortizes to zero (see `SdkSourceAdapter` in `sdk-io-okio3`).
 - Mark every adapter class `internal`. The only public type should be your
   `IoProvider` singleton.
 
@@ -316,7 +316,7 @@ Earlier versions relied on bare `ServiceLoader` discovery alone (silent failures
 non-deterministic `.first()` selection when multiple providers were present). `Io.provider` now
 combines both: an explicit `Io.installProvider(...)` always wins, and when none is installed,
 `ServiceLoader` resolves a single provider on the classpath and fails loudly with
-`IllegalStateException` if zero or multiple providers are found. Tests use `withProvider(...)`
+`IllegalStateException` if zero or multiple providers are found. Tests use `withIoProvider(...)`
 for scoped overrides.
 
 ### Single IoProvider over separate source/sink factories

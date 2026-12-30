@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Inherited trusted-origin and secret-registry overrides collected from ancestor pipelines of a
- * nested call for unbound side senders (`Call.sideSender`, detached `FetchBoundSender`) whose
+ * nested call for unbound side senders (`Call.detachedSideSender`, detached `FetchBoundSender`) whose
  * runtime calls carry `parent = null`.
  */
 internal class AncestorSideOverrides(
@@ -39,8 +39,8 @@ internal class AncestorSideOverrides(
  *
  * The side pipeline is compiled on first use from the main pipeline's [CallPlan] without running
  * any `install()` pass: it shares the transport, clock, executor, scheduler, propagators, event
- * sinks, redaction settings, trusted origins, secret registry, and Redirect/Retry/Logging slots,
- * with no Auth slot and no CALL/ATTEMPT handlers.
+ * sinks, redaction settings, trusted origins, secret registry, and Redirect/Retry/Tracing/Logging
+ * slots, with no Auth slot and no CALL/ATTEMPT handlers.
  */
 internal object SidePipeline {
     /**
@@ -63,10 +63,10 @@ internal object SidePipeline {
                                 }
                             sideStages.add(Stage.SlotDescriptor(SlotKind.REDIRECT, sideStage))
                         }
-                        SlotKind.RETRY, SlotKind.LOGGING -> sideStages.add(stage)
+                        SlotKind.RETRY, SlotKind.TRACING, SlotKind.LOGGING -> sideStages.add(stage)
                     }
                 }
-                Stage.SecretCheckStage, Stage.TransportStage -> sideStages.add(stage)
+                Stage.OutboundSecretFilterStage, Stage.TransportStage -> sideStages.add(stage)
                 is Stage.PositionStage -> {
                     // Side pipelines carry no CALL or ATTEMPT handlers (SD-52).
                 }
@@ -81,13 +81,13 @@ internal object SidePipeline {
             stages = sideStages.toTypedArray(),
             callSpanLifecycle = mainPlan.callSpanLifecycle,
             propagators = mainPlan.propagators,
-            // Side calls are never their own trust root and must always pass SecretCheckStage.
+            // Side calls are never their own trust root and must always pass OutboundSecretFilterStage.
             canUseFastPath = false,
             describeText = mainPlan.describeText,
             snapshot = mainPlan.snapshot,
             eventSinks = mainPlan.eventSinks,
             allowedHeaderNames = mainPlan.allowedHeaderNames,
-            allowedQueryParamNames = mainPlan.allowedQueryParamNames,
+            allowedQueryParameterNames = mainPlan.allowedQueryParameterNames,
             secretHeaderNames = mainPlan.secretHeaderNames,
             secretQueryParamNames = mainPlan.secretQueryParamNames,
             trustedOrigins = mainPlan.trustedOrigins,
@@ -97,7 +97,7 @@ internal object SidePipeline {
     }
 
     /**
-     * Executes a bound side request via `call.send(request)` (SD-21, SD-27, SD-52, CALL-14).
+     * Executes a bound side request via `call.sendSubrequest(request)` (SD-21, SD-27, SD-52, CALL-14).
      */
     @Throws(IOException::class)
     internal fun sendBound(
@@ -129,7 +129,7 @@ internal object SidePipeline {
     internal fun createSideSender(originCall: Call): Sender {
         val mainPlan =
             checkNotNull(originCall.plan) {
-                "Call does not belong to a pipeline and has no sideSender"
+                "Call does not belong to a pipeline and has no detachedSideSender"
             }
         return SideSender(
             mainPlan = mainPlan,
@@ -153,7 +153,7 @@ internal object SidePipeline {
         if (origins == null && headers == null && queryParams == null) {
             return null
         }
-        val headerNames = headers?.mapTo(HashSet(headers.size)) { it.caseInsensitiveName }
+        val headerNames = headers?.mapTo(HashSet(headers.size)) { it.canonicalName }
         return AncestorSideOverrides(origins, headers, headerNames, queryParams)
     }
 
@@ -169,7 +169,7 @@ internal object SidePipeline {
     ): CallPlan {
         val plan =
             checkNotNull(mainPlan) {
-                "Call.NONE does not belong to a pipeline and has no sideSender"
+                "Call.NONE does not belong to a pipeline and has no detachedSideSender"
             }
         val base = plan.sidePlan()
         if (ancestorOverrides == null) {
@@ -248,7 +248,7 @@ internal object SidePipeline {
             if (headers != null) {
                 for (i in headers.indices) {
                     val header = headers[i]
-                    if (header.caseInsensitiveName !in ownNames) {
+                    if (header.canonicalName !in ownNames) {
                         val target =
                             collected
                                 ?: LinkedHashSet<HttpHeaderName>().also { set ->
@@ -286,7 +286,7 @@ internal object SidePipeline {
 }
 
 /**
- * Unbound [Sender] returned by [Call.sideSender] carrying the originating call's trusted set and
+ * Unbound [Sender] returned by [Call.detachedSideSender] carrying the originating call's trusted set and
  * ancestor secret registry without binding deadlines or cancellation to that call (SD-52, CALL-14).
  */
 private class SideSender(
@@ -341,5 +341,5 @@ private class SideSender(
 
     override fun executor(): Executor? = mainPlan.executor
 
-    override fun toString(): String = "SideSender(transport=${mainPlan.transport.javaClass.simpleName})"
+    override fun toString(): String = "SideSender(transport=${describeTransportClass(mainPlan.transport.javaClass)})"
 }

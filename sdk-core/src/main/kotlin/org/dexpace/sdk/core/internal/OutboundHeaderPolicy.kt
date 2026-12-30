@@ -38,12 +38,12 @@ import java.util.concurrent.atomic.AtomicInteger
 @InternalDexpaceApi
 public class OutboundHeaderPolicy(
     restrictedNames: Set<String>,
-    private val droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+    private val droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
 ) {
     private val restrictedNamesLower: Set<String> =
         restrictedNames.mapTo(HashSet(restrictedNames.size)) { it.lowercase(Locale.US) }
 
-    // Header names already WARN-logged under ONCE_PER_HEADER, keyed by lower-cased name so a re-set
+    // Header names already WARN-logged under WARN_ONCE_PER_HEADER, keyed by lower-cased name so a re-set
     // of the same header (any casing) warns at most once per transport. Thread-safe: an async
     // transport adapts requests on many threads. Capacity is reserved atomically via
     // `warnedDroppedHeaderCount` so concurrent bursts never overshoot MAX_WARNED_DROPPED_HEADERS
@@ -55,19 +55,19 @@ public class OutboundHeaderPolicy(
     public fun isRestricted(name: String): Boolean = restrictedNamesLower.contains(name.lowercase(Locale.US))
 
     /**
-     * Whether this drop of [rawName] should log at `WARN` (else verbose), per [droppedHeaderLogging].
+     * Whether this drop of [rawName] should log at `WARN` (else `DEBUG`), per [droppedHeaderLogging].
      *
-     * Callers MUST gate this behind `logger.canLog(LogLevel.WARNING)` (see [copyHeaders]): under
-     * [DroppedHeaderLogging.ONCE_PER_HEADER] the call records [rawName], so spending it while `WARN`
+     * Callers MUST gate this behind `logger.isEnabled(LogLevel.WARN)` (see [copyHeaders]): under
+     * [DroppedHeaderLogging.WARN_ONCE_PER_HEADER] the call records [rawName], so spending it while `WARN`
      * is disabled would consume the one-shot without emitting anything. The dedup set is bounded at
      * [MAX_WARNED_DROPPED_HEADERS] entries so unbounded distinct names cannot leak memory.
      */
     @JvmSynthetic
     internal fun shouldWarnForDroppedHeader(rawName: String): Boolean =
         when (droppedHeaderLogging) {
-            DroppedHeaderLogging.PER_OCCURRENCE -> true
-            DroppedHeaderLogging.ONCE_PER_HEADER -> recordWarnedHeader(rawName)
-            DroppedHeaderLogging.VERBOSE_ONLY -> false
+            DroppedHeaderLogging.WARN_ALWAYS -> true
+            DroppedHeaderLogging.WARN_ONCE_PER_HEADER -> recordWarnedHeader(rawName)
+            DroppedHeaderLogging.DEBUG_ONLY -> false
         }
 
     private fun recordWarnedHeader(rawName: String): Boolean {
@@ -93,7 +93,7 @@ public class OutboundHeaderPolicy(
     /**
      * Copies outbound headers from [headers] to a native request builder via [addHeader].
      *
-     * Restricted names are skipped and logged at verbose under [droppedEvent]. Headers that
+     * Restricted names are skipped and logged at DEBUG under [droppedEvent]. Headers that
      * [addHeader] refuses with [IllegalArgumentException] are dropped individually and logged under
      * [rejectedEvent] using [droppedHeaderLogging] so a single rejected header never aborts the
      * exchange.
@@ -108,7 +108,7 @@ public class OutboundHeaderPolicy(
     ) {
         for ((rawName, values) in headers.entries()) {
             if (isRestricted(rawName)) {
-                logger.atVerbose()
+                logger.atDebug()
                     .event(droppedEvent)
                     .field("name", rawName)
                     .log("dropping restricted header before dispatch")
@@ -118,10 +118,10 @@ public class OutboundHeaderPolicy(
                 try {
                     addHeader(rawName, value)
                 } catch (e: IllegalArgumentException) {
-                    // Ask only when WARN can log: under ONCE_PER_HEADER the answer spends the name's
+                    // Ask only when WARN can log: under WARN_ONCE_PER_HEADER the answer spends the name's
                     // one warning, which a disabled WARN would waste.
-                    val warn = logger.canLog(LogLevel.WARNING) && shouldWarnForDroppedHeader(rawName)
-                    val event = if (warn) logger.atWarning() else logger.atVerbose()
+                    val warn = logger.isEnabled(LogLevel.WARN) && shouldWarnForDroppedHeader(rawName)
+                    val event = if (warn) logger.atWarn() else logger.atDebug()
                     event
                         .event(rejectedEvent)
                         .field("name", rawName)
@@ -134,8 +134,8 @@ public class OutboundHeaderPolicy(
 
     public companion object {
         /**
-         * Upper bound on the [DroppedHeaderLogging.ONCE_PER_HEADER] dedup set. Past this many
-         * distinct names, further first-drops log at verbose rather than growing the set unboundedly.
+         * Upper bound on the [DroppedHeaderLogging.WARN_ONCE_PER_HEADER] dedup set. Past this many
+         * distinct names, further first-drops log at DEBUG rather than growing the set unboundedly.
          */
         public const val MAX_WARNED_DROPPED_HEADERS: Int = 1024
 
@@ -153,7 +153,7 @@ public class OutboundHeaderPolicy(
          * when [request] already carries an explicit `Content-Type` header or has no body media type
          * (TRANSPORT-10).
          */
-        public fun derivedContentType(request: Request): String? {
+        public fun fallbackBodyContentType(request: Request): String? {
             if (request.headers.contains("Content-Type")) {
                 return null
             }

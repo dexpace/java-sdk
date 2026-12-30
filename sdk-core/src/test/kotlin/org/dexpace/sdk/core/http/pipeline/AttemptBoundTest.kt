@@ -18,9 +18,9 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -65,7 +65,7 @@ class AttemptBoundTest {
     @Test
     fun `a second proceed after an attempt deadline is not aborted by the first one's expiry`() {
         for (slots in Slots.values()) {
-            val clock = FixedClock()
+            val clock = ManualClock()
             val abortsByAttempt = ArrayList<AtomicInteger>()
             val pipeline =
                 slots.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
@@ -94,7 +94,7 @@ class AttemptBoundTest {
     fun `a fallback transport given the call after an attempt deadline is not aborted by its expiry`() {
         for (slots in Slots.values()) {
             for (isPipeline in listOf(false, true)) {
-                val clock = FixedClock()
+                val clock = ManualClock()
                 val fallbackAborts = AtomicInteger()
                 val answering =
                     FakeHttpTransport().respond { req, call ->
@@ -115,7 +115,7 @@ class AttemptBoundTest {
                             }
                         }.build()
                 pipeline.send(sampleReq, attemptTimeout(Duration.ofSeconds(1))).use {
-                    assertEquals(1, answering.callCount, "$slots, pipeline=$isPipeline")
+                    assertEquals(1, answering.requestCount, "$slots, pipeline=$isPipeline")
                     assertEquals(0, fallbackAborts.get(), "$slots, pipeline=$isPipeline")
                 }
             }
@@ -126,7 +126,7 @@ class AttemptBoundTest {
      * Holds the first attempt at its authenticator's stage while the attempt deadline of 1 s passes. A
      * transport's stage cannot: an interceptor's thread runs the exchange itself, bounded by the transport.
      */
-    private fun authExpiringFirst(clock: FixedClock): Auth {
+    private fun authExpiringFirst(clock: ManualClock): Auth {
         val attempts = AtomicInteger()
         return TestExecutors.authAwaiting { request ->
             if (attempts.incrementAndGet() == 1) {
@@ -140,10 +140,10 @@ class AttemptBoundTest {
 
     @Test
     fun `an abort hook an expired attempt registers during the wait before the next one runs at once`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val transport =
-            FakeHttpTransport(asyncMode = true)
+            FakeHttpTransport(nonBlocking = true)
                 .enqueueHandler { _, _ -> CompletableFuture() }
                 .enqueueHandler { req, _ -> CompletableFuture.completedFuture(TestExecutors.okResponse(req)) }
         val pipeline = HttpPipeline.builder(transport).clock(clock).scheduler(scheduler).executor(DIRECT).build()
@@ -152,7 +152,7 @@ class AttemptBoundTest {
         val sent = pipeline.sendAsync(sampleReq, options)
         clock.advance(Duration.ofSeconds(1))
         scheduler.runDue()
-        assertEquals(1, transport.callCount, "the call must be waiting to retry")
+        assertEquals(1, transport.requestCount, "the call must be waiting to retry")
         val lateAborts = AtomicInteger()
         transport.calls[0].onAbort { lateAborts.incrementAndGet() }
         assertEquals(1, lateAborts.get())
@@ -166,9 +166,9 @@ class AttemptBoundTest {
     fun `an abort hook the last expired attempt registers after the call failed runs at once`() {
         for (slots in Slots.values()) {
             for (maxRetries in 0..1) {
-                val clock = FixedClock()
+                val clock = ManualClock()
                 val scheduler = ManualScheduler(clock)
-                val transport = FakeHttpTransport(asyncMode = true)
+                val transport = FakeHttpTransport(nonBlocking = true)
                 repeat(2) { transport.enqueueHandler { _, _ -> CompletableFuture() } }
                 val pipeline =
                     slots.builder(transport).clock(clock).scheduler(scheduler).executor(DIRECT).build()
@@ -207,7 +207,7 @@ class AttemptBoundTest {
             val aborts = AtomicInteger()
             val inTransport = CountDownLatch(1)
             val transport =
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                FakeHttpTransport(nonBlocking = true).enqueueHandler { _, _ ->
                     CompletableFuture<Response>().also { inTransport.countDown() }
                 }
             val pool = Executors.newSingleThreadExecutor()
@@ -237,7 +237,7 @@ class AttemptBoundTest {
                 val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
                 val pipeline =
                     slots.builder(transport)
-                        .clock(FixedClock())
+                        .clock(ManualClock())
                         .defaults(attemptTimeout(Duration.ofMillis(100)))
                         .intercept(Position.CALL) { req, chain ->
                             chain.call.sleep(Duration.ofMillis(300))
@@ -246,7 +246,7 @@ class AttemptBoundTest {
 
                 val response = send(pipeline, sampleReq)
                 assertEquals(Status.OK, response.status, "$slots, $driver")
-                assertEquals(1, transport.callCount, "$slots, $driver")
+                assertEquals(1, transport.requestCount, "$slots, $driver")
                 response.close()
             }
         }
@@ -260,7 +260,7 @@ class AttemptBoundTest {
                 val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, body) }
                 val pipeline =
                     slots.builder(transport)
-                        .clock(FixedClock())
+                        .clock(ManualClock())
                         .defaults(attemptTimeout(Duration.ofMillis(100)))
                         .onResponse(Position.ATTEMPT) { response, call ->
                             call.sleep(Duration.ofMillis(300))
@@ -278,18 +278,18 @@ class AttemptBoundTest {
     fun `each redirect hop gets an attempt deadline of its own when no Retry is installed`() {
         TestExecutors.forEachDriver { send, driver ->
             val remaining = ArrayList<Duration?>()
-            val clock = FixedClock()
+            val clock = ManualClock()
             val transport =
                 FakeHttpTransport()
                     .enqueueSync { req, call ->
-                        remaining.add(call.remaining())
+                        remaining.add(call.remainingTime())
                         clock.advance(Duration.ofMillis(80))
                         TestExecutors.okResponse(req).newBuilder()
                             .status(Status.FOUND)
                             .addHeader("Location", "https://api.example/next")
                             .build()
                     }.enqueueSync { req, call ->
-                        remaining.add(call.remaining())
+                        remaining.add(call.remainingTime())
                         TestExecutors.okResponse(req)
                     }
             val pipeline =

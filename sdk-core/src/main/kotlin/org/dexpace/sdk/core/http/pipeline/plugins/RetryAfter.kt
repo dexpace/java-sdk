@@ -152,7 +152,7 @@ internal object RetryAfter {
             return null
         }
         val parsed =
-            when (name.caseInsensitiveName) {
+            when (name.canonicalName) {
                 KEY_RETRY_AFTER -> parseNumericSeconds(trimmed) ?: parseHttpDate(trimmed, nowProvider)
                 KEY_X_RATELIMIT_RESET -> parseUnixEpochWithJitter(trimmed, nowProvider)
                 else -> parseMillis(trimmed)

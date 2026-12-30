@@ -37,15 +37,15 @@ class ServerSentEventTest {
     @Test
     fun `equals and hashCode honour all five fields including data`() {
         val a =
-            ServerSentEvent(id = "1", event = "msg", data = listOf("x"), comment = "c", retry = Duration.ofMillis(5))
+            ServerSentEvent(id = "1", type = "msg", data = listOf("x"), comment = "c", retry = Duration.ofMillis(5))
         val b =
-            ServerSentEvent(id = "1", event = "msg", data = listOf("x"), comment = "c", retry = Duration.ofMillis(5))
+            ServerSentEvent(id = "1", type = "msg", data = listOf("x"), comment = "c", retry = Duration.ofMillis(5))
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
 
         // Differing data must break equality (proves data participates in value semantics).
         val differentData =
-            ServerSentEvent(id = "1", event = "msg", data = listOf("y"), comment = "c", retry = Duration.ofMillis(5))
+            ServerSentEvent(id = "1", type = "msg", data = listOf("y"), comment = "c", retry = Duration.ofMillis(5))
         assertNotEquals(a, differentData)
     }
 
@@ -53,9 +53,9 @@ class ServerSentEventTest {
     @Suppress("EqualsNullCall")
     fun `equals distinguishes each field`() {
         val base =
-            ServerSentEvent(id = "1", event = "e", data = listOf("d"), comment = "c", retry = Duration.ofMillis(1))
+            ServerSentEvent(id = "1", type = "e", data = listOf("d"), comment = "c", retry = Duration.ofMillis(1))
         assertNotEquals(base, base.copy(id = "2"))
-        assertNotEquals(base, base.copy(event = "other"))
+        assertNotEquals(base, base.copy(type = "other"))
         assertNotEquals(base, base.copy(data = listOf("other")))
         assertNotEquals(base, base.copy(comment = "other"))
         assertNotEquals(base, base.copy(retry = Duration.ofMillis(2)))
@@ -71,7 +71,7 @@ class ServerSentEventTest {
         val event =
             ServerSentEvent(
                 id = "1",
-                event = "msg",
+                type = "msg",
                 data = listOf("a", "b"),
                 comment = "c",
                 retry = Duration.ofMillis(7),
@@ -89,7 +89,7 @@ class ServerSentEventTest {
         val event =
             ServerSentEvent(
                 id = "1",
-                event = "msg",
+                type = "msg",
                 data = listOf("a"),
                 comment = "c",
                 retry = Duration.ofMillis(3),
@@ -99,21 +99,21 @@ class ServerSentEventTest {
 
     @Test
     fun `copy replaces a single field and leaves the rest intact`() {
-        val event = ServerSentEvent(id = "1", event = "msg", data = listOf("a"))
+        val event = ServerSentEvent(id = "1", type = "msg", data = listOf("a"))
         val updated = event.copy(id = "2")
         assertEquals("2", updated.id)
-        assertEquals("msg", updated.event)
+        assertEquals("msg", updated.type)
         assertEquals(listOf("a"), updated.data)
     }
 
     @Test
     fun `toString lists every field`() {
         val event =
-            ServerSentEvent(id = "1", event = "msg", data = listOf("a"), comment = "c", retry = Duration.ofMillis(2))
+            ServerSentEvent(id = "1", type = "msg", data = listOf("a"), comment = "c", retry = Duration.ofMillis(2))
         val rendered = event.toString()
         assertTrue(rendered.startsWith("ServerSentEvent("))
         assertTrue(rendered.contains("id=1"))
-        assertTrue(rendered.contains("event=msg"))
+        assertTrue(rendered.contains("type=msg"))
         assertTrue(rendered.contains("data=[a]"))
         assertTrue(rendered.contains("comment=c"))
         assertTrue(rendered.contains("retry="))

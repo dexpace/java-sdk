@@ -32,7 +32,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -73,12 +73,12 @@ class OkHttpTransportContractTest : HttpTransportContract() {
         return builder.build()
     }
 
-    override fun byoTransport(): HttpTransport = OkHttpTransport.create(OkHttpClient())
+    override fun unmanagedClientTransport(): HttpTransport = OkHttpTransport.create(OkHttpClient())
 
     override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport =
         OkHttpTransport.builder().proxy(proxy).build()
 
-    override fun deliveriesOnDroppedConnection(method: Method): Int = 1
+    override fun expectedRequestsOnDroppedConnection(method: Method): Int = 1
 
     override fun expectedRejectedProbeUrls(port: Int): Set<String> =
         setOf(
@@ -98,7 +98,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
     fun watchdogFiredAfterExecuteReturnClosesResponseAndFailsAttempt() {
         val body = CloseCountingResponseBody("late".toByteArray())
         val failure =
-            catchFailure {
+            expectFailure {
                 OkHttpTransport.ensureNotTimedOutAfterHeaders(body, timedOut = true, call = Call.NONE)
             }
         assertEquals(1, body.closeCount, "response must be closed once when watchdog fired after execute returned")
@@ -127,7 +127,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             OkHttpTransport.create(byo).use { transport ->
                 val req = Request.builder().method(Method.GET).url(server.url("/connect-int").toUrl()).build()
                 try {
-                    val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+                    val failure = expectFailure { transport.execute(req, Call.NONE).close() }
                     assertInstanceOf(
                         InterruptedIOException::class.java,
                         failure,
@@ -199,7 +199,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 val beforeDrop = server.requestCount
                 server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
                 server.enqueue(MockResponse.Builder().code(200).body("should-not-retry").build())
-                val failure = catchFailure { transport.execute(getRequest("/byo-drop"), Call.NONE).close() }
+                val failure = expectFailure { transport.execute(getRequest("/byo-drop"), Call.NONE).close() }
                 assertInstanceOf(NetworkException::class.java, failure)
                 assertEquals(1, server.requestCount - beforeDrop, "BYO client must not retry dropped connection")
             }
@@ -259,15 +259,15 @@ class OkHttpTransportContractTest : HttpTransportContract() {
         OkHttpTransport.create(impatient).use { transport ->
             ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { silent ->
                 val slow = Request.get("http://127.0.0.1:${silent.localPort}/")
-                assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(slow, Call.NONE) })
+                assertInstanceOf(NetworkException::class.java, expectFailure { transport.execute(slow, Call.NONE) })
                 // The transport cancels the OkHttp call at the call's deadline, which closes its socket.
                 val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
                 val pipeline = HttpPipeline.builder(OkHttpTransport.create(byo)).build()
-                assertInstanceOf(DeadlineExceededException::class.java, catchFailure { pipeline.send(slow, options) })
+                assertInstanceOf(DeadlineExceededException::class.java, expectFailure { pipeline.send(slow, options) })
             }
             val closedPort = ServerSocket(0).use { it.localPort }
             val refused = Request.get("http://127.0.0.1:$closedPort/")
-            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(refused, Call.NONE) })
+            assertInstanceOf(NetworkException::class.java, expectFailure { transport.execute(refused, Call.NONE) })
             assertEquals(1, byo.connectionPool.idleConnectionCount())
         }
     }
@@ -310,7 +310,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             OkHttpTransport.create(byo).use { transport ->
                 for (body in listOf(failing, closing)) {
                     val upload = Request.post(h2.url("/upload").toString(), body)
-                    val failure = catchFailure { transport.execute(upload, Call.NONE).close() }
+                    val failure = expectFailure { transport.execute(upload, Call.NONE).close() }
                     assertEquals("producer failed", failure.message)
                 }
                 transport.execute(Request.get(h2.url("/next").toString()), Call.NONE).close()
@@ -343,7 +343,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                     .build()
             managedTransportWithProxy(proxyOptions).use { transport ->
                 val req = Request.builder().method(Method.GET).url(URL("https://origin.invalid/secret")).build()
-                val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+                val failure = expectFailure { transport.execute(req, Call.NONE).close() }
                 assertInstanceOf(NetworkException::class.java, failure)
                 assertTrue((failure as NetworkException).isRetryable)
             }

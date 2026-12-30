@@ -31,13 +31,13 @@ public class BasicChallengeHandler(username: String, password: String) : Challen
     // isNotBlank follows RFC 7616. basicCredential refuses an empty username and one holding ':'.
     private val authHeaderValue = basicCredential("username", username, password)
 
-    override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean =
+    override fun canHandle(challenges: List<AuthChallenge>): Boolean =
         challenges.any { it.scheme.equals("Basic", ignoreCase = true) }
 
     override fun handleChallenges(
         method: Method,
         uri: URI,
-        challenges: List<AuthenticateChallenge>,
+        challenges: List<AuthChallenge>,
         isProxy: Boolean,
     ): AuthorizationHeader? {
         if (!canHandle(challenges)) return null

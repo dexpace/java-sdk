@@ -186,9 +186,9 @@ public abstract class RequestBody {
         public fun create(
             file: Path,
             mediaType: MediaType? = null,
-            position: Long = 0,
-            count: Long = -1,
-        ): RequestBody = FileRequestBody(file, mediaType, position, count)
+            offset: Long = 0,
+            length: Long = -1,
+        ): RequestBody = FileRequestBody(file, mediaType, offset, length)
 
         /**
          * Creates a replayable request body by serializing [value] via [serde].

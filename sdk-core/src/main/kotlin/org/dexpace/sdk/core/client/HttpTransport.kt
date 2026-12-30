@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlSyntax
 import java.io.IOException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -27,9 +27,9 @@ import java.util.concurrent.CompletionStage
  *
  * ## Timeouts and cancellation
  * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by
- * `call.remaining()`, register an abort action via `call.onAbort` where the native client supports
+ * `call.remainingTime()`, register an abort action via `call.onAbort` where the native client supports
  * cancellation, and classify native failures through [TransportFailures.classify] and
- * [TransportFailures.interrupted].
+ * [TransportFailures.classifyInterrupted].
  *
  * ## Non-blocking execution
  * Override [executeAsync] ONLY when the transport starts the exchange without blocking the
@@ -107,7 +107,7 @@ public fun interface HttpTransport : AutoCloseable {
      * `path-abempty`), or an authority containing `'?'`, `'#'`, `'/'`, or `'\\'` — which every
      * transport refuses (TRANSPORT-38).
      */
-    public fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
+    public fun canSend(url: URL): Boolean = !UrlSyntax.hasMalformedAuthorityOrPath(url)
 
     /** Releases transport-owned resources. Default implementation is a no-op. */
     override fun close() {

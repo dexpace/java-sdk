@@ -47,13 +47,13 @@ internal object BodyPreviewFormat {
         if (declared != null && encodesAsciiWithNul(declared)) {
             return String(bytes, declared)
         }
-        if (!isProbablyText(bytes)) {
+        if (!isLikelyText(bytes)) {
             return "[binary ${bytes.size} bytes captured]"
         }
         return String(bytes, declared ?: defaultCharset)
     }
 
-    internal fun isProbablyText(bytes: ByteArray): Boolean {
+    internal fun isLikelyText(bytes: ByteArray): Boolean {
         if (bytes.isEmpty()) {
             return true
         }

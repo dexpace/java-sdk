@@ -108,7 +108,7 @@ internal object TestExecutors {
      */
     fun authAwaiting(stage: (Request) -> CompletionStage<Request>): Auth =
         Auth.builder()
-            .authenticator(
+            .addAuthenticator(
                 object : Authenticator {
                     override val scheme: String = "staged"
 

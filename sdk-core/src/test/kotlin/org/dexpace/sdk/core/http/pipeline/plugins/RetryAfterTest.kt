@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -45,7 +45,7 @@ class RetryAfterTest {
         name: HttpHeaderName,
         value: String,
         instant: Instant = now,
-    ): Duration? = RetryAfter.parse(Headers.Builder().set(name, value).build(), listOf(name), FixedClock(instant))
+    ): Duration? = RetryAfter.parse(Headers.Builder().set(name, value).build(), listOf(name), ManualClock(instant))
 
     private fun formatImfDate(instant: Instant): String =
         DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.ofInstant(instant, ZoneOffset.UTC))
@@ -148,7 +148,7 @@ class RetryAfterTest {
 
     @Test
     fun `RFC 850 Retry-After applies RFC 9110 50-year rule`() {
-        val clock = FixedClock(Instant.parse("2026-12-16T00:00:00Z"))
+        val clock = ManualClock(Instant.parse("2026-12-16T00:00:00Z"))
         val ref = clock.now()
 
         // Classic RFC 9110 example: Sunday, 06-Nov-94 08:49:37 GMT -> 1994 (past -> ZERO, NOT 2094!)
@@ -261,7 +261,7 @@ class RetryAfterTest {
         assertNull(parseValue(HttpHeaderName.RETRY_AFTER_MS, "soon", now))
 
         // Unknown header falls back to ms
-        val custom = HttpHeaderName.fromString("X-Custom-Retry-After-Ms")
+        val custom = HttpHeaderName.of("X-Custom-Retry-After-Ms")
         assertEquals(Duration.ofMillis(640), parseValue(custom, "640", now))
 
         // Oversized millisecond hints clamp cleanly to 365 days (never overflow toNanos())
@@ -280,7 +280,7 @@ class RetryAfterTest {
 
     @Test
     fun `X-RateLimit-Reset parses epoch jittered to 100-120 percent, past to zero, negative and malformed to null`() {
-        val header = HttpHeaderName.fromString("X-RateLimit-Reset")
+        val header = HttpHeaderName.of("X-RateLimit-Reset")
         val resetAt = now.plusSeconds(10).epochSecond
         val baseNanos = Duration.ofSeconds(10).toNanos()
         val upperNanos = (baseNanos.toDouble() * 1.2).toLong()
@@ -300,7 +300,7 @@ class RetryAfterTest {
 
     @Test
     fun `X-RateLimit-Reset far-future and Long MAX_VALUE over 2 clamp strictly to 365 days at the single exit`() {
-        val header = HttpHeaderName.fromString("X-RateLimit-Reset")
+        val header = HttpHeaderName.of("X-RateLimit-Reset")
         val extremeInputs =
             listOf(
                 now.plus(Duration.ofDays(400)).epochSecond.toString(),
@@ -327,7 +327,7 @@ class RetryAfterTest {
     @Test
     fun `parse walks configured header list in order, falls through malformed values, and ignores unlisted headers`() {
         val defaultHeaders = Retry.defaultRetryAfterHeaders
-        val rateLimitReset = HttpHeaderName.fromString("X-RateLimit-Reset")
+        val rateLimitReset = HttpHeaderName.of("X-RateLimit-Reset")
         val futureEpoch = now.plusSeconds(60).epochSecond.toString()
 
         // First parseable header wins
@@ -336,7 +336,7 @@ class RetryAfterTest {
             RetryAfter.parse(
                 headers("Retry-After" to "4", "retry-after-ms" to "9999"),
                 defaultHeaders,
-                FixedClock(now),
+                ManualClock(now),
             ),
         )
         // Malformed earlier header falls through to next header
@@ -345,14 +345,14 @@ class RetryAfterTest {
             RetryAfter.parse(
                 headers("Retry-After" to "bad", "retry-after-ms" to "bad", "x-ms-retry-after-ms" to "1750"),
                 defaultHeaders,
-                FixedClock(now),
+                ManualClock(now),
             ),
         )
         // X-RateLimit-Reset is ignored under the default header list
-        assertNull(RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), defaultHeaders, FixedClock(now)))
+        assertNull(RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), defaultHeaders, ManualClock(now)))
         // X-RateLimit-Reset IS parsed when caller lists it
         val withRateLimit = defaultHeaders + rateLimitReset
-        val parsed = RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), withRateLimit, FixedClock(now))
+        val parsed = RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), withRateLimit, ManualClock(now))
         assertNotNull(parsed)
         assertTrue(parsed >= Duration.ofSeconds(60))
 
@@ -360,35 +360,35 @@ class RetryAfterTest {
         val reversed = listOf(HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.RETRY_AFTER)
         assertEquals(
             Duration.ofMillis(200),
-            RetryAfter.parse(headers("Retry-After" to "10", "retry-after-ms" to "200"), reversed, FixedClock(now)),
+            RetryAfter.parse(headers("Retry-After" to "10", "retry-after-ms" to "200"), reversed, ManualClock(now)),
         )
         // Empty headers returns null
-        assertNull(RetryAfter.parse(Headers.builder().build(), defaultHeaders, FixedClock(now)))
+        assertNull(RetryAfter.parse(Headers.builder().build(), defaultHeaders, ManualClock(now)))
     }
 
     @Test
     fun `parse with Clock defers clock reads to HTTP-date and X-RateLimit-Reset only`() {
         val defaultHeaders = Retry.defaultRetryAfterHeaders
 
-        val absentClock = FixedClock(now)
+        val absentClock = ManualClock(now)
         assertNull(RetryAfter.parse(headers("Content-Type" to "application/json"), defaultHeaders, absentClock))
         assertEquals(0L, absentClock.readCount, "Clock must not be read when no pacing header is present")
 
-        val numericClock = FixedClock(now)
+        val numericClock = ManualClock(now)
         assertEquals(
             Duration.ofSeconds(5),
             RetryAfter.parse(headers("Retry-After" to "5"), defaultHeaders, numericClock),
         )
         assertEquals(0L, numericClock.readCount, "Clock must not be read for numeric Retry-After")
 
-        val msClock = FixedClock(now)
+        val msClock = ManualClock(now)
         assertEquals(
             Duration.ofMillis(1500),
             RetryAfter.parse(headers("retry-after-ms" to "1500"), defaultHeaders, msClock),
         )
         assertEquals(0L, msClock.readCount, "Clock must not be read for retry-after-ms")
 
-        val dateClock = FixedClock(now)
+        val dateClock = ManualClock(now)
         assertEquals(
             Duration.ofSeconds(30),
             RetryAfter.parse(headers("Retry-After" to formatImfDate(now.plusSeconds(30))), defaultHeaders, dateClock),
@@ -410,7 +410,7 @@ class RetryAfterTest {
             object : Clock {
                 override fun now(): Instant = error("clock-now-boom")
 
-                override fun monotonic(): Long = 0L
+                override fun nanoTime(): Long = 0L
 
                 override fun sleep(duration: Duration) {}
             }

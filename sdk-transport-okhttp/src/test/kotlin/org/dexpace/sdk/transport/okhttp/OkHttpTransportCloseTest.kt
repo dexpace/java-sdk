@@ -9,7 +9,7 @@ package org.dexpace.sdk.transport.okhttp
 
 import okhttp3.OkHttpClient
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

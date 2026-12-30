@@ -8,20 +8,19 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
-import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSpan
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import reactor.core.scheduler.NonBlocking
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -75,7 +74,7 @@ class AsyncCallSpanTest {
         val inner = tracedBuilder().build()
         val outer =
             HttpPipeline.builder(inner.asTransport())
-                .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                .install(Tracing.create(tracer))
                 .defaults(RequestOptions.builder().operationName("outer").build())
                 .build()
         sendAsyncInCallerSpan(outer, pool).get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
@@ -93,12 +92,12 @@ class AsyncCallSpanTest {
         future.cancel(false)
         executor.runQueued()
         assertCallSpanEndedOnce(InterruptedIOException::class.java)
-        assertEquals(0, transport.callCount)
+        assertEquals(0, transport.requestCount)
     }
 
     @Test
     fun `a call whose timeout passes in its executor's queue ends its span when the executor reaches it`() {
-        val clock = FixedClock()
+        val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val executor = BusyExecutor()
         val pipeline =
@@ -145,7 +144,12 @@ class AsyncCallSpanTest {
 
     @Test
     fun `a call whose context cannot be restored ends its span`() {
-        val pipeline = tracedBuilder().propagate { Restorer { throw UnsupportedOperationException("restore") } }.build()
+        val pipeline =
+            tracedBuilder()
+                .addContextPropagator {
+                    ContextSnapshot { throw UnsupportedOperationException("restore") }
+                }
+                .build()
         val future = sendAsyncInCallerSpan(pipeline, pool)
         assertFailsWith<ExecutionException> { future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
         assertCallSpanEndedOnce(UnsupportedOperationException::class.java)
@@ -175,7 +179,7 @@ class AsyncCallSpanTest {
 
     private fun tracedBuilder(): HttpPipeline.Builder =
         HttpPipeline.builder(transport)
-            .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+            .install(Tracing.create(tracer))
 
     private fun sendAsyncInCallerSpan(
         pipeline: HttpPipeline,
@@ -191,7 +195,7 @@ class AsyncCallSpanTest {
         assertEquals(1, span.endCount, "how often the call span ended")
         assertEquals(errorType?.name, span.errorType)
         if (errorType == null) {
-            assertNull(span.endedThrowable)
+            assertNull(span.endError)
         }
     }
 

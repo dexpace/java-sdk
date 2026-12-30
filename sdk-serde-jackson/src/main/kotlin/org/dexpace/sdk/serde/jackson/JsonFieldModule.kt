@@ -33,7 +33,11 @@ import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
 import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import com.fasterxml.jackson.databind.util.TokenBuffer
 import org.dexpace.sdk.core.serde.JsonField
-import org.dexpace.sdk.core.serde.RawJson
+import org.dexpace.sdk.core.serde.JsonValue
+import org.dexpace.sdk.serde.jackson.internal.ANY_TYPE
+import org.dexpace.sdk.serde.jackson.internal.firstTypeArgumentOrNull
+import org.dexpace.sdk.serde.jackson.internal.isJsonField
+import org.dexpace.sdk.serde.jackson.internal.isJsonValue
 import java.io.InterruptedIOException
 import java.math.BigInteger
 import java.net.SocketTimeoutException
@@ -41,14 +45,14 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * Jackson module wiring [JsonField] and [RawJson]. [JacksonObjectMappers.defaultObjectMapper] and
- * [JacksonSerde.from] register it.
+ * Jackson module wiring [JsonField] and [JsonValue]. [JacksonObjectMappers.createDefault] and
+ * [JacksonSerde.create] register it.
  *
  * Decoding a `JsonField<T>`:
- *  - absent key → [JsonField.Missing]. A constructor/creator parameter declared non-null
- *    (`JsonField<T>`) gets Missing even with no default; one declared nullable (`JsonField<T>?`) with
+ *  - absent key → [JsonField.Absent]. A constructor/creator parameter declared non-null
+ *    (`JsonField<T>`) gets Absent even with no default; one declared nullable (`JsonField<T>?`) with
  *    no default gets `null`, which writes back as `null`. A setter- or field-bound property keeps its
- *    declared default, so default it to Missing.
+ *    declared default, so default it to Absent.
  *  - `null` → [JsonField.Null].
  *  - any other value is copied into a Jackson [TokenBuffer] and `T` is bound from that copy, the way
  *    Jackson binds a value it buffers itself (e.g. members ahead of a trailing polymorphic type id). The
@@ -73,25 +77,25 @@ import java.util.IdentityHashMap
  * itself (e.g. a malformed `@JsonFormat` pattern on a polymorphic subtype, whose deserializer Jackson
  * resolves when it first reads that type id) arrives as an ordinary exception and so yields Raw.
  *
- * Encoding: Missing omits the property, Null writes `null`, Known writes the value with the
+ * Encoding: Absent omits the property, Null writes `null`, Known writes the value with the
  * serializer for its declared element type (keeping polymorphic type ids and the property's
  * `@JsonFormat`), and Raw writes its tree verbatim. Where there is no property to omit (a top-level
- * value, an array element, an array-shaped bean slot, or a map value) Missing writes `null`;
- * `@JsonInclude(content = NON_EMPTY)` omits Missing map values instead.
+ * value, an array element, an array-shaped bean slot, or a map value) Absent writes `null`;
+ * `@JsonInclude(content = NON_EMPTY)` omits Absent map values instead.
  *
  * Polymorphic type ids come from the element type (`@JsonTypeInfo` on the class or its supertype).
- * `@JsonTypeInfo` on a `JsonField` or `RawJson` property itself, or default typing that reaches one, is
+ * `@JsonTypeInfo` on a `JsonField` or `JsonValue` property itself, or default typing that reaches one, is
  * not supported: the read or write fails rather than guess where the type id belongs. Neither is
  * `@JsonUnwrapped` on a `JsonField` property (a null or scalar value has no members to flatten): the read
  * or write fails with an [InvalidDefinitionException] rather than silently write the value nested and read
- * a flattened document as Missing.
+ * a flattened document as Absent.
  *
- * [RawJson] is a first-class type as well: `RawJson` (or subtype) properties, `Map<String, RawJson>`,
- * and a `@JsonAnySetter` taking `(String, RawJson)` decode every number's exact literal text from the
+ * [JsonValue] is a first-class type as well: `JsonValue` (or subtype) properties, `Map<String, JsonValue>`,
+ * and a `@JsonAnySetter` taking `(String, JsonValue)` decode every number's exact literal text from the
  * parser they read, so a model can capture and re-emit unknown members without Jackson types. A JSON
- * `null` decodes to [RawJson.Null] when the target admits it (a subtype target such as `RawJson.Obj`
+ * `null` decodes to [JsonValue.JsonNull] when the target admits it (a subtype target such as `JsonValue.JsonObject`
  * gets no value); an absent creator parameter decodes to `null`. A `byte[]` reached through
- * `convertValue` becomes its Base64 [RawJson.Str], as it would on the wire.
+ * `convertValue` becomes its Base64 [JsonValue.JsonString], as it would on the wire.
  */
 public class JsonFieldModule :
     // Named (and so identified for duplicate-registration checks) by the fully qualified class name, so
@@ -103,12 +107,12 @@ public class JsonFieldModule :
         context.addSerializers(JsonFieldSerializers())
         context.addBeanDeserializerModifier(UnwrappedRejectingModifier(JsonField::class.java))
         context.addBeanSerializerModifier(
-            OmittingSerializerModifier(JsonField::class.java, JsonField.Missing::class.java),
+            OmittingSerializerModifier(JsonField::class.java, JsonField.Absent::class.java),
         )
     }
 }
 
-/** Resolves the [JsonField] and [RawJson] deserializers from the full (parameterised) [JavaType]. */
+/** Resolves the [JsonField] and [JsonValue] deserializers from the full (parameterised) [JavaType]. */
 private class JsonFieldDeserializers : Deserializers.Base() {
     override fun findBeanDeserializer(
         type: JavaType,
@@ -117,7 +121,7 @@ private class JsonFieldDeserializers : Deserializers.Base() {
     ): JsonDeserializer<*>? =
         when {
             type.isJsonField() -> JsonFieldDeserializer(type)
-            type.isRawJson() -> RawJsonDeserializer(type.rawClass)
+            type.isJsonValue() -> JsonValueDeserializer(type.rawClass)
             else -> null
         }
 }
@@ -132,7 +136,7 @@ private class JsonFieldDeserializer(
     private val valueTypeDeserializer: TypeDeserializer? = null,
 ) : StdDeserializer<JsonField<*>>(fieldType), ContextualDeserializer {
     /** The declared `T`; `Object` when the field is raw or star-projected. */
-    private val elementType: JavaType = fieldType.firstContainedOrNull() ?: ANY_TYPE
+    private val elementType: JavaType = fieldType.firstTypeArgumentOrNull() ?: ANY_TYPE
 
     override fun createContextual(
         ctxt: DeserializationContext,
@@ -155,7 +159,7 @@ private class JsonFieldDeserializer(
         ctxt: DeserializationContext,
     ): JsonField<*> {
         if (p.hasToken(JsonToken.VALUE_NULL)) return JsonField.Null
-        if (elementType.isJavaLangObject) return JsonField.Raw(RawJsonCodec.read(p, ctxt))
+        if (elementType.isJavaLangObject) return JsonField.Raw(JsonValueCodec.read(p, ctxt))
         // Resolved in createContextual unless a caller took this deserializer uncontextualised
         // (findNonContextualValueDeserializer); either way outside the bind attempt.
         val deserializer = valueDeserializer ?: ctxt.findRootValueDeserializer(elementType)
@@ -165,7 +169,7 @@ private class JsonFieldDeserializer(
         return if (bound != null && !overflowed(bound, buffer)) {
             JsonField.Known(bound)
         } else {
-            JsonField.Raw(buffer.asParserOnFirstToken().use { RawJsonCodec.read(it, ctxt) })
+            JsonField.Raw(buffer.asParserOnFirstToken().use { JsonValueCodec.read(it, ctxt) })
         }
     }
 
@@ -255,20 +259,20 @@ private class JsonFieldDeserializer(
     override fun getNullValue(ctxt: DeserializationContext): JsonField<*> = JsonField.Null
 
     /** A creator parameter whose key is absent; without this Jackson would fall back to [getNullValue]. */
-    override fun getAbsentValue(ctxt: DeserializationContext): Any = JsonField.Missing
+    override fun getAbsentValue(ctxt: DeserializationContext): Any = JsonField.Absent
 
-    override fun getEmptyValue(ctxt: DeserializationContext): Any = JsonField.Missing
+    override fun getEmptyValue(ctxt: DeserializationContext): Any = JsonField.Absent
 }
 
-/** Decodes a [RawJson] (or a subtype such as [RawJson.Obj]) with exact number text. */
-private class RawJsonDeserializer(
+/** Decodes a [JsonValue] (or a subtype such as [JsonValue.JsonObject]) with exact number text. */
+private class JsonValueDeserializer(
     target: Class<*>,
-) : StdDeserializer<RawJson>(target) {
+) : StdDeserializer<JsonValue>(target) {
     override fun deserialize(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): RawJson {
-        val json = RawJsonCodec.read(p, ctxt)
+    ): JsonValue {
+        val json = JsonValueCodec.read(p, ctxt)
         return if (handledType().isInstance(json)) {
             json
         } else {
@@ -281,15 +285,15 @@ private class RawJsonDeserializer(
         }
     }
 
-    /** JSON `null` is [RawJson.Null] when the target admits it, otherwise no value. */
-    override fun getNullValue(ctxt: DeserializationContext): RawJson? =
-        RawJson.Null.takeIf { handledType().isInstance(it) }
+    /** JSON `null` is [JsonValue.JsonNull] when the target admits it, otherwise no value. */
+    override fun getNullValue(ctxt: DeserializationContext): JsonValue? =
+        JsonValue.JsonNull.takeIf { handledType().isInstance(it) }
 
     /** An absent creator parameter has no value, keeping it distinct from an explicit JSON `null`. */
     override fun getAbsentValue(ctxt: DeserializationContext): Any? = null
 }
 
-/** Resolves the [JsonField] and [RawJson] serializers. */
+/** Resolves the [JsonField] and [JsonValue] serializers. */
 private class JsonFieldSerializers : Serializers.Base() {
     override fun findSerializer(
         config: SerializationConfig,
@@ -297,8 +301,8 @@ private class JsonFieldSerializers : Serializers.Base() {
         beanDesc: BeanDescription,
     ): JsonSerializer<*>? =
         when {
-            type.isJsonField() -> JsonFieldSerializer(type.firstContainedOrNull())
-            type.isRawJson() -> RawJsonSerializer()
+            type.isJsonField() -> JsonFieldSerializer(type.firstTypeArgumentOrNull())
+            type.isJsonValue() -> JsonValueSerializer()
             else -> null
         }
 }
@@ -331,20 +335,20 @@ private class JsonFieldSerializer(
         provider: SerializerProvider,
     ) {
         when (value) {
-            // A bean property never reaches here for Missing (OmittingPropertyWriter omits it); a
+            // A bean property never reaches here for Absent (OmittingPropertyWriter omits it); a
             // top-level value, collection element, or map value has no property to omit, so it
             // degrades to null (a map with content inclusion NON_EMPTY skips it through isEmpty).
-            JsonField.Missing, JsonField.Null -> gen.writeNull()
+            JsonField.Absent, JsonField.Null -> gen.writeNull()
             is JsonField.Known<*> -> writeKnown(value.value, gen, provider)
-            is JsonField.Raw -> RawJsonCodec.write(value.json, gen)
+            is JsonField.Raw -> JsonValueCodec.write(value.json, gen)
         }
     }
 
-    /** Missing is "empty", so `@JsonInclude(NON_EMPTY)` omits it even outside a bean property. */
+    /** Absent is "empty", so `@JsonInclude(NON_EMPTY)` omits it even outside a bean property. */
     override fun isEmpty(
         provider: SerializerProvider?,
         value: JsonField<*>?,
-    ): Boolean = value == null || value is JsonField.Missing
+    ): Boolean = value == null || value is JsonField.Absent
 
     private fun writeKnown(
         value: Any,
@@ -381,24 +385,24 @@ private class JsonFieldSerializer(
     }
 }
 
-/** Encodes a [RawJson] tree verbatim. */
-private class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
+/** Encodes a [JsonValue] tree verbatim. */
+private class JsonValueSerializer : StdSerializer<JsonValue>(JsonValue::class.java) {
     override fun serialize(
-        value: RawJson,
+        value: JsonValue,
         gen: JsonGenerator,
         provider: SerializerProvider,
     ) {
-        RawJsonCodec.write(value, gen)
+        JsonValueCodec.write(value, gen)
     }
 }
 
-/** Streams [RawJson] to and from Jackson tokens, keeping every number's literal text. */
-private object RawJsonCodec {
+/** Streams [JsonValue] to and from Jackson tokens, keeping every number's literal text. */
+private object JsonValueCodec {
     /** Reads the value at the parser's current token. Leaves [p] on the value's last token. */
     fun read(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): RawJson =
+    ): JsonValue =
         when (val first = p.currentToken()) {
             JsonToken.START_OBJECT, JsonToken.START_ARRAY, JsonToken.FIELD_NAME, JsonToken.END_OBJECT ->
                 readContainer(p, ctxt, first)
@@ -427,20 +431,20 @@ private object RawJsonCodec {
      * tree's depth is bounded by the parser's nesting limit.
      */
     fun write(
-        value: RawJson,
+        value: JsonValue,
         gen: JsonGenerator,
     ) {
         when (value) {
-            RawJson.Null -> gen.writeNull()
-            is RawJson.Bool -> gen.writeBoolean(value.value)
-            is RawJson.Str -> gen.writeString(value.value)
-            is RawJson.Num -> writeNumber(value.literal, gen)
-            is RawJson.Arr -> {
+            JsonValue.JsonNull -> gen.writeNull()
+            is JsonValue.JsonBoolean -> gen.writeBoolean(value.value)
+            is JsonValue.JsonString -> gen.writeString(value.value)
+            is JsonValue.JsonNumber -> writeNumber(value.literal, gen)
+            is JsonValue.JsonArray -> {
                 gen.writeStartArray()
                 value.elements.forEach { write(it, gen) }
                 gen.writeEndArray()
             }
-            is RawJson.Obj -> {
+            is JsonValue.JsonObject -> {
                 gen.writeStartObject()
                 value.members.forEach { (name, member) ->
                     gen.writeFieldName(name)
@@ -468,13 +472,13 @@ private object RawJsonCodec {
 
     /**
      * Assembles an object or array iteratively, so deep nesting cannot overflow the stack while
-     * reading. ([write] and [RawJson]'s own `toString`/`equals`/`hashCode` recurse.)
+     * reading. ([write] and [JsonValue]'s own `toString`/`equals`/`hashCode` recurse.)
      */
     private fun readContainer(
         p: JsonParser,
         ctxt: DeserializationContext,
         first: JsonToken,
-    ): RawJson {
+    ): JsonValue {
         val parents = ArrayDeque<Frame>()
         var current: Frame = if (first == JsonToken.START_ARRAY) ArrFrame() else ObjFrame()
         // On FIELD_NAME / END_OBJECT the caller already consumed START_OBJECT; start from that token.
@@ -492,7 +496,7 @@ private object RawJsonCodec {
                     current.add(done)
                 }
                 null -> return ctxt.reportInputMismatch(
-                    RawJson::class.java,
+                    JsonValue::class.java,
                     "Unexpected end of input inside a JSON value",
                 )
                 else -> current.add(readScalar(p, ctxt))
@@ -504,15 +508,20 @@ private object RawJsonCodec {
     private fun readScalar(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): RawJson =
+    ): JsonValue =
         when (p.currentToken()) {
-            JsonToken.VALUE_STRING -> RawJson.Str(p.text)
+            JsonToken.VALUE_STRING -> JsonValue.JsonString(p.text)
             JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT -> readNumber(p, ctxt)
-            JsonToken.VALUE_TRUE -> RawJson.Bool.TRUE
-            JsonToken.VALUE_FALSE -> RawJson.Bool.FALSE
-            JsonToken.VALUE_NULL -> RawJson.Null
+            JsonToken.VALUE_TRUE -> JsonValue.JsonBoolean.TRUE
+            JsonToken.VALUE_FALSE -> JsonValue.JsonBoolean.FALSE
+            JsonToken.VALUE_NULL -> JsonValue.JsonNull
             JsonToken.VALUE_EMBEDDED_OBJECT -> readEmbedded(p, ctxt)
-            else -> ctxt.reportInputMismatch(RawJson::class.java, "Cannot read a %s token as RawJson", p.currentToken())
+            else ->
+                ctxt.reportInputMismatch(
+                    JsonValue::class.java,
+                    "Cannot read a %s token as JsonValue",
+                    p.currentToken(),
+                )
         }
 
     /**
@@ -522,13 +531,13 @@ private object RawJsonCodec {
     private fun readEmbedded(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): RawJson =
+    ): JsonValue =
         when (val embedded = p.embeddedObject) {
-            is ByteArray -> RawJson.Str(ctxt.base64Variant.encode(embedded))
+            is ByteArray -> JsonValue.JsonString(ctxt.base64Variant.encode(embedded))
             else ->
                 ctxt.reportInputMismatch(
-                    RawJson::class.java,
-                    "Cannot read an embedded %s as RawJson",
+                    JsonValue::class.java,
+                    "Cannot read an embedded %s as JsonValue",
                     embedded?.javaClass?.name,
                 )
         }
@@ -536,14 +545,14 @@ private object RawJsonCodec {
     private fun readNumber(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): RawJson {
+    ): JsonValue {
         val literal = p.text
         return try {
-            RawJson.Num.of(literal)
+            JsonValue.JsonNumber.of(literal)
         } catch (_: IllegalArgumentException) {
-            // Only reachable with a lenient JsonReadFeature (NaN, leading '+' or zeros, ...): RawJson
+            // Only reachable with a lenient JsonReadFeature (NaN, leading '+' or zeros, ...): JsonValue
             // holds valid JSON only.
-            ctxt.reportInputMismatch(RawJson::class.java, "Number '%s' is not a valid JSON number literal", literal)
+            ctxt.reportInputMismatch(JsonValue::class.java, "Number '%s' is not a valid JSON number literal", literal)
         }
     }
 
@@ -551,28 +560,28 @@ private object RawJsonCodec {
     private abstract class Frame {
         var name: String = ""
 
-        abstract fun add(value: RawJson)
+        abstract fun add(value: JsonValue)
 
-        abstract fun build(): RawJson
+        abstract fun build(): JsonValue
     }
 
     private class ObjFrame : Frame() {
-        private val members = LinkedHashMap<String, RawJson>()
+        private val members = LinkedHashMap<String, JsonValue>()
 
-        override fun add(value: RawJson) {
+        override fun add(value: JsonValue) {
             members[name] = value
         }
 
-        override fun build(): RawJson = RawJson.Obj.of(members)
+        override fun build(): JsonValue = JsonValue.JsonObject.of(members)
     }
 
     private class ArrFrame : Frame() {
-        private val elements = ArrayList<RawJson>()
+        private val elements = ArrayList<JsonValue>()
 
-        override fun add(value: RawJson) {
+        override fun add(value: JsonValue) {
             elements.add(value)
         }
 
-        override fun build(): RawJson = RawJson.Arr.of(elements)
+        override fun build(): JsonValue = JsonValue.JsonArray.of(elements)
     }
 }

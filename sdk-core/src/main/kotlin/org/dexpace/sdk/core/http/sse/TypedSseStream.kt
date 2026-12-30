@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.sse
 
 /**
  * A reusable, per-endpoint adapter that turns an [SseStream] of raw [ServerSentEvent] into an
- * [AutoCloseable] [Iterable] of typed models `T`, applying a caller-supplied [SseEventMapper]
+ * [AutoCloseable] [Iterable] of typed models `T`, applying a caller-supplied [SseMapper]
  * lazily as elements are pulled.
  *
  * This is the runtime primitive a code generator would target for a streaming endpoint: given
@@ -21,7 +21,7 @@ package org.dexpace.sdk.core.http.sse
  * Lifecycle is inherited from the wrapped [SseStream]:
  *
  * - [close] propagates to the underlying stream, which closes the response/body. Idempotent.
- * - Running iteration to completion (mapper end-of-stream or a [SseEventMapper.Result.Done]
+ * - Running iteration to completion (mapper end-of-stream or a [SseMapper.Result.Done]
  *   sentinel) closes the stream automatically, so a fully consumed adapter needs no explicit
  *   `close()`.
  * - Single-pass: [iterator] may be called once (the backing [SseStream] enforces this).
@@ -31,8 +31,8 @@ package org.dexpace.sdk.core.http.sse
  * consume (`first()`, `take(n)`, `stream().findFirst()`) decodes only the events actually
  * taken, then `close()` releases the rest of the response.
  *
- * **Skip / Done.** Events the mapper returns [SseEventMapper.Result.Skip] for are dropped and
- * iteration advances to the next event. A [SseEventMapper.Result.Done] ends iteration cleanly
+ * **Skip / Done.** Events the mapper returns [SseMapper.Result.Skip] for are dropped and
+ * iteration advances to the next event. A [SseMapper.Result.Done] ends iteration cleanly
  * and closes the stream.
  *
  * **Errors.** A mapper that throws (decode failure, mapped error-envelope) propagates the
@@ -50,7 +50,7 @@ package org.dexpace.sdk.core.http.sse
  */
 public class TypedSseStream<T>(
     private val events: SseStream,
-    private val mapper: SseEventMapper<T>,
+    private val mapper: SseMapper<T>,
 ) : AutoCloseable, Iterable<T> {
     /**
      * Returns the single-pass iterator over decoded models. Delegates iteration to the wrapped
@@ -81,7 +81,7 @@ public class TypedSseStream<T>(
                 val event = raw.next()
                 val result =
                     try {
-                        mapper.map(event.event, event.data.joinToString("\n"))
+                        mapper.map(event.type, event.data.joinToString("\n"))
                     } catch (mapperError: Throwable) {
                         // A mapper failure (decode error, mapped error-envelope) releases the
                         // underlying stream before propagating, so a consumer iterating without
@@ -91,12 +91,12 @@ public class TypedSseStream<T>(
                         throw mapperError
                     }
                 when (result) {
-                    is SseEventMapper.Result.Value -> {
-                        setNext(result.model)
+                    is SseMapper.Result.Value -> {
+                        setNext(result.value)
                         return
                     }
-                    SseEventMapper.Result.Skip -> continue
-                    SseEventMapper.Result.Done -> {
+                    SseMapper.Result.Skip -> continue
+                    SseMapper.Result.Done -> {
                         // Clean end at the done-sentinel: the values before it were already
                         // delivered, so a release failure here is logged at WARN and swallowed by
                         // SseStream rather than discarding them (an explicit close()/use{} still

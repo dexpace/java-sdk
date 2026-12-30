@@ -14,7 +14,7 @@ plugins {
 // Unpublished OpenTelemetry tracer bridge (SD-102): targets Java 8 (inherited from the root
 // build) and omits `dexpace.published-module` until the BOM and OpenTelemetry support-matrix work
 // lands (#213, #457). Both `sdk-core` and `opentelemetry-api` are declared `api` because
-// `OpenTelemetryTracing.tracer(...)` exposes types from both on its signature.
+// `OpenTelemetryTracer.create(...)` exposes types from both on its signature.
 
 dependencies {
     api(project(":sdk-core"))
@@ -27,7 +27,6 @@ dependencies {
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.slf4j.api)
-    testRuntimeOnly(libs.slf4j.nop)
 }
 
 tasks.test {

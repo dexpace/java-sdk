@@ -226,7 +226,7 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   (`.claude/skills/java-sdk-designing-code/references/design-rules.md#no-declaration-without-a-production-caller`).
   #510 will hold the scopes; until it lands, check each dependency a change touches by hand.
 - **Why.** No module declares an `api(...)` dependency, so a consumer calling
-  `JacksonSerde.from(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` fails to compile
+  `JacksonSerde.create(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` fails to compile
   without declaring the library itself (#273, #457).
 - **Probe.** `./gradlew :sdk-serde-jackson:generatePomFileForLibraryPublication`, then
   `grep -rh -A2 --include=pom-default.xml '<artifactId>jackson-module-kotlin' sdk-serde-jackson`

@@ -33,10 +33,10 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.JsonField
+import org.dexpace.sdk.core.serde.JsonValue
 import org.dexpace.sdk.core.serde.OpenEnum
-import org.dexpace.sdk.core.serde.RawJson
 import org.dexpace.sdk.core.serde.Tristate
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
@@ -65,7 +65,7 @@ public object ShrinkSurvivalApp {
     private const val CALL_TIMEOUT_SECONDS: Long = 10L
     private const val ATTEMPT_TIMEOUT_SECONDS: Long = 5L
     private const val SECRET_TOKEN: String = "shrink-secret-token"
-    private val TOKEN_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Token")
+    private val TOKEN_HEADER: HttpHeaderName = HttpHeaderName.of("X-Shrink-Token")
 
     private data class TransportCase(
         val label: String,
@@ -175,7 +175,7 @@ public object ShrinkSurvivalApp {
             }
         val auth =
             Auth.builder()
-                .authenticator(SampleAuthenticator("sampleToken", TOKEN_HEADER, SECRET_TOKEN))
+                .addAuthenticator(SampleAuthenticator("sampleToken", TOKEN_HEADER, SECRET_TOKEN))
                 .defaultSecurity(SecurityRequirement.of("sampleToken"))
                 .build()
         val pipeline =
@@ -333,9 +333,9 @@ public object ShrinkSurvivalApp {
 
         check(restored.id == JsonField.known(9007199254740993L)) { "Known JsonField did not survive: ${restored.id}" }
         check(restored.label.isRaw) { "Raw JsonField did not survive: ${restored.label}" }
-        check(restored.note.isMissing) { "Missing JsonField did not survive: ${restored.note}" }
-        check(restored.extra["price"] == RawJson.Num.of("1e400")) {
-            "RawJson member did not survive: ${restored.extra}"
+        check(restored.note.isAbsent) { "Absent JsonField did not survive: ${restored.note}" }
+        check(restored.extra["price"] == JsonValue.JsonNumber.of("1e400")) {
+            "JsonValue member did not survive: ${restored.extra}"
         }
         val reEmitted = serde.serializer.serialize(restored)
         check(reEmitted == json) { "JsonField model did not re-emit verbatim: $reEmitted" }
@@ -346,8 +346,8 @@ public object ShrinkSurvivalApp {
 public class SampleThirdPartyPlugin : HttpPlugin {
     override val id: String = ID
     override val version: String = "1.0.0"
-    override val requires: Set<String> = emptySet()
-    override val requiresSdk: String = "0.0.1-alpha.0"
+    override val requiredPlugins: Set<String> = emptySet()
+    override val minSdkVersion: String = "0.0.1-alpha.0"
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.intercept(Position.CALL) { request, chain ->
@@ -382,19 +382,19 @@ public class SampleThirdPartyPlugin : HttpPlugin {
 
         /** Header written by the plugin's `ATTEMPT` request hook. */
         @JvmField
-        public val PLUGIN_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Plugin")
+        public val PLUGIN_HEADER: HttpHeaderName = HttpHeaderName.of("X-Shrink-Plugin")
 
         /** Header written by the plugin's `ATTEMPT` interceptor from the derived `CALL` chain attribute. */
         @JvmField
-        public val INTERCEPT_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Intercept")
+        public val INTERCEPT_HEADER: HttpHeaderName = HttpHeaderName.of("X-Shrink-Intercept")
 
         /** Header written from [REQUEST_TAG] when present on call options. */
         @JvmField
-        public val TAG_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Tag")
+        public val TAG_HEADER: HttpHeaderName = HttpHeaderName.of("X-Shrink-Tag")
 
         /** Header written by the plugin's `ATTEMPT` response hook. */
         @JvmField
-        public val RESPONSE_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Response")
+        public val RESPONSE_HEADER: HttpHeaderName = HttpHeaderName.of("X-Shrink-Response")
 
         /** Typed call-options attribute stamped onto [TAG_HEADER]. */
         @JvmField
@@ -466,10 +466,10 @@ public class ConsumerTier private constructor(
     }
 }
 
-/** Stand-in for a forward-compatible generated model carrying [JsonField] and [RawJson]. */
+/** Stand-in for a forward-compatible generated model carrying [JsonField] and [JsonValue]. */
 public data class ForwardCompatibleModel(
-    val id: JsonField<Long> = JsonField.missing(),
-    val label: JsonField<String> = JsonField.missing(),
-    val note: JsonField<String> = JsonField.missing(),
-    val extra: Map<String, RawJson> = emptyMap(),
+    val id: JsonField<Long> = JsonField.absent(),
+    val label: JsonField<String> = JsonField.absent(),
+    val note: JsonField<String> = JsonField.absent(),
+    val extra: Map<String, JsonValue> = emptyMap(),
 )

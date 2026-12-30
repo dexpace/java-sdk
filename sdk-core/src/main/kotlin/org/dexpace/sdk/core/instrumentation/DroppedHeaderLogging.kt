@@ -19,7 +19,7 @@ package org.dexpace.sdk.core.instrumentation
  *
  * This policy controls only the drop of a **model-valid but transport-rejected** header. The
  * pre-drop of a known restricted header the transport recomputes (`Host`, `Content-Length`, …)
- * always logs at verbose regardless of this setting.
+ * always logs at debug regardless of this setting.
  *
  * The log *level* remains the operator's to filter through their SLF4J backend; this policy
  * chooses the level (and dedup) the transport emits at, which a log level alone cannot express.
@@ -29,19 +29,19 @@ public enum class DroppedHeaderLogging {
      * Log every dropped header at `WARN`, on every request. Loudest — a per-request audit trail of
      * exactly which requests lost which headers, at the cost of high volume on a hot path.
      */
-    PER_OCCURRENCE,
+    WARN_ALWAYS,
 
     /**
      * Log the **first** drop of a given header name (per transport instance) at `WARN`, and every
-     * subsequent drop of that same name at verbose. The default: a caller learns a header is being
+     * subsequent drop of that same name at `DEBUG`. The default: a caller learns a header is being
      * dropped without the log being flooded when the same header is re-set on a hot path. A
      * different header name still gets its own one-time `WARN`.
      */
-    ONCE_PER_HEADER,
+    WARN_ONCE_PER_HEADER,
 
     /**
-     * Log every dropped header at verbose only; never at `WARN`. Quietest — the loss is off by
-     * default and visible only when the transport's log category is at debug/verbose.
+     * Log every dropped header at `DEBUG` only; never at `WARN`. Quietest — the loss is off by
+     * default and visible only when the transport's log category is at debug.
      */
-    VERBOSE_ONLY,
+    DEBUG_ONLY,
 }

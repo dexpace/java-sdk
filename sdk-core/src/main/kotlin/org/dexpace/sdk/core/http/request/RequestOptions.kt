@@ -7,13 +7,13 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.config.Configuration
 import java.net.URL
 import java.time.Duration
 import java.util.Collections
 import java.util.Objects
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Per-call operational overrides threaded alongside a [Request] through the pipeline and into the
@@ -132,7 +132,7 @@ public class RequestOptions private constructor(
             "security=$security, operationName=$operationName, attributes=${attributes.keys})"
 
     /**
-     * Mutable builder for [RequestOptions]. Implements the generic [org.dexpace.sdk.core.Builder]
+     * Mutable builder for [RequestOptions]. Implements the generic [org.dexpace.sdk.core.SdkBuilder]
      * contract so it can be driven by builder-folding helpers.
      */
     public class Builder : SdkBuilder<RequestOptions> {

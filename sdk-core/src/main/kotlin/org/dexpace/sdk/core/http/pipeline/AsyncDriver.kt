@@ -20,7 +20,7 @@ import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
-import org.dexpace.sdk.core.internal.closeUnreceivedValue
+import org.dexpace.sdk.core.internal.closeUndeliveredResult
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -57,7 +57,7 @@ internal object AsyncDriver {
             } catch (vm: VirtualMachineError) {
                 throw vm
             } catch (t: Throwable) {
-                return Futures.failed(asForeignCancellation(t))
+                return Futures.failed(wrapForeignCancellation(t))
             }
         return send(captured)
     }
@@ -74,7 +74,7 @@ internal object AsyncDriver {
             executor.execute(QueuedCall.timing(call, future) ?: future)
         } catch (vm: VirtualMachineError) {
             future.completeFailureFromStart(vm)
-            closeUnreceivedValue(future, vm)
+            closeUndeliveredResult(future, vm)
             throw vm
         } catch (t: Throwable) {
             future.completeFailureFromStart(t)
@@ -216,7 +216,7 @@ internal class CallFuture(
         get() = true
 
     override fun recordRejection(cause: Throwable) {
-        val normalized = asForeignCancellation(cause)
+        val normalized = wrapForeignCancellation(cause)
         while (true) {
             val cur = rejectionError
             when {
@@ -376,7 +376,7 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        val reported = rejectionError ?: asForeignCancellation(error)
+        val reported = rejectionError ?: wrapForeignCancellation(error)
         completeExceptionallyInternal(reported)
         endSpanOfUnstartedCall(reported)
     }

@@ -19,7 +19,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.io.readNonZero
+import org.dexpace.sdk.core.io.readStrict
 import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
@@ -51,7 +51,7 @@ private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
  *   bytes for a positive read request.
  */
 @Throws(IOException::class)
-public fun Response.buffered(maxBytes: Long): Response {
+public fun Response.buffer(maxBytes: Long): Response {
     requireValidMaxBytes(maxBytes)
     val original = body ?: return this
     val mediaType: MediaType?
@@ -64,7 +64,7 @@ public fun Response.buffered(maxBytes: Long): Response {
         val limit = maxBytes + 1L
         while (total < limit) {
             val toRead = minOf(READ_CHUNK_BYTES, limit - total)
-            val n = src.readNonZero(buffer, toRead)
+            val n = src.readStrict(buffer, toRead)
             if (n < 0L) {
                 break
             }
@@ -111,7 +111,7 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
             var remaining = maxBytes
             while (remaining > 0L) {
                 val toRead = minOf(READ_CHUNK_BYTES, remaining)
-                val n = src.readNonZero(buffer, toRead)
+                val n = src.readStrict(buffer, toRead)
                 if (n < 0L) {
                     break
                 }
@@ -226,8 +226,8 @@ private class PrefixThenTailSource(
  *
  * The error body is buffered in memory (up to 1 MiB; bytes beyond that limit are dropped)
  * so it is readable from the thrown exception after the original transport connection is
- * released. The buffered copy is replayable: [HttpException.bodyAs], `body.string()`, and
- * `bodySnapshot()` each read the full buffered bytes independently.
+ * released. The buffered copy is replayable: [HttpException.deserializeBodyOrNull], `body.string()`,
+ * and `peekBody()` each read the full buffered bytes independently.
  *
  * @throws HttpException for any 4xx or 5xx response.
  */
@@ -242,9 +242,9 @@ public fun Response.throwOnError(): Response {
  * Returns a copy of [response] whose body has been drained (up to [MAX_BUFFERED_ERROR_BODY_BYTES];
  * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
  * reads the full buffered bytes again — so the body survives the original transport connection
- * being released and can be read more than once (e.g. decode via [HttpException.bodyAs], then log a
- * snapshot). Returns [response] unchanged (after closing it to release any attached abort handle)
- * when it has no body.
+ * being released and can be read more than once (e.g. decode via
+ * [HttpException.deserializeBodyOrNull], then log a snapshot). Returns [response] unchanged (after
+ * closing it to release any attached abort handle) when it has no body.
  *
  * The in-memory buffer is acquired inside the error-closing block (closing [response] via
  * [closeSuppressing] on failure), so a failure to resolve an [Io] provider still closes the
@@ -264,7 +264,7 @@ private fun bufferErrorBody(response: Response): Response {
         val src = original.source()
         var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
         while (remaining > 0L) {
-            val n = src.readNonZero(buffer, remaining)
+            val n = src.readStrict(buffer, remaining)
             if (n < 0L) {
                 break
             }
@@ -289,7 +289,7 @@ private fun bufferErrorBody(response: Response): Response {
  *
  * @param type The target class token required for runtime type dispatch.
  */
-public fun <T> HttpException.bodyAs(
+public fun <T> HttpException.deserializeBodyOrNull(
     deserializer: Deserializer,
     type: Class<T>,
 ): T? {
@@ -297,10 +297,10 @@ public fun <T> HttpException.bodyAs(
     return try {
         deserializer.deserialize(b.source().inputStream(), type)
     } catch (e: Exception) {
-        logger.atVerbose()
-            .event("bodyAs.deserialize.failure")
+        logger.atDebug()
+            .event("deserializeBodyOrNull.failure")
             .cause(e)
-            .log("HttpException.bodyAs: deserializer threw; returning null")
+            .log("HttpException.deserializeBodyOrNull: deserializer threw; returning null")
         null
     } finally {
         b.close()

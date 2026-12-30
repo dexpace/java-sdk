@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
@@ -32,7 +33,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Immutable HTTP execution pipeline implementing [Sender] over a single [HttpTransport] (SD-13,
@@ -58,7 +58,7 @@ public class HttpPipeline private constructor(
      * **No re-entrant sends (`PIPE-61`):** a handler (`RequestHook`, `ResponseHook`, `FailureHook`,
      * or `Interceptor`) MUST NOT call its own pipeline's `send` or `sendAsync`; re-entering runs
      * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
-     * [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
+     * [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
      * @throws IOException on transport, deadline, cancellation, or hook failure.
      */
@@ -75,7 +75,7 @@ public class HttpPipeline private constructor(
      * CALL-10, PIPE-42).
      *
      * **No re-entrant sends (`PIPE-61`):** a handler MUST NOT call its own pipeline's `send` or
-     * `sendAsync`; use [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
+     * `sendAsync`; use [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
      * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
      * completed the stage or ran the scheduled task while still passing through [Executor.execute].
@@ -167,7 +167,7 @@ public class HttpPipeline private constructor(
      */
     public fun describe(): String = plan.describeText
 
-    override fun toString(): String = "HttpPipeline(transport=${plan.transport.javaClass.simpleName})"
+    override fun toString(): String = "HttpPipeline(transport=${describeTransportClass(plan.transport.javaClass)})"
 
     @JvmSynthetic
     @Throws(IOException::class)
@@ -179,9 +179,9 @@ public class HttpPipeline private constructor(
         val merged = plan.mergedDefaults.merge(options)
         if (canTakeFastPath(request, merged, parent)) {
             if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
-                return sendFastPath1(plan.transport, request)
+                return sendDirectPassthrough(plan.transport, request)
             }
-            return sendFastPath2(plan, request, merged, parent = null)
+            return sendDirectWithCall(plan, request, merged, parent = null)
         }
         val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
         val call =
@@ -231,10 +231,11 @@ public class HttpPipeline private constructor(
         private var redirectSlot: SlotStage? = null
         private var retrySlot: SlotStage? = null
         private var authSlot: SlotStage? = null
+        private var tracingSlot: SlotStage? = null
         private var loggingSlot: SlotStage? = null
         private var callSpanLifecycle: CallSpanLifecycle? = null
         private var allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames
-        private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
+        private var allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
         private constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
@@ -252,10 +253,11 @@ public class HttpPipeline private constructor(
             redirectSlot = snapshot.redirectSlot
             retrySlot = snapshot.retrySlot
             authSlot = snapshot.authSlot
+            tracingSlot = snapshot.tracingSlot
             loggingSlot = snapshot.loggingSlot
             callSpanLifecycle = snapshot.callSpanLifecycle
             allowedHeaderNames = snapshot.allowedHeaderNames
-            allowedQueryParamNames = snapshot.allowedQueryParamNames
+            allowedQueryParameterNames = snapshot.allowedQueryParameterNames
         }
 
         /**
@@ -333,15 +335,15 @@ public class HttpPipeline private constructor(
          * discarded.
          *
          * **Application-only:** plugins cannot widen the trusted set (`PLUG-17`, `TRUST-10`);
-         * calling `trustOrigin` on a plugin install scope always throws [IllegalStateException].
+         * calling `addTrustedOrigin` on a plugin install scope always throws [IllegalStateException].
          *
          * @throws IllegalArgumentException if [origin] is relative, uses a scheme other than
          *   `http`/`https`, contains a wildcard host, or has an authority outside RFC 3986 §3.2.
          * @throws IllegalStateException if invoked on a plugin install scope.
          */
-        public fun trustOrigin(origin: String): Builder =
+        public fun addTrustedOrigin(origin: String): Builder =
             apply {
-                requireApplicationBuilder("trustOrigin")
+                requireApplicationBuilder("addTrustedOrigin")
                 trustedOrigins.add(Origin.parseTrustedOrigin(origin))
             }
 
@@ -354,7 +356,7 @@ public class HttpPipeline private constructor(
          *
          * **Scope and limits (`TRUST-6`):**
          * - A header the caller sets itself (outside the built-in secret headers) is treated as a
-         *   secret **only when its name is registered** via `secretHeader` or declared by an
+         *   secret **only when its name is registered** via `addSecretHeader` or declared by an
          *   installed authenticator.
          * - The secret check covers **headers, query parameters, and URL userinfo**; a secret
          *   written into a **request body** (for example by a third-party handler) is outside the
@@ -362,10 +364,10 @@ public class HttpPipeline private constructor(
          *
          * @throws IllegalStateException if invoked on a closed plugin install scope.
          */
-        public fun secretHeader(name: HttpHeaderName): Builder =
+        public fun addSecretHeader(name: HttpHeaderName): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("secretHeader") { it.secretHeaders.add(name) }
+                    installScope.mutateBuildState("addSecretHeader") { it.secretHeaders.add(name) }
                 } else {
                     secretHeaders.add(name)
                 }
@@ -383,15 +385,15 @@ public class HttpPipeline private constructor(
          * @throws IllegalArgumentException if [name] is blank.
          * @throws IllegalStateException if invoked on a closed plugin install scope.
          */
-        public fun secretQueryParameter(name: String): Builder =
+        public fun addSecretQueryParameter(name: String): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("secretQueryParameter") {
-                        require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                    installScope.mutateBuildState("addSecretQueryParameter") {
+                        require(name.isNotBlank()) { "addSecretQueryParameter name must not be blank" }
                         it.secretQueryParameters.add(name)
                     }
                 } else {
-                    require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                    require(name.isNotBlank()) { "addSecretQueryParameter name must not be blank" }
                     secretQueryParameters.add(name)
                 }
             }
@@ -454,10 +456,10 @@ public class HttpPipeline private constructor(
          * restored around each engine segment after the built-in MDC propagator and before the
          * call span (SD-47, CALL-10).
          */
-        public fun propagate(propagator: ContextPropagator): Builder =
+        public fun addContextPropagator(propagator: ContextPropagator): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("propagate") { it.propagators.add(propagator) }
+                    installScope.mutateBuildState("addContextPropagator") { it.propagators.add(propagator) }
                 } else {
                     propagators.add(propagator)
                 }
@@ -467,10 +469,10 @@ public class HttpPipeline private constructor(
          * Registers an [EventSink] to receive observed pipeline events in registration order
          * (SD-70, EVT-3).
          */
-        public fun eventSink(sink: EventSink): Builder =
+        public fun addEventSink(sink: EventSink): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("eventSink") { it.eventSinks.add(sink) }
+                    installScope.mutateBuildState("addEventSink") { it.eventSinks.add(sink) }
                 } else {
                     eventSinks.add(sink)
                 }
@@ -482,7 +484,7 @@ public class HttpPipeline private constructor(
         internal fun configureRedirectSlot(stage: SlotStage?): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureRedirectSlot") { it.redirectSlot = stage }
+                    installScope.mutateBuildState("configureRedirectSlot") { it.redirectSlot = stage }
                 } else {
                     redirectSlot = stage
                 }
@@ -492,7 +494,7 @@ public class HttpPipeline private constructor(
         internal fun configureRetrySlot(stage: SlotStage?): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureRetrySlot") { it.retrySlot = stage }
+                    installScope.mutateBuildState("configureRetrySlot") { it.retrySlot = stage }
                 } else {
                     retrySlot = stage
                 }
@@ -502,9 +504,19 @@ public class HttpPipeline private constructor(
         internal fun configureAuthSlot(stage: SlotStage?): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureAuthSlot") { it.authSlot = stage }
+                    installScope.mutateBuildState("configureAuthSlot") { it.authSlot = stage }
                 } else {
                     authSlot = stage
+                }
+            }
+
+        @JvmSynthetic
+        internal fun configureTracingSlot(stage: SlotStage?): Builder =
+            apply {
+                if (installScope != null) {
+                    installScope.mutateBuildState("configureTracingSlot") { it.tracingSlot = stage }
+                } else {
+                    tracingSlot = stage
                 }
             }
 
@@ -512,7 +524,7 @@ public class HttpPipeline private constructor(
         internal fun configureLoggingSlot(stage: SlotStage?): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureLoggingSlot") { it.loggingSlot = stage }
+                    installScope.mutateBuildState("configureLoggingSlot") { it.loggingSlot = stage }
                 } else {
                     loggingSlot = stage
                 }
@@ -522,7 +534,7 @@ public class HttpPipeline private constructor(
         internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureCallSpan") { it.callSpanLifecycle = lifecycle }
+                    installScope.mutateBuildState("configureCallSpan") { it.callSpanLifecycle = lifecycle }
                 } else {
                     callSpanLifecycle = lifecycle
                 }
@@ -535,19 +547,19 @@ public class HttpPipeline private constructor(
         ): Builder =
             apply {
                 if (installScope != null) {
-                    installScope.configureSlot("configureEventRedaction") {
+                    installScope.mutateBuildState("configureEventRedaction") {
                         it.allowedHeaderNames = allowedHeaderLowerNames
-                        it.allowedQueryParamNames = allowedQueryParamLowerNames
+                        it.allowedQueryParameterNames = allowedQueryParamLowerNames
                     }
                 } else {
                     allowedHeaderNames = allowedHeaderLowerNames
-                    allowedQueryParamNames = allowedQueryParamLowerNames
+                    allowedQueryParameterNames = allowedQueryParamLowerNames
                 }
             }
 
         /**
          * Validates plugin metadata, dependencies, SDK version constraints, and handler ordering,
-         * runs each plugin's [HttpPlugin.install] in `requires`-topological order with an isolated
+         * runs each plugin's [HttpPlugin.install] in `requiredPlugins`-topological order with an isolated
          * scope, compiles the immutable [CallPlan], and returns the built [HttpPipeline]
          * (SD-35, SD-36, SD-38, SD-39, PLUG-7..9, PLUG-15, PLUG-17).
          *
@@ -561,7 +573,8 @@ public class HttpPipeline private constructor(
             return buildWithVersion(SdkInfo.sdkVersion)
         }
 
-        override fun toString(): String = "HttpPipeline.Builder(transport=${transport.javaClass.simpleName})"
+        override fun toString(): String =
+            "HttpPipeline.Builder(transport=${describeTransportClass(transport.javaClass)})"
 
         @JvmSynthetic
         internal fun buildWithVersion(
@@ -581,12 +594,13 @@ public class HttpPipeline private constructor(
                     redirectSlot = redirectSlot,
                     retrySlot = retrySlot,
                     authSlot = authSlot,
+                    tracingSlot = tracingSlot,
                     loggingSlot = loggingSlot,
                     callSpanLifecycle = callSpanLifecycle,
                     propagators = ArrayList(propagators),
                     eventSinks = ArrayList(eventSinks),
                     allowedHeaderNames = allowedHeaderNames,
-                    allowedQueryParamNames = allowedQueryParamNames,
+                    allowedQueryParameterNames = allowedQueryParameterNames,
                     trustedOrigins = ArrayList(trustedOrigins),
                     secretHeaders = ArrayList(secretHeaders),
                     secretQueryParameters = ArrayList(secretQueryParameters),

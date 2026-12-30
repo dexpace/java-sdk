@@ -34,7 +34,7 @@ import java.io.IOException
  *
  * Whoever pulls a `Page` owns closing it. The SDK handles this for you on both common paths:
  *
- * - **Item-level** iteration ([PagedIterable.iterator], [Paginator.iterateAll], the `stream`
+ * - **Item-level** iteration ([PagedIterable.iterator], [Paginator.items], the `stream`
  *   variants) closes each page automatically — it copies the materialized [items], closes the
  *   page, then yields the items, so item consumers carry no close burden and a partial consume
  *   never strands a connection.

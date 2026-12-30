@@ -16,7 +16,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -47,17 +47,17 @@ class HttpTransportContractSelfTest {
             object : HttpTransportContract() {
                 override fun managedTransport(readTimeout: Duration?): HttpTransport = FakeHttpTransport()
 
-                override fun byoTransport(): HttpTransport = FakeHttpTransport()
+                override fun unmanagedClientTransport(): HttpTransport = FakeHttpTransport()
 
                 override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport = FakeHttpTransport()
 
-                override fun deliveriesOnDroppedConnection(method: Method): Int = 1
+                override fun expectedRequestsOnDroppedConnection(method: Method): Int = 1
 
                 override fun expectedRejectedProbeUrls(port: Int): Set<String> = emptySet()
 
                 fun serverPort(): Int = server.port
 
-                fun droppedGetDeliveries(): Int = deliveriesOnDroppedConnection(Method.GET)
+                fun droppedGetDeliveries(): Int = expectedRequestsOnDroppedConnection(Method.GET)
             }
         contract.startContractServer()
         try {
@@ -140,7 +140,7 @@ internal class KnownBadAsyncTransport(
 
 @Tag("known-bad")
 internal open class KnownBadAsyncTransportContract : HttpTransportContract() {
-    override val supportsNonBlockingAsync: Boolean = true
+    override val isNonBlockingTransport: Boolean = true
 
     @BeforeEach
     fun setUpIo() {
@@ -150,11 +150,11 @@ internal open class KnownBadAsyncTransportContract : HttpTransportContract() {
     override fun managedTransport(readTimeout: Duration?): HttpTransport =
         KnownBadAsyncTransport(OkHttpTransport.builder().build())
 
-    override fun byoTransport(): HttpTransport = managedTransport(null)
+    override fun unmanagedClientTransport(): HttpTransport = managedTransport(null)
 
     override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport = managedTransport(null)
 
-    override fun deliveriesOnDroppedConnection(method: Method): Int = 1
+    override fun expectedRequestsOnDroppedConnection(method: Method): Int = 1
 
     override fun expectedRejectedProbeUrls(port: Int): Set<String> = emptySet()
 }

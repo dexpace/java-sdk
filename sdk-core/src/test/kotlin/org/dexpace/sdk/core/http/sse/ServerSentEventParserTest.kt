@@ -10,8 +10,8 @@ package org.dexpace.sdk.core.http.sse
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.ZeroReturningBufferedSource
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -81,11 +81,11 @@ class ServerSentEventParserTest {
         val streams =
             listOf(
                 "id: 1\nevent: msg\ndata: a\n\n" to
-                    listOf(ServerSentEvent(id = "1", event = "msg", data = listOf("a"))),
+                    listOf(ServerSentEvent(id = "1", type = "msg", data = listOf("a"))),
                 "id: 1\revent: msg\rdata: a\r\r" to
-                    listOf(ServerSentEvent(id = "1", event = "msg", data = listOf("a"))),
+                    listOf(ServerSentEvent(id = "1", type = "msg", data = listOf("a"))),
                 "id: 1\r\nevent: msg\r\ndata: a\r\n\r\n" to
-                    listOf(ServerSentEvent(id = "1", event = "msg", data = listOf("a"))),
+                    listOf(ServerSentEvent(id = "1", type = "msg", data = listOf("a"))),
                 "data: a\rdata: b\ndata: c\n\ndata: d\r\n\r\n" to
                     listOf(ServerSentEvent(data = listOf("a", "b", "c")), ServerSentEvent(data = listOf("d"))),
             )
@@ -264,7 +264,7 @@ class ServerSentEventParserTest {
     @Timeout(value = 2, unit = TimeUnit.SECONDS)
     fun `source returning zero for a positive read fails next with IOException`() {
         assertFailsWith<IOException> {
-            ServerSentEventReader(ZeroReturningBufferedSource()).next()
+            ServerSentEventReader(StubZeroReadBufferedSource()).next()
         }
     }
 

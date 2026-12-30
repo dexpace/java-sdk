@@ -25,7 +25,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.installBasicMdcAdapter
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.Logger
 import org.slf4j.MDC
 import org.slf4j.event.Level
@@ -232,7 +232,7 @@ class MonitorTest {
             }
 
         val original = HttpPipeline.builder(okTransport()).install(monitor).build()
-        val derived = original.newBuilder().install(SetDate.create()).build()
+        val derived = original.newBuilder().install(DateHeader.INSTANCE).build()
 
         original.send(sampleRequest(), RequestOptions.builder().operationName("orig").build()).close()
         derived.send(sampleRequest(), RequestOptions.builder().operationName("deriv").build()).close()
@@ -266,7 +266,7 @@ class MonitorTest {
 
     @Test
     fun `throwing subscriber is caught, logged at WARN, and call plus later subscribers continue`() {
-        val fakeSlf4j = FakeSlf4jLogger(threshold = Level.WARN)
+        val fakeSlf4j = RecordingSlf4jLogger(threshold = Level.WARN)
         val monitor = Monitor.createForTesting(ClientLogger.forTesting(fakeSlf4j))
         val secondSaw = AtomicInteger(0)
 
@@ -291,7 +291,7 @@ class MonitorTest {
     @Test
     fun `secondary failure while logging subscriber error is swallowed and VirtualMachineError propagates`() {
         val brokenLogger =
-            object : Logger by FakeSlf4jLogger(threshold = Level.WARN) {
+            object : Logger by RecordingSlf4jLogger(threshold = Level.WARN) {
                 override fun atWarn(): LoggingEventBuilder = kotlin.error("logger broken")
             }
         val monitor = Monitor.createForTesting(ClientLogger.forTesting(brokenLogger))
@@ -345,7 +345,7 @@ class MonitorTest {
 
     @Test
     fun `re-entrancy guard clears even when subscriber throws`() {
-        val fakeSlf4j = FakeSlf4jLogger(threshold = Level.WARN)
+        val fakeSlf4j = RecordingSlf4jLogger(threshold = Level.WARN)
         val monitor = Monitor.createForTesting(ClientLogger.forTesting(fakeSlf4j))
         val calls = AtomicInteger(0)
 
@@ -454,7 +454,7 @@ class MonitorTest {
                     return Instant.EPOCH
                 }
 
-                override fun monotonic(): Long {
+                override fun nanoTime(): Long {
                     clockReads.incrementAndGet()
                     return 0L
                 }

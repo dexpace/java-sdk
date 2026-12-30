@@ -28,7 +28,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle accepts MD5 plus qop auth`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
             )
@@ -39,7 +39,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle accepts SHA-256 plus qop auth`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "SHA-256"),
             )
@@ -50,7 +50,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle rejects unsupported algorithm SHA-512-256`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "SHA-512-256"),
             )
@@ -61,7 +61,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle rejects qop=auth-int only`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth-int", "algorithm" to "MD5"),
             )
@@ -72,7 +72,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle accepts qop=auth-int,auth (both offered)`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth-int,auth", "algorithm" to "MD5"),
             )
@@ -83,7 +83,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle is case-insensitive on scheme`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
             )
@@ -94,7 +94,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle treats missing algorithm as MD5 default per RFC`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -105,7 +105,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle false when realm is missing`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("nonce" to "n", "qop" to "auth"),
             )
@@ -116,7 +116,7 @@ class DigestChallengeHandlerTest {
     fun `canHandle false when nonce is missing`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "qop" to "auth"),
             )
@@ -129,7 +129,7 @@ class DigestChallengeHandlerTest {
     fun `handleChallenges emits Authorization header by default`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -143,7 +143,7 @@ class DigestChallengeHandlerTest {
     fun `handleChallenges emits Proxy-Authorization when isProxy=true`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -156,7 +156,7 @@ class DigestChallengeHandlerTest {
     fun `handleChallenges header contains all required fields`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf(
                     "realm" to "r",
@@ -184,7 +184,7 @@ class DigestChallengeHandlerTest {
     fun `nc increments on each call`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -203,7 +203,7 @@ class DigestChallengeHandlerTest {
         val handler = DigestChallengeHandler("u", "p")
 
         fun challengeFor(nonce: String) =
-            AuthenticateChallenge("Digest", mapOf("realm" to "r", "nonce" to nonce, "qop" to "auth"))
+            AuthChallenge("Digest", mapOf("realm" to "r", "nonce" to nonce, "qop" to "auth"))
 
         // Exercise nonce A twice so its counter reaches 2.
         val a1 = parseDigestHeader(handler.handleChallenges(Method.GET, uri, listOf(challengeFor("nonce-A")))!!.value)
@@ -226,12 +226,12 @@ class DigestChallengeHandlerTest {
         // counter — the client must send nc=1, not a continuation of the old counter.
         val handler = DigestChallengeHandler("u", "p")
         val oldNonce =
-            AuthenticateChallenge("Digest", mapOf("realm" to "r", "nonce" to "old", "qop" to "auth"))
+            AuthChallenge("Digest", mapOf("realm" to "r", "nonce" to "old", "qop" to "auth"))
         parseDigestHeader(handler.handleChallenges(Method.GET, uri, listOf(oldNonce))!!.value)
         parseDigestHeader(handler.handleChallenges(Method.GET, uri, listOf(oldNonce))!!.value)
 
         val rotated =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "rotated", "qop" to "auth", "stale" to "true"),
             )
@@ -253,7 +253,7 @@ class DigestChallengeHandlerTest {
 
         repeat(cap + 500) { i ->
             val challenge =
-                AuthenticateChallenge("Digest", mapOf("realm" to "r", "nonce" to "n-$i", "qop" to "auth"))
+                AuthChallenge("Digest", mapOf("realm" to "r", "nonce" to "n-$i", "qop" to "auth"))
             handler.handleChallenges(Method.GET, uri, listOf(challenge))
         }
 
@@ -269,7 +269,7 @@ class DigestChallengeHandlerTest {
     fun `cnonce differs between calls`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -283,7 +283,7 @@ class DigestChallengeHandlerTest {
         // The cnonce is drawn from SecureRandom as 16 bytes (128 bits) → 32 hex chars.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -301,7 +301,7 @@ class DigestChallengeHandlerTest {
         // aggregate nibble distribution is not degenerate (every hex digit observed).
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -341,7 +341,7 @@ class DigestChallengeHandlerTest {
     fun `missing algorithm defaults to MD5 in emitted header`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -355,11 +355,11 @@ class DigestChallengeHandlerTest {
         val handler = DigestChallengeHandler("u", "p")
         val challenges =
             listOf(
-                AuthenticateChallenge(
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n1", "qop" to "auth", "algorithm" to "MD5"),
                 ),
-                AuthenticateChallenge(
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n2", "qop" to "auth", "algorithm" to "SHA-256"),
                 ),
@@ -381,11 +381,11 @@ class DigestChallengeHandlerTest {
             )
         val challenges =
             listOf(
-                AuthenticateChallenge(
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n1", "qop" to "auth", "algorithm" to "MD5"),
                 ),
-                AuthenticateChallenge(
+                AuthChallenge(
                     "Digest",
                     mapOf("realm" to "r", "nonce" to "n2", "qop" to "auth", "algorithm" to "SHA-256"),
                 ),
@@ -407,7 +407,7 @@ class DigestChallengeHandlerTest {
                 preferredAlgorithms = listOf(DigestAlgorithm.MD5_SESS),
             )
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce", "qop" to "auth", "algorithm" to "MD5-sess"),
             )
@@ -434,7 +434,7 @@ class DigestChallengeHandlerTest {
                 preferredAlgorithms = listOf(DigestAlgorithm.SHA_256),
             )
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce", "qop" to "auth", "algorithm" to "SHA-256"),
             )
@@ -475,7 +475,7 @@ class DigestChallengeHandlerTest {
         // Part 2 — handler-emitted header is internally consistent.
         val handler = DigestChallengeHandler(username, password)
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf(
                     "realm" to realm,
@@ -533,7 +533,7 @@ class DigestChallengeHandlerTest {
     fun `handleChallenges returns null when no satisfiable challenge`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "SHA-512-256"),
             )
@@ -546,7 +546,7 @@ class DigestChallengeHandlerTest {
     fun `qop with auth and auth-int picks auth`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth, auth-int", "algorithm" to "MD5"),
             )
@@ -560,7 +560,7 @@ class DigestChallengeHandlerTest {
         // Splits on comma and trims; verify tab/space handling.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth-int,   auth", "algorithm" to "MD5"),
             )
@@ -572,7 +572,7 @@ class DigestChallengeHandlerTest {
         // RFC 2069: no qop in challenge → handler emits a header without qop/nc/cnonce.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n"),
             )
@@ -589,7 +589,7 @@ class DigestChallengeHandlerTest {
     fun `legacy challenge with no qop computes RFC 2069 response`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce"),
             )
@@ -607,7 +607,7 @@ class DigestChallengeHandlerTest {
     fun `charset UTF-8 produces UTF-8 byte encoding for HA1`() {
         val handler = DigestChallengeHandler("ué", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "UTF-8"),
             )
@@ -625,7 +625,7 @@ class DigestChallengeHandlerTest {
         // Case-insensitive matching of the `charset` parameter.
         val handler = DigestChallengeHandler("ué", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "utf-8"),
             )
@@ -642,7 +642,7 @@ class DigestChallengeHandlerTest {
         // Latin-1 is the default — passing the parameter explicitly should behave the same way.
         val handler = DigestChallengeHandler("ué", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "ISO-8859-1"),
             )
@@ -658,7 +658,7 @@ class DigestChallengeHandlerTest {
     fun `no charset parameter defaults to ISO-8859-1`() {
         val handler = DigestChallengeHandler("ué", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
             )
@@ -677,7 +677,7 @@ class DigestChallengeHandlerTest {
         val handler = DigestChallengeHandler("u", "p")
         val uriWithQuery = URI.create("https://api.example.com/dir/index.html?a=1&b=2")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -691,7 +691,7 @@ class DigestChallengeHandlerTest {
         val handler = DigestChallengeHandler("u", "p")
         val uriRoot = URI.create("https://api.example.com")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -706,7 +706,7 @@ class DigestChallengeHandlerTest {
     fun `opaque parameter passes through unchanged when present`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "opaque" to "the-opaque-value"),
             )
@@ -721,7 +721,7 @@ class DigestChallengeHandlerTest {
         // server unchanged once it unquotes the field (RFC 9110 section 5.6.4).
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "a\\b\"c", "nonce" to "n", "qop" to "auth", "opaque" to "o\\"),
             )
@@ -737,7 +737,7 @@ class DigestChallengeHandlerTest {
     fun `opaque is omitted from the header when absent in the challenge`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -752,7 +752,7 @@ class DigestChallengeHandlerTest {
     fun `nc is 8-char zero-padded lower-case hex`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -770,7 +770,7 @@ class DigestChallengeHandlerTest {
         // reuse a single nonce, so they share one counter and must produce 1..N uniquely.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
@@ -820,7 +820,7 @@ class DigestChallengeHandlerTest {
         val nonce = "n"
         // First call registers the per-nonce AtomicLong (nc=1).
         val challenge =
-            AuthenticateChallenge(
+            AuthChallenge(
                 "Digest",
                 mapOf("realm" to "r", "nonce" to nonce, "qop" to "auth"),
             )

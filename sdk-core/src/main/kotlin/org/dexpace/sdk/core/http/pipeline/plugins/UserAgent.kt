@@ -7,13 +7,13 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.internal.SdkInfo
-import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Built-in [HttpPlugin] that composes space-separated client-identity tokens onto an outgoing
@@ -67,7 +67,7 @@ public class UserAgent private constructor(
     public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
-        "UserAgent(headerName=${headerName.caseSensitiveName}, mode=$mode, tokenCount=${tokens.size})"
+        "UserAgent(headerName=${headerName.rawName}, mode=$mode, tokenCount=${tokens.size})"
 
     private fun applyTokens(request: Request): Request {
         if (tokenLine.isBlank()) {
@@ -100,14 +100,14 @@ public class UserAgent private constructor(
     /** Mutable builder for [UserAgent]. */
     public class Builder private constructor() : SdkBuilder<UserAgent> {
         private val tokens: MutableList<String> = SdkInfo.defaultTokens().toMutableList()
-        private var seeded: Boolean = false
+        private var hasCustomTokens: Boolean = false
         private var headerName: HttpHeaderName = DEFAULT_HEADER_NAME
         private var mode: Mode = Mode.APPEND
 
         private constructor(plugin: UserAgent) : this() {
             tokens.clear()
             tokens.addAll(plugin.tokens)
-            seeded = true
+            hasCustomTokens = true
             headerName = plugin.headerName
             mode = plugin.mode
         }
@@ -121,9 +121,9 @@ public class UserAgent private constructor(
          */
         public fun addToken(token: String): Builder =
             apply {
-                if (!seeded) {
+                if (!hasCustomTokens) {
                     tokens.clear()
-                    seeded = true
+                    hasCustomTokens = true
                 }
                 tokens.add(token)
             }
@@ -149,7 +149,7 @@ public class UserAgent private constructor(
             )
 
         override fun toString(): String =
-            "UserAgent.Builder(headerName=${headerName.caseSensitiveName}, mode=$mode, tokenCount=${tokens.size})"
+            "UserAgent.Builder(headerName=${headerName.rawName}, mode=$mode, tokenCount=${tokens.size})"
 
         internal companion object {
             @JvmSynthetic

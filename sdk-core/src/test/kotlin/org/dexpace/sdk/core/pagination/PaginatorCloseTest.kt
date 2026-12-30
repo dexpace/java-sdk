@@ -68,7 +68,7 @@ class PaginatorCloseTest {
 
         val ex =
             assertFailsWith<IOException> {
-                paginator.iterateAll().iterator().hasNext()
+                paginator.items().iterator().hasNext()
             }
         assertEquals("parse exploded", ex.message)
         assertEquals(1, closes.get(), "response must be closed even when parse throws")
@@ -83,7 +83,7 @@ class PaginatorCloseTest {
 
         val ex =
             assertFailsWith<IOException> {
-                paginator.iterateAll().iterator().hasNext()
+                paginator.items().iterator().hasNext()
             }
         assertEquals("parse exploded", ex.message, "the parse failure must propagate, not the close failure")
         val suppressed = ex.suppressed.toList()
@@ -173,7 +173,7 @@ class PaginatorCloseTest {
         sender.on("https://api.example.com/items") { req -> closeRecordingResponse(req, closes, "items=a") }
         val ex =
             assertFailsWith<NullPointerException> {
-                Paginator(sender, initialRequest(), NullReturningPaginationStrategy()).iterateAll().toList()
+                Paginator(sender, initialRequest(), NullReturningPaginationStrategy()).items().toList()
             }
         assertTrue(
             ex.message?.contains(NullReturningPaginationStrategy::class.java.name) == true,
@@ -195,7 +195,7 @@ class PaginatorCloseTest {
             val sender = StubSender()
             sender.on("https://api.example.com/items") { req -> closeRecordingResponse(req, closes, "items=a") }
             assertFailsWith<NullPointerException> {
-                Paginator(sender, initialRequest(), strategy).iterateAll().toList()
+                Paginator(sender, initialRequest(), strategy).items().toList()
             }
             assertEquals(1, closes.get(), "response must be closed for ${strategy.javaClass.simpleName}")
         }
@@ -227,7 +227,7 @@ class PaginatorCloseTest {
 
         val ex =
             assertFailsWith<IllegalStateException> {
-                paginator.iterateAll().toList()
+                paginator.items().toList()
             }
         assertEquals("canSend exploded", ex.message)
         assertEquals(1, closes.get(), "response must be closed when transport canSend throws (PAGE-13)")

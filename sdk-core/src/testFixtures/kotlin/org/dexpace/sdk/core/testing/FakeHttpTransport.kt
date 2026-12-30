@@ -29,7 +29,7 @@ import kotlin.concurrent.withLock
 class FakeHttpTransport
     @JvmOverloads
     constructor(
-        private val asyncMode: Boolean = false,
+        private val nonBlocking: Boolean = false,
         private val canSendPredicate: (URL) -> Boolean = { true },
     ) : HttpTransport {
         private val lock = ReentrantLock()
@@ -51,12 +51,8 @@ class FakeHttpTransport
             get() = recordedCalls.toList()
 
         /** Total number of transport dispatches received so far. */
-        val callCount: Int
-            get() = recorder.callCount
-
-        /** Alias for [callCount]. */
         val requestCount: Int
-            get() = recorder.callCount
+            get() = recorder.requestCount
 
         /** Number of times [close] has been invoked. */
         val closeCount: Int
@@ -74,13 +70,13 @@ class FakeHttpTransport
                 }
             }
 
-        /** Enqueues a canned [MockResponse]. */
-        fun enqueue(response: MockResponse): FakeHttpTransport =
+        /** Enqueues a canned [StubResponse]. */
+        fun enqueue(response: StubResponse): FakeHttpTransport =
             enqueueHandler { req, _ -> CompletableFuture.completedFuture(response.toResponse(req)) }
 
-        /** Enqueues a [MockResponse] configured via DSL. */
-        fun enqueue(build: MockResponse.Builder.() -> Unit): FakeHttpTransport =
-            enqueue(MockResponse.Builder().apply(build).build())
+        /** Enqueues a [StubResponse] configured via DSL. */
+        fun enqueue(build: StubResponse.Builder.() -> Unit): FakeHttpTransport =
+            enqueue(StubResponse.Builder().apply(build).build())
 
         /** Enqueues a failure to be thrown (sync) or delivered via a failed stage (async). */
         fun enqueueFailure(error: Throwable): FakeHttpTransport =
@@ -125,7 +121,7 @@ class FakeHttpTransport
             request: Request,
             call: Call,
         ): CompletionStage<Response>? {
-            if (!asyncMode) {
+            if (!nonBlocking) {
                 return null
             }
             return try {
@@ -137,7 +133,7 @@ class FakeHttpTransport
             }
         }
 
-        override fun isNonBlocking(): Boolean = asyncMode
+        override fun isNonBlocking(): Boolean = nonBlocking
 
         override fun canSend(url: URL): Boolean = canSendPredicate(url)
 

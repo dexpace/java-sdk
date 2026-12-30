@@ -59,7 +59,7 @@ internal class RegionTable(
             }
         }
 
-    // Bound child calls (nested pipelines, call.send, inline token fetches) that receive cascaded aborts.
+    // Bound child calls (nested pipelines, call.sendSubrequest, inline token fetches) that receive cascaded aborts.
     var boundCalls: MutableList<BoundCallEntry>? = null
 
     // Registered forks owned by the call or an interceptor scope.

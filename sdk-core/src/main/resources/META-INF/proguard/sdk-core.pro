@@ -16,7 +16,7 @@
 #   * the immutable HTTP models, which Jackson and other reflective serializers bind by walking
 #     constructors, accessors, and Kotlin metadata rather than through direct call sites the
 #     shrinker can see; and
-#   * the Tristate, JsonField, and RawJson types, whose adapter modules (e.g. sdk-serde-jackson)
+#   * the Tristate, JsonField, and JsonValue types, whose adapter modules (e.g. sdk-serde-jackson)
 #     branch on their runtime variants.
 
 # --- SPI contracts wired at runtime --------------------------------------------------
@@ -65,23 +65,23 @@
 -keep class org.dexpace.sdk.core.serde.Tristate$Null { *; }
 -keep class org.dexpace.sdk.core.serde.Tristate$Present { *; }
 
-# --- JsonField and RawJson -----------------------------------------------------------
+# --- JsonField and JsonValue ---------------------------------------------------------
 
-# JsonField (Missing / Null / Known / Raw) and the RawJson tree are declared as field types in models
+# JsonField (Absent / Null / Known / Raw) and the JsonValue tree are declared as field types in models
 # that serializers bind reflectively, and sdk-serde-jackson's JsonFieldModule branches on the runtime
 # type of each variant. Keep both sealed hierarchies with their factories and accessors.
 -keep class org.dexpace.sdk.core.serde.JsonField { *; }
--keep class org.dexpace.sdk.core.serde.JsonField$Missing { *; }
+-keep class org.dexpace.sdk.core.serde.JsonField$Absent { *; }
 -keep class org.dexpace.sdk.core.serde.JsonField$Null { *; }
 -keep class org.dexpace.sdk.core.serde.JsonField$Known { *; }
 -keep class org.dexpace.sdk.core.serde.JsonField$Raw { *; }
--keep class org.dexpace.sdk.core.serde.RawJson { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Obj { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Arr { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Str { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Num { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Bool { *; }
--keep class org.dexpace.sdk.core.serde.RawJson$Null { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonObject { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonArray { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonString { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonNumber { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonBoolean { *; }
+-keep class org.dexpace.sdk.core.serde.JsonValue$JsonNull { *; }
 
 # Kotlin emits @Metadata on every class; reflective Kotlin tooling (including Jackson's Kotlin
 # module) reads it to recover constructor parameter names and nullability. Strip it and

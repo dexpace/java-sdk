@@ -15,7 +15,7 @@ package org.dexpace.sdk.core.http.common
  * - **Weak**: `W/"opaque"` — produced by [weak]; matches semantically-equivalent entities.
  * - **Any**: `*` — the [ANY] singleton; matches any entity.
  *
- * The opaque value is exposed unquoted via [opaque]; the raw header form is exposed via
+ * The opaque value is exposed unquoted via [opaqueTag]; the raw header form is exposed via
  * [toHeaderValue]. Round-trips with [parse] preserve the textual form exactly.
  *
  * A plain immutable final class (not a `value class`): the factories and accessors are
@@ -44,7 +44,7 @@ public class ETag private constructor(private val raw: String) {
     public val isAny: Boolean get() = raw == "*"
 
     /** The opaque (unquoted) tag value, or `"*"` for [ANY]. */
-    public val opaque: String
+    public val opaqueTag: String
         get() = if (isAny) "*" else raw.removePrefix("W/").trim('"')
 
     public companion object {

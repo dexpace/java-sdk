@@ -23,7 +23,7 @@ private const val NANOS_PER_MILLI: Int = 1_000_000
  * for both Kotlin and Java callers.
  */
 @InternalDexpaceApi
-public fun ceilMillisAtLeastOne(duration: Duration): Long {
+public fun toPositiveMillis(duration: Duration): Long {
     if (duration.isZero || duration.isNegative) {
         return 1L
     }

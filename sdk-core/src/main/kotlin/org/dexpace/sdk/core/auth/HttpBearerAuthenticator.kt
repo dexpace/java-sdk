@@ -26,7 +26,7 @@ import java.util.concurrent.CompletionStage
  * over the starting call's side pipeline under that call's trusted-origin set (TRUST-8, AUTH-42).
  * If the token endpoint is outside the call's trusted origin set and sends header, query, or
  * userinfo credentials (for example `Authorization: Basic` client credentials), configure
- * `trustOrigin("<token-endpoint-origin>")` on
+ * `addTrustedOrigin("<token-endpoint-origin>")` on
  * [org.dexpace.sdk.core.http.pipeline.HttpPipeline.Builder] to allow it.
  *
  * ## Caching, expiry, and single-flight
@@ -81,7 +81,7 @@ public class HttpBearerAuthenticator
          * - When a fresh token is cached (or a still-valid token is within [refreshAhead] and
          *   [call] has an executor), returns an already-completed stage.
          * - When a fetch or inline ahead-of-expiry refresh is needed and [call] has no executor
-         *   (including [Call.NONE]), returns a claimable pending stage (`SdkTask`) that runs the
+         *   (including [Call.NONE]), returns a claimable pending stage (`ClaimableFutureTask`) that runs the
          *   fetch inline only when a caller blocks on it (`toCompletableFuture().get()`, `join()`,
          *   [Call.await], or the synchronous pipeline driver); passive composition alone (such as
          *   `thenApply`) will not start a fetch without a configured executor.

@@ -16,7 +16,7 @@ import java.nio.charset.Charset
  * A [BufferedSink] that mirrors written bytes into a [Tap] (or a [Buffer] via the convenience
  * constructor) while forwarding the full payload to a primary sink (`IO-25`..`IO-29`).
  *
- * Used by `LoggableRequestBody` to capture bounded request previews for body logging without
+ * Used by `ObservedRequestBody` to capture bounded request previews for body logging without
  * breaking the streaming write to the transport sink.
  *
  * ## Thread-safety
@@ -34,7 +34,7 @@ import java.nio.charset.Charset
  * [primary] without staging. String writes (`writeUtf8`, `writeString`) encode **once** into a
  * lazily allocated, reused staging buffer, then mirror up to the remaining [tapLimit] budget
  * before draining ownership into [primary]. Once [tapLimit] is reached (or when `tapLimit <= 0`),
- * mirroring stops entirely and only [Tap.onSkipped] is notified with the byte count while the
+ * mirroring stops entirely and only [Tap.onOverflow] is notified with the byte count while the
  * **full** payload continues to [primary].
  */
 internal class TeeSink internal constructor(
@@ -88,7 +88,7 @@ internal class TeeSink internal constructor(
         fun onByte(byte: Byte)
 
         /** Records [byteCount] bytes forwarded to the primary sink after the tap cap was reached. */
-        fun onSkipped(byteCount: Long)
+        fun onOverflow(byteCount: Long)
     }
 
     private val effectiveTapLimit: Long = tapLimit.coerceAtLeast(0L)
@@ -162,7 +162,7 @@ internal class TeeSink internal constructor(
         var total = 0L
         try {
             while (true) {
-                val read = source.readNonZero(stage, SCRATCH_BYTES)
+                val read = source.readStrict(stage, SCRATCH_BYTES)
                 if (read == -1L) {
                     break
                 }
@@ -202,7 +202,7 @@ internal class TeeSink internal constructor(
                     tap.onByte(b.toByte())
                     mirrored += 1L
                 } else {
-                    tap.onSkipped(1L)
+                    tap.onOverflow(1L)
                 }
                 totalBytesWritten += 1L
                 primaryStream.write(b)
@@ -277,7 +277,7 @@ internal class TeeSink internal constructor(
             tap.onBuffer(source, copy, byteCount)
             mirrored += copy
         } else {
-            tap.onSkipped(byteCount)
+            tap.onOverflow(byteCount)
         }
         totalBytesWritten += byteCount
     }
@@ -293,7 +293,7 @@ internal class TeeSink internal constructor(
             tap.onBytes(source, offset, copy, total)
             mirrored += copy.toLong()
         } else {
-            tap.onSkipped(total)
+            tap.onOverflow(total)
         }
         totalBytesWritten += total
     }
@@ -330,7 +330,7 @@ internal class TeeSink internal constructor(
             target.write(single, 0, 1)
         }
 
-        override fun onSkipped(byteCount: Long) {
+        override fun onOverflow(byteCount: Long) {
             // Buffer taps track only mirrored bytes; totalBytesWritten lives on TeeSink.
         }
     }

@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.testing
 
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 
 /**
  * Returns a [ContextPropagator] that captures and restores [local]'s value across async hops,
@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.instrumentation.Restorer
 fun <T> threadLocalPropagator(local: ThreadLocal<T>): ContextPropagator =
     ContextPropagator {
         val captured = local.get()
-        Restorer {
+        ContextSnapshot {
             val previous = local.get()
             local.setOrRemove(captured)
             ContextScope { local.setOrRemove(previous) }

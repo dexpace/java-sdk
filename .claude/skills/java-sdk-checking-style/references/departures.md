@@ -49,10 +49,10 @@ during initial adoption" and saying to "Tighten incrementally".
   where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
   initializes under a `ReentrantLock`. #512 will forbid the default.
 - **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
-  `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
+  `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/JdkRequestBodyAdapter.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
 - **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` lists
-  each default-mode `by lazy` in production and benchmark sources; only `BodyPublishers.kt`'s
+  each default-mode `by lazy` in production and benchmark sources; only `JdkRequestBodyAdapter.kt`'s
   remains until #478 lands.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
@@ -144,11 +144,11 @@ during initial adoption" and saying to "Tighten incrementally".
   applies Dokka and the compiler ignores KDoc, so each `[Name]` a change writes, and each left
   naming a declaration it renames or removes, is resolved in review: `git grep -n -w '<Name>'`
   finds the declaration the code uses. #509 will fail the build on an unresolved one.
-- **Why.** After the pagination unification, KDoc still linked `[Page]` where `parse` returns
-  `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` links
-  `[lockDownScalarCoercion]`, which nothing declares (#438).
+- **Why.** After the pagination unification, KDoc still linked `[Page]` where `parse` returned
+  `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` linked
+  `[lockDownScalarCoercion]`, which nothing declared (#438).
 - **Probe.** `git grep -n -i dokka -- '*.kts' '*.toml'` prints nothing, and
-  `git grep -n -w lockDownScalarCoercion -- '*.kt'` prints only the KDoc line in
+  `git grep -n -w lockDownScalarCoercion 941cb74 -- '*.kt'` prints only the KDoc line in
   `sdk-serde-jackson/src/main/kotlin/org/dexpace/sdk/serde/jackson/JacksonObjectMappers.kt`.
 
 ## Hold a backticked name outside tests to rule 2.4 in review

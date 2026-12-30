@@ -16,8 +16,8 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
-import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.core.testing.withIoProvider
+import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,7 +49,7 @@ class ResponseAdapterCloseOnFailureTest {
         val response = okResponse(CountingBody(nativeCloses, failure = null))
         val sourceFailure = IllegalStateException("injected source failure")
 
-        val ex = withProvider(failingSource(sourceFailure)) { assertFails { adapt(response) } }
+        val ex = withIoProvider(failingSource(sourceFailure)) { assertFails { adapt(response) } }
 
         assertSame(sourceFailure, ex, "the adaptation failure must propagate")
         assertEquals(1, nativeCloses.get(), "the OkHttp response must be released")
@@ -65,7 +65,7 @@ class ResponseAdapterCloseOnFailureTest {
         val response = okResponse(CountingBody(nativeCloses, nativeFailure))
         val sourceFailure = IllegalStateException("injected source failure")
 
-        val ex = withProvider(failingSource(sourceFailure)) { assertFails { adapt(response) } }
+        val ex = withIoProvider(failingSource(sourceFailure)) { assertFails { adapt(response) } }
 
         assertSame(sourceFailure, ex, "the adaptation failure must stay the outcome")
         assertEquals(1, nativeCloses.get(), "the OkHttp response must be released")
