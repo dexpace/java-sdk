@@ -41,7 +41,7 @@ dependencies {
     testCompileOnly(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 
-    // Tests that need a real `IoProvider` (e.g. `MockResponse.Builder.body(String)`)
+    // Tests that need a real `IoProvider` (e.g. `StubResponse.Builder.body(String)`)
     // install `OkioIoProvider` from `:sdk-io-okio3`. The Okio adapter depends on
     // `:sdk-core`'s main classes only, so there is no cycle.
     testImplementation(project(":sdk-io-okio3"))

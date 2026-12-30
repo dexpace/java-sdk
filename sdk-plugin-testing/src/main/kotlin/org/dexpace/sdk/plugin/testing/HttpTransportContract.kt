@@ -397,7 +397,7 @@ public abstract class HttpTransportContract {
                     )
                     assertTrue(
                         elapsedMs < 5_000L,
-                        "zero remaining() at arming must round up to >= 1ms and not wait 10s (took $elapsedMs ms)",
+                        "zero remainingTime() at arming must round up to >= 1ms and not wait 10s (took $elapsedMs ms)",
                     )
                 }
             }
