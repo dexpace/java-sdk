@@ -7,12 +7,16 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.serde.Deserializer
+import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.TypeRef
+import org.dexpace.sdk.core.serde.decode
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,47 +48,49 @@ class TypedSseStreamTest {
     private data class Chunk(val text: String)
 
     /**
-     * Minimal [Deserializer] standing in for a real adapter (e.g. sdk-serde-jackson): it
+     * Minimal [Serde] standing in for a real adapter (e.g. sdk-serde-jackson): it
      * records every decode call and parses the toy `{"text":"..."}` shape into [Chunk],
      * letting the test assert both typed output and the Serde SPI being exercised lazily.
      */
-    private class RecordingDeserializer : Deserializer {
+    private class RecordingSerde : Serde {
         val decoded = mutableListOf<String>()
 
+        override val mediaType: MediaType = MediaType.APPLICATION_JSON
+
+        override fun <T : Any> encode(
+            value: T,
+            type: TypeRef<T>,
+            output: OutputStream,
+        ): Unit = throw UnsupportedOperationException()
+
         @Suppress("UNCHECKED_CAST")
-        override fun <T> deserialize(
-            input: String,
-            type: Class<T>,
+        override fun <T : Any> decode(
+            input: InputStream,
+            type: TypeRef<T>,
         ): T {
-            decoded.add(input)
-            val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(input)?.groupValues?.get(1) ?: ""
+            val raw = input.readBytes().toString(Charsets.UTF_8)
+            decoded.add(raw)
+            val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1) ?: ""
             return Chunk(text) as T
         }
-
-        override fun <T> deserialize(
-            input: ByteArray,
-            type: Class<T>,
-        ): T = deserialize(String(input, Charsets.UTF_8), type)
-
-        override fun <T> deserialize(
-            inputStream: InputStream,
-            type: Class<T>,
-        ): T = deserialize(inputStream.readBytes().toString(Charsets.UTF_8), type)
     }
 
     /** Endpoint mapper: `[DONE]` ends the stream, comment-only events skip, else decode. */
-    private fun chunkMapper(deserializer: Deserializer): SseMapper<Chunk> =
+    private fun chunkMapper(serde: Serde): SseMapper<Chunk> =
         SseMapper { _, data ->
             when {
                 data == "[DONE]" -> SseMapper.Result.Done
                 data.isEmpty() -> SseMapper.Result.Skip
-                else -> SseMapper.Result.Value(deserializer.deserialize(data, Chunk::class.java))
+                else ->
+                    SseMapper.Result.Value(
+                        serde.decode(data.toByteArray(Charsets.UTF_8), TypeRef.of(Chunk::class.java)),
+                    )
             }
         }
 
     @Test
     fun `maps raw events to typed models via the deserializer`() {
-        val deser = RecordingDeserializer()
+        val deser = RecordingSerde()
         val raw = stream(event(chunkJson("hi")) + event(chunkJson("bye")))
 
         val chunks = TypedSseStream(raw, chunkMapper(deser)).toList()
@@ -96,7 +102,7 @@ class TypedSseStreamTest {
     @Test
     fun `done sentinel ends iteration and closes the underlying stream`() {
         val resource = CountingCloseable()
-        val deser = RecordingDeserializer()
+        val deser = RecordingSerde()
         val raw = stream(event(chunkJson("a")) + event("[DONE]") + event(chunkJson("never")), resource)
 
         val chunks = TypedSseStream(raw, chunkMapper(deser)).toList()
@@ -110,7 +116,7 @@ class TypedSseStreamTest {
 
     @Test
     fun `skip results are dropped and do not surface to the caller`() {
-        val deser = RecordingDeserializer()
+        val deser = RecordingSerde()
         // The middle event is a comment-only keep-alive: its data is empty, so the mapper skips it.
         val raw = stream(event(chunkJson("a")) + ":keep-alive\n\n" + event(chunkJson("b")))
 
@@ -121,7 +127,7 @@ class TypedSseStreamTest {
 
     @Test
     fun `decode happens lazily per element on consume`() {
-        val deser = RecordingDeserializer()
+        val deser = RecordingSerde()
         val raw = stream(event(chunkJson("a")) + event(chunkJson("b")))
         val iter = TypedSseStream(raw, chunkMapper(deser)).iterator()
 
@@ -138,7 +144,7 @@ class TypedSseStreamTest {
     fun `close propagates from the typed adapter to the underlying resource`() {
         val resource = CountingCloseable()
         val raw = stream(event(chunkJson("a")), resource)
-        val typed = TypedSseStream(raw, chunkMapper(RecordingDeserializer()))
+        val typed = TypedSseStream(raw, chunkMapper(RecordingSerde()))
 
         typed.close()
         assertEquals(1, resource.closeCount.get())
@@ -172,7 +178,7 @@ class TypedSseStreamTest {
 
         // The values before the done-sentinel were delivered; a failure to release on the sentinel
         // must not turn that into a thrown result and lose them.
-        val chunks = TypedSseStream(raw, chunkMapper(RecordingDeserializer())).toList()
+        val chunks = TypedSseStream(raw, chunkMapper(RecordingSerde())).toList()
 
         assertEquals(listOf(Chunk("a")), chunks)
     }
@@ -189,7 +195,7 @@ class TypedSseStreamTest {
     @Test
     fun `mapEvents extension decodes lazily and stops and closes on Done`() {
         val resource = CountingCloseable()
-        val deser = RecordingDeserializer()
+        val deser = RecordingSerde()
         val typed =
             stream(event(chunkJson("a")) + event("[DONE]") + event(chunkJson("never")), resource)
                 .mapEvents(chunkMapper(deser))

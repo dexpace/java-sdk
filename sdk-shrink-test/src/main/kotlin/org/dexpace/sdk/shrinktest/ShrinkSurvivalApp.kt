@@ -36,6 +36,10 @@ import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.JsonValue
 import org.dexpace.sdk.core.serde.OpenEnum
 import org.dexpace.sdk.core.serde.Tristate
+import org.dexpace.sdk.core.serde.TypeRef
+import org.dexpace.sdk.core.serde.decode
+import org.dexpace.sdk.core.serde.encodeToBytes
+import org.dexpace.sdk.core.serde.typeRef
 import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport
@@ -291,8 +295,9 @@ public object ShrinkSurvivalApp {
                 cleared = Tristate.nullValue(),
                 untouched = Tristate.absent(),
             )
-        val json = serde.serializer.serialize(original)
-        val restored = serde.deserializer.deserialize(json, ConsumerModel::class.java)
+        val modelType = TypeRef.of(ConsumerModel::class.java)
+        val json = serde.encodeToBytes(original, modelType)
+        val restored = serde.decode(json, modelType)
 
         check(restored.name == "widget") { "name did not survive serde round-trip: ${restored.name}" }
         val replacement = restored.replacement
@@ -305,31 +310,44 @@ public object ShrinkSurvivalApp {
         check(restored.untouched is Tristate.Absent) {
             "absent Tristate did not survive serde round-trip: ${restored.untouched}"
         }
+
+        // Captured anonymous TypeRef subclass exercises the shipped TypeRef + Signature keep rules under R8.
+        val capturedListType = typeRef<List<ConsumerAccount>>()
+        val accounts =
+            listOf(ConsumerAccount(tier = ConsumerTier.GOLD), ConsumerAccount(tier = ConsumerTier.of("platinum")))
+        val listBytes = serde.encodeToBytes(accounts, capturedListType)
+        val restoredAccounts = serde.decode(listBytes, capturedListType)
+        check(restoredAccounts == accounts) {
+            "captured TypeRef<List<ConsumerAccount>> did not survive R8 shrinking: $restoredAccounts"
+        }
     }
 
     private fun exerciseOpenEnumRoundTrip() {
         val serde = JacksonSerde.withDefaults()
-        val json = serde.serializer.serialize(ConsumerAccount(tier = ConsumerTier.GOLD))
+        val accountType = TypeRef.of(ConsumerAccount::class.java)
+        val jsonBytes = serde.encodeToBytes(ConsumerAccount(tier = ConsumerTier.GOLD), accountType)
+        val json = jsonBytes.decodeToString()
         check(json == """{"tier":"gold"}""") { "open enum did not encode as its raw string: $json" }
 
-        val known = serde.deserializer.deserialize(json, ConsumerAccount::class.java).tier
+        val known = serde.decode(jsonBytes, accountType).tier
         check(known == ConsumerTier.GOLD && known.known() == ConsumerTier.Known.GOLD) {
             "known open-enum value did not survive serde round-trip: $known"
         }
 
         val unknownJson = """{"tier":"platinum"}"""
-        val unknown = serde.deserializer.deserialize(unknownJson, ConsumerAccount::class.java)
+        val unknown = serde.decode(unknownJson.toByteArray(), accountType)
         check(unknown.tier.isUnknown && unknown.tier.value() == ConsumerTier.Value.UNKNOWN) {
             "unknown open-enum value was not classified as unknown: ${unknown.tier}"
         }
-        val reencoded = serde.serializer.serialize(unknown)
+        val reencoded = serde.encodeToBytes(unknown, accountType).decodeToString()
         check(reencoded == unknownJson) { "unknown open-enum value did not re-encode verbatim: $reencoded" }
     }
 
     private fun exerciseJsonFieldRoundTrip() {
         val serde = JacksonSerde.withDefaults()
+        val modelType = TypeRef.of(ForwardCompatibleModel::class.java)
         val json = """{"id":9007199254740993,"label":{"unexpected":1.000000000000000001},"extra":{"price":1e400}}"""
-        val restored = serde.deserializer.deserialize(json, ForwardCompatibleModel::class.java)
+        val restored = serde.decode(json.toByteArray(), modelType)
 
         check(restored.id == JsonField.known(9007199254740993L)) { "Known JsonField did not survive: ${restored.id}" }
         check(restored.label.isRaw) { "Raw JsonField did not survive: ${restored.label}" }
@@ -337,7 +355,7 @@ public object ShrinkSurvivalApp {
         check(restored.extra["price"] == JsonValue.JsonNumber.of("1e400")) {
             "JsonValue member did not survive: ${restored.extra}"
         }
-        val reEmitted = serde.serializer.serialize(restored)
+        val reEmitted = serde.encodeToBytes(restored, modelType).decodeToString()
         check(reEmitted == json) { "JsonField model did not re-emit verbatim: $reEmitted" }
     }
 }

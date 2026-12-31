@@ -22,7 +22,7 @@ package org.dexpace.sdk.core.http.sse
  *   terminates cleanly and the underlying [SseStream] closes.
  *
  * The mapper is the place to call the [org.dexpace.sdk.core.serde.Serde] SPI — for example
- * `serde.deserializer.deserialize(data, MyDto::class.java)` — and the place to translate an
+ * `serde.decode(data.toByteArray(), TypeRef.of(MyDto::class.java))` — and the place to translate an
  * error-envelope event into a thrown exception. Core deliberately holds **no** sentinel or
  * error conventions; those are per-API and live entirely in the caller-supplied mapper.
  *

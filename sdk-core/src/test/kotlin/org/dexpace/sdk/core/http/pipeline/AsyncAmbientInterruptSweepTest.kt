@@ -37,19 +37,20 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.deserialize
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
-import org.dexpace.sdk.core.serde.Serializer
+import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -600,23 +601,29 @@ class AsyncAmbientInterruptSweepTest {
         }
     }
 
-    // ---- Response.deserialize on null body closes response ----
+    // ---- Response.decode on empty body closes response ----
 
     @Test
-    fun `Response deserialize on null body closes response and releases abortHandle`() {
+    fun `Response decode on empty body closes response and releases abortHandle`() {
         val resp = statusResponse(request("/no-content"), Status.NO_CONTENT, body = null)
         resp.abortHandle = Runnable { }
         val serde =
             object : Serde {
-                override val serializer: Serializer
-                    get() = throw UnsupportedOperationException()
-                override val deserializer: Deserializer
-                    get() = throw UnsupportedOperationException()
+                override val mediaType: MediaType = MediaType.APPLICATION_JSON
 
-                override fun contentType(): MediaType = MediaType.APPLICATION_JSON
+                override fun <T : Any> encode(
+                    value: T,
+                    type: TypeRef<T>,
+                    output: OutputStream,
+                ): Unit = throw UnsupportedOperationException()
+
+                override fun <T : Any> decode(
+                    input: InputStream,
+                    type: TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
             }
-        assertFailsWith<SerdeException> { resp.deserialize(serde, String::class.java) }
-        assertNull(resp.abortHandle, "deserialize on null body must close Response and clear abortHandle")
+        assertFailsWith<SerdeException> { resp.decode(serde, TypeRef.of(String::class.java)) }
+        assertNull(resp.abortHandle, "decode on empty body must close Response and clear abortHandle")
     }
 
     // ---- External delegating HttpTransport overriding isNonBlocking() ----

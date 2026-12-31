@@ -12,44 +12,43 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
 import java.lang.reflect.WildcardType
-import java.lang.reflect.Array as ReflectArray
+import java.util.Objects
 
 /**
- * Captures a full generic [Type] at compile time so a [Deserializer] can materialize parametric
- * targets (`List<User>`, `Map<String, User>`) that a bare [Class] token would erase.
+ * Carries a full generic [Type] at runtime so a [Serde] can encode and decode parametric targets
+ * (`List<User>`, `Map<String, User>`, `Envelope<User>`) that a bare [Class] token would erase.
  *
- * Usage — always as an anonymous subclass, so the type argument is reified into the class's
- * generic superclass:
+ * Build a token either by capturing it at a concrete call site — via [typeRef] in Kotlin or a
+ * direct anonymous subclass `new TypeRef<List<User>>() {}` in Java — or from its parts with [of],
+ * [listOf], [mapOf], and [parameterized].
  *
- * ```
- * val users: List<User> = deserializer.deserialize(json, object : TypeRef<List<User>>() {})
- * ```
+ * Equality is intentionally inherited from [Any] (reference identity): Kotlin captures a
+ * read-only `List<User>` as `List<? extends User>`, whereas [listOf] builds `List<User>`, so a
+ * captured token and a constructed token for the same target do not carry identical reflective
+ * trees even though codecs handle them alike.
  *
- * This is the [Gson](https://github.com/google/gson) `TypeToken` / Jackson `TypeReference` pattern:
- * an empty anonymous subclass records `TypeRef<List<User>>` as its `genericSuperclass`, and the
- * constructor reads the `List<User>` type argument back out via reflection. `sdk-core` stays
- * dependency-free — this uses only `java.lang.reflect`, no serde library types leak into core.
- *
- * `sdk-core`'s default [Deserializer.deserialize] can honour a `TypeRef` only when it wraps a plain
- * [Class] (no type arguments); a serde that resolves generics (e.g. `JacksonSerde`) overrides the
- * `TypeRef` overloads to decode parametric targets.
- *
- * @param T The type captured by this reference.
+ * @param T The type represented by this token.
  */
-public abstract class TypeRef<T> protected constructor() {
+public abstract class TypeRef<T> {
     /**
-     * The captured generic [Type]. For `object : TypeRef<List<User>>() {}` this is the
-     * [ParameterizedType] `List<User>`; for `object : TypeRef<User>() {}` it is the [Class] `User`.
+     * The full reflective [Type]. For `object : TypeRef<List<User>>() {}` or
+     * `TypeRef.listOf(TypeRef.of(User::class.java))` this is a [ParameterizedType]; for
+     * `TypeRef.of(User::class.java)` it is `User::class.java`.
      */
     public val type: Type
 
     /**
-     * The erased raw [Class] of [type] — `List` for `List<User>`, `User` for `User`. Useful for
-     * `instanceof`-style checks and for a [Deserializer] to detect the non-parametric fast path.
+     * Captures the type argument `T` from a direct concrete subclass of [TypeRef].
+     *
+     * Rejects intermediate subclasses (which would silently capture the wrong type parameter),
+     * raw subclasses without a type argument, and types containing an unresolved [TypeVariable].
      */
-    public val rawClass: Class<*>
-
-    init {
+    protected constructor() {
+        require(javaClass.superclass === TypeRef::class.java) {
+            "TypeRef must be created as a direct subclass of TypeRef, not through " +
+                "${javaClass.superclass?.name}. Use object : TypeRef<...>() {}, typeRef<...>(), " +
+                "or TypeRef.listOf / TypeRef.parameterized."
+        }
         val superClass = javaClass.genericSuperclass
         require(superClass is ParameterizedType) {
             "TypeRef must be created as an anonymous subclass with a type argument, " +
@@ -63,10 +62,128 @@ public abstract class TypeRef<T> protected constructor() {
                 "bound and would silently decode into the wrong type."
         }
         type = captured
-        rawClass = rawClassOf(type)
     }
 
-    private companion object {
+    private constructor(resolvedType: Type) {
+        type = resolvedType
+    }
+
+    /** Returns the reflective type name of [type]. */
+    override fun toString(): String = type.typeName
+
+    private class Resolved<T>(resolvedType: Type) : TypeRef<T>(resolvedType)
+
+    private class SyntheticParameterizedType(
+        private val raw: Class<*>,
+        private val args: Array<Type>,
+        private val owner: Type?,
+    ) : ParameterizedType {
+        override fun getActualTypeArguments(): Array<Type> = args.clone()
+
+        override fun getRawType(): Type = raw
+
+        override fun getOwnerType(): Type? = owner
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ParameterizedType) return false
+            return Objects.equals(owner, other.ownerType) &&
+                Objects.equals(raw, other.rawType) &&
+                args.contentEquals(other.actualTypeArguments)
+        }
+
+        // Matches the JDK ParameterizedTypeImpl hashCode contract.
+        override fun hashCode(): Int = args.contentHashCode() xor Objects.hashCode(owner) xor Objects.hashCode(raw)
+
+        override fun toString(): String =
+            buildString {
+                if (owner != null) {
+                    append(owner.typeName)
+                    append(if (owner is ParameterizedType) '.' else '$')
+                    append(raw.simpleName)
+                } else {
+                    append(raw.name)
+                }
+                if (args.isNotEmpty()) {
+                    append('<')
+                    for (i in args.indices) {
+                        if (i > 0) append(", ")
+                        append(args[i].typeName)
+                    }
+                    append('>')
+                }
+            }
+    }
+
+    public companion object {
+        /**
+         * Builds a [TypeRef] for a non-generic class [type].
+         *
+         * Primitive classes (such as `Int::class.java` in Kotlin or `int.class` in Java) are boxed
+         * to their wrapper types so container compositions like `listOf(of(Int::class.java))`
+         * preserve `null` elements rather than coercing them to primitive zeroes.
+         *
+         * @throws IllegalArgumentException if [type] declares type parameters.
+         */
+        @JvmStatic
+        public fun <T : Any> of(type: Class<T>): TypeRef<T> {
+            require(type.typeParameters.isEmpty()) {
+                "${type.name} is generic and declares ${type.typeParameters.size} type parameter(s); " +
+                    "use TypeRef.listOf, TypeRef.mapOf, or TypeRef.parameterized instead."
+            }
+            val resolved: Type = if (type.isPrimitive) boxPrimitive(type) else type
+            return Resolved(resolved)
+        }
+
+        /** Builds a [TypeRef] for `List<E>` from its [element] token. */
+        @JvmStatic
+        public fun <E : Any> listOf(element: TypeRef<E>): TypeRef<List<E>> =
+            Resolved(SyntheticParameterizedType(List::class.java, arrayOf(element.type), owner = null))
+
+        /** Builds a [TypeRef] for `Map<K, V>` from its [key] and [value] tokens. */
+        @JvmStatic
+        public fun <K : Any, V : Any> mapOf(
+            key: TypeRef<K>,
+            value: TypeRef<V>,
+        ): TypeRef<Map<K, V>> =
+            Resolved(SyntheticParameterizedType(Map::class.java, arrayOf(key.type, value.type), owner = null))
+
+        /**
+         * Builds a [TypeRef] for a parameterized class [raw] applied to [arguments].
+         *
+         * @throws IllegalArgumentException if [raw] is not generic or [arguments] count does not
+         *   match `raw.typeParameters.size`.
+         */
+        @JvmStatic
+        public fun <T : Any> parameterized(
+            raw: Class<in T>,
+            vararg arguments: TypeRef<*>,
+        ): TypeRef<T> {
+            val expected = raw.typeParameters.size
+            require(expected > 0) {
+                "${raw.name} declares no type parameters; use TypeRef.of instead."
+            }
+            require(arguments.size == expected) {
+                "${raw.name} declares $expected type parameter(s), got ${arguments.size}."
+            }
+            val types = Array<Type>(arguments.size) { arguments[it].type }
+            return Resolved(SyntheticParameterizedType(raw, types, owner = raw.declaringClass))
+        }
+
+        private fun boxPrimitive(type: Class<*>): Class<*> =
+            when (type) {
+                Boolean::class.javaPrimitiveType -> Boolean::class.javaObjectType
+                Byte::class.javaPrimitiveType -> Byte::class.javaObjectType
+                Short::class.javaPrimitiveType -> Short::class.javaObjectType
+                Char::class.javaPrimitiveType -> Char::class.javaObjectType
+                Int::class.javaPrimitiveType -> Int::class.javaObjectType
+                Long::class.javaPrimitiveType -> Long::class.javaObjectType
+                Float::class.javaPrimitiveType -> Float::class.javaObjectType
+                Double::class.javaPrimitiveType -> Double::class.javaObjectType
+                Void.TYPE -> Void::class.java
+                else -> type
+            }
+
         /**
          * True when [type] is, or transitively contains, an unresolved [TypeVariable]. Such a type
          * was captured where the argument is erased (a generic function or subclass), so decoding it
@@ -82,17 +199,8 @@ public abstract class TypeRef<T> protected constructor() {
                         type.lowerBounds.any(::containsTypeVariable)
                 else -> false
             }
-
-        /** Resolves the erased raw [Class] backing any reflective [Type]. */
-        private fun rawClassOf(type: Type): Class<*> =
-            when (type) {
-                is Class<*> -> type
-                is ParameterizedType -> type.rawType as Class<*>
-                is GenericArrayType ->
-                    ReflectArray.newInstance(rawClassOf(type.genericComponentType), 0).javaClass
-                is WildcardType -> rawClassOf(type.upperBounds.first())
-                is TypeVariable<*> -> rawClassOf(type.bounds.first())
-                else -> Any::class.java
-            }
     }
 }
+
+/** Captures the reified type [T] as a [TypeRef] at the call site. */
+public inline fun <reified T : Any> typeRef(): TypeRef<T> = object : TypeRef<T>() {}

@@ -15,10 +15,12 @@ import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.pipeline.asNullable
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
@@ -26,6 +28,9 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.readStrict
+import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.TypeRef
+import org.dexpace.sdk.core.serde.decode
 import java.io.IOException
 
 /**
@@ -80,6 +85,32 @@ public class ErrorResponse private constructor(
             String(body, mediaType?.charset ?: Charsets.UTF_8)
         }
 
+    /**
+     * Decodes the captured error-response body into a value of [type] using [serde], returning
+     * `null` when the captured body is empty or decoding fails.
+     *
+     * Because the body is already captured in memory, this method may be called repeatedly with
+     * different target types. Exceptions from [serde] are logged at `DEBUG` and mapped to `null`;
+     * [Error]s (including [VirtualMachineError]) propagate unchanged.
+     */
+    public fun <T : Any> decodeBodyOrNull(
+        serde: Serde,
+        type: TypeRef<T>,
+    ): T? {
+        if (body.isEmpty()) {
+            return null
+        }
+        return try {
+            asNullable(serde.decode(body, type))
+        } catch (e: Exception) {
+            logger.atDebug()
+                .event("http.error.decode_failed")
+                .cause(e)
+                .log("ErrorResponse.decodeBodyOrNull: decoder threw; returning null")
+            null
+        }
+    }
+
     override fun toString(): String =
         buildString {
             append("ErrorResponse(")
@@ -101,6 +132,8 @@ public class ErrorResponse private constructor(
     )
 
     public companion object {
+        private val logger: ClientLogger = ClientLogger(ErrorResponse::class.java)
+
         /** Default maximum number of error-body bytes captured by [read] (1 MiB). */
         public const val DEFAULT_MAX_BODY_BYTES: Int = 1024 * 1024
 

@@ -11,9 +11,9 @@ import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
-import org.dexpace.sdk.core.serde.Serializer
+import org.dexpace.sdk.core.serde.TypeRef
+import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,52 +49,35 @@ class MultipartBodyTest {
         return p
     }
 
-    /** A trivial [Serde] that encodes a String as raw UTF-8 — no Jackson in core. */
+    /** A trivial [Serde] that encodes any value as raw UTF-8 — no Jackson in core. */
     private object StringSerde : Serde {
-        override val serializer: Serializer =
-            object : Serializer {
-                override fun serialize(input: Any): String = input.toString()
+        override val mediaType: MediaType = CommonMediaTypes.TEXT_PLAIN
 
-                override fun serializeToByteArray(input: Any): ByteArray = input.toString().toByteArray(Charsets.UTF_8)
+        override fun <T : Any> encode(
+            value: T,
+            type: TypeRef<T>,
+            output: OutputStream,
+        ) {
+            output.write(value.toString().toByteArray(Charsets.UTF_8))
+        }
 
-                override fun serialize(
-                    input: Any,
-                    outputStream: OutputStream,
-                ) {
-                    outputStream.write(serializeToByteArray(input))
-                }
-
-                override fun serialize(
-                    input: Any,
-                    buffer: ByteArray,
-                    offset: Int,
-                ): Int {
-                    val bytes = serializeToByteArray(input)
-                    System.arraycopy(bytes, 0, buffer, offset, bytes.size)
-                    return bytes.size
-                }
-            }
-
-        override val deserializer: Deserializer =
-            object : Deserializer {
-                override fun <T> deserialize(
-                    input: String,
-                    type: Class<T>,
-                ): T = throw UnsupportedOperationException()
-
-                override fun <T> deserialize(
-                    input: ByteArray,
-                    type: Class<T>,
-                ): T = throw UnsupportedOperationException()
-
-                override fun <T> deserialize(
-                    inputStream: java.io.InputStream,
-                    type: Class<T>,
-                ): T = throw UnsupportedOperationException()
-            }
-
-        override fun contentType() = CommonMediaTypes.TEXT_PLAIN
+        override fun <T : Any> decode(
+            input: InputStream,
+            type: TypeRef<T>,
+        ): T = throw UnsupportedOperationException()
     }
+
+    private val stringType = TypeRef.of(String::class.java)
+
+    private fun encodedPart(
+        name: String,
+        value: String,
+        mediaType: MediaType = StringSerde.mediaType,
+    ): MultipartBody.Part =
+        MultipartBody.Part.create(
+            name,
+            RequestBody.encoded(StringSerde, value, stringType, mediaType),
+        )
 
     private fun drain(body: RequestBody): ByteArray {
         val buf = Io.provider.buffer()
@@ -120,7 +103,7 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("abc123")
-                .addPart("field", "value", StringSerde)
+                .addPart(encodedPart("field", "value"))
                 .build()
         val mediaType = body.mediaType()
         assertEquals("multipart", mediaType.type)
@@ -148,8 +131,8 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("len-check")
-                .addPart("a", "hello", StringSerde, CommonMediaTypes.TEXT_PLAIN)
-                .addPart("b", "world", StringSerde)
+                .addPart(encodedPart("a", "hello", CommonMediaTypes.TEXT_PLAIN))
+                .addPart(encodedPart("b", "world"))
                 .build()
         val written = drain(body)
         assertEquals(written.size.toLong(), body.contentLength())
@@ -161,7 +144,7 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("mixed-check")
-                .addPart("meta", "some-json", StringSerde, CommonMediaTypes.APPLICATION_JSON)
+                .addPart(encodedPart("meta", "some-json", CommonMediaTypes.APPLICATION_JSON))
                 .addFile("upload", file, "report.bin", CommonMediaTypes.APPLICATION_OCTET_STREAM)
                 .build()
         val written = drain(body)
@@ -197,7 +180,7 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("BOUNDARY")
-                .addPart("name", "Omar", StringSerde, CommonMediaTypes.TEXT_PLAIN)
+                .addPart(encodedPart("name", "Omar", CommonMediaTypes.TEXT_PLAIN))
                 .build()
         val wire = String(drain(body), Charsets.UTF_8)
         val expected =
@@ -229,12 +212,11 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("END")
-                .addPart("a", "1", StringSerde)
-                .addPart("b", "2", StringSerde)
+                .addPart(encodedPart("a", "1"))
+                .addPart(encodedPart("b", "2"))
                 .build()
         val wire = String(drain(body), Charsets.UTF_8)
         assertTrue(wire.endsWith("--END--\r\n"))
-        // The closing delimiter appears once; the opening delimiters appear per part.
         assertEquals(2, "--END\r\n".toRegex().findAll(wire).count())
     }
 
@@ -249,7 +231,6 @@ class MultipartBodyTest {
         val wire = String(drain(body), Charsets.UTF_8)
         assertContains(wire, "name=\"na%22me\"")
         assertContains(wire, "filename=\"a%0D%0Ab%22c.txt\"")
-        // No raw CR/LF smuggled into the header beyond the framing CRLFs.
         assertFalse(wire.contains("a\r\nb"))
     }
 
@@ -263,7 +244,7 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary("REPLAY")
-                .addPart("a", "value", StringSerde)
+                .addPart(encodedPart("a", "value"))
                 .addFile("f", file)
                 .build()
         assertTrue(body.isReplayable())
@@ -296,18 +277,17 @@ class MultipartBodyTest {
         val replayable = body.toReplayable()
         assertNotEquals(body, replayable)
         assertTrue(replayable.isReplayable())
-        // The buffered copy is byte-identical to a fresh render would have been.
         val rendered = String(drain(replayable), Charsets.UTF_8)
         assertContains(rendered, "streamed")
         assertContains(rendered, "--ONESHOT--\r\n")
     }
 
     @Test
-    fun `serialized part uses the serde and carries the declared media type`() {
+    fun `encoded part uses the serde and carries the declared media type`() {
         val body =
             MultipartBody.builder()
                 .boundary("S")
-                .addPart("payload", "raw-value", StringSerde, CommonMediaTypes.APPLICATION_JSON)
+                .addPart(encodedPart("payload", "raw-value", CommonMediaTypes.APPLICATION_JSON))
                 .build()
         val wire = String(drain(body), Charsets.UTF_8)
         assertContains(wire, "Content-Type: application/json")
@@ -315,13 +295,13 @@ class MultipartBodyTest {
     }
 
     @Test
-    fun `serialized part without an explicit media type defaults its Content-Type to the serde's`() {
-        // Mirrors RequestBody.create(value, serde): when the caller omits a media type, the part's
-        // Content-Type falls back to Serde.contentType() (here text/plain) rather than being absent.
+    fun `encoded part without an explicit media type defaults its Content-Type to the serde mediaType`() {
         val body =
             MultipartBody.builder()
                 .boundary("D")
-                .addPart("payload", "raw-value", StringSerde)
+                .addPart(
+                    MultipartBody.Part.create("payload", RequestBody.encoded(StringSerde, "raw-value", stringType)),
+                )
                 .build()
         val wire = String(drain(body), Charsets.UTF_8)
         assertContains(wire, "Content-Type: text/plain")
@@ -330,18 +310,17 @@ class MultipartBodyTest {
 
     @Test
     fun `parts is a defensive copy`() {
-        val builder = MultipartBody.builder().boundary("B").addPart("a", "1", StringSerde)
+        val builder = MultipartBody.builder().boundary("B").addPart(encodedPart("a", "1"))
         val body = builder.build()
         assertEquals(1, body.parts.size)
-        // Mutating the source after construction must not affect the built body.
-        builder.addPart("b", "2", StringSerde)
+        builder.addPart(encodedPart("b", "2"))
         assertEquals(1, body.parts.size)
     }
 
     @Test
     fun `empty part name is rejected`() {
         assertFailsWith<IllegalArgumentException> {
-            MultipartBody.Part.serialized("", "v", StringSerde)
+            MultipartBody.Part.create("", RequestBody.encoded(StringSerde, "v", stringType))
         }
     }
 
@@ -376,10 +355,9 @@ class MultipartBodyTest {
         val body =
             MultipartBody.builder()
                 .boundary(allowed)
-                .addPart("a", "1", StringSerde)
+                .addPart(encodedPart("a", "1"))
                 .build()
         assertEquals(allowed, body.boundary)
-        // The boundary still round-trips through the media type and the frame.
         assertEquals(allowed, body.mediaType().parameters["boundary"])
         assertContains(String(drain(body), Charsets.UTF_8), "--$allowed\r\n")
     }
@@ -393,15 +371,14 @@ class MultipartBodyTest {
         val original =
             MultipartBody.builder()
                 .boundary("orig")
-                .addPart("a", "1", StringSerde)
+                .addPart(encodedPart("a", "1"))
                 .build()
         val derived =
             original.newBuilder()
-                .addPart("b", "2", StringSerde)
+                .addPart(encodedPart("b", "2"))
                 .build()
         assertEquals("orig", derived.boundary)
         assertEquals(2, derived.parts.size)
-        // The original is untouched — its parts list is not shared with the derived builder.
         assertEquals(1, original.parts.size)
         val wire = String(drain(derived), Charsets.UTF_8)
         assertContains(wire, "--orig\r\n")

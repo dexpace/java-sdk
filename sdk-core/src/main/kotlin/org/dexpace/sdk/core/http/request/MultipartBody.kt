@@ -10,7 +10,6 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.internal.immutableList
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.serde.Serde
 import java.io.IOException
 import java.nio.file.Path
 import java.security.SecureRandom
@@ -32,9 +31,8 @@ import java.security.SecureRandom
  * - **File parts** ([Part.file]) wrap a [FileRequestBody]; the bytes stream straight off disk, and a
  *   transport that recognises [FileRequestBody] could still dispatch a zero-copy transfer for the
  *   file region (the multipart framing around it is written normally).
- * - **Value parts** ([Part.serialized]) encode an arbitrary object through the [Serde] SPI at
- *   construction time, so no serializer is required at send time and `sdk-core` keeps zero runtime
- *   serialization deps.
+ * - **Encoded parts** wrap [RequestBody.encoded] via [Part.create], encoding at construction time
+ *   so `sdk-core` keeps zero runtime serialization deps.
  * - **Raw parts** ([Part.create]) wrap any [RequestBody] you already have.
  *
  * ## Length and replayability
@@ -167,33 +165,7 @@ public class MultipartBody private constructor(
                 file: Path,
                 filename: String? = file.fileName?.toString(),
                 mediaType: MediaType? = null,
-            ): Part {
-                val body = FileRequestBody(file, mediaType)
-                return Part(buildHeaders(name, filename, body.mediaType()), body)
-            }
-
-            /**
-             * A value field named [name] whose [value] is encoded through [serde]'s serializer at
-             * construction time. The resulting bytes are replayable.
-             *
-             * When [mediaType] is `null` the part's `Content-Type` defaults to [Serde.contentType]
-             * (typically `application/json`) — mirroring `RequestBody.create(value, serde)`. Pass an
-             * explicit [mediaType] to override it (the serialized bytes are opaque to `sdk-core`, so
-             * the caller may name a different type).
-             */
-            @JvmStatic
-            @JvmOverloads
-            public fun serialized(
-                name: String,
-                value: Any,
-                serde: Serde,
-                mediaType: MediaType? = null,
-            ): Part {
-                val bytes = serde.serializer.serializeToByteArray(value)
-                val resolvedMediaType = mediaType ?: serde.contentType()
-                val body = RequestBody.create(bytes, resolvedMediaType)
-                return Part(buildHeaders(name, null, resolvedMediaType), body)
-            }
+            ): Part = create(name, FileRequestBody(file, mediaType), filename)
 
             private fun buildHeaders(
                 name: String,
@@ -260,15 +232,6 @@ public class MultipartBody private constructor(
 
         /** Appends [part] in send order. */
         public fun addPart(part: Part): Builder = apply { parts.add(part) }
-
-        /** Convenience: appends a value field named [name] encoded through [serde]. */
-        @JvmOverloads
-        public fun addPart(
-            name: String,
-            value: Any,
-            serde: Serde,
-            mediaType: MediaType? = null,
-        ): Builder = apply { parts.add(Part.serialized(name, value, serde, mediaType)) }
 
         /**
          * Convenience: appends a file field named [name].

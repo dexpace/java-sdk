@@ -1059,8 +1059,8 @@ class JsonFieldModuleTest {
                             repeat(200) { i ->
                                 val pet: Animal = if (i % 2 == 0) Dog("d$thread-$i") else Cat(i)
                                 val mixed = Mixed(JsonField.known("t$i"), JsonField.known(pet), JsonField.Null)
-                                val json = serde.serializer.serialize(mixed)
-                                assertEquals(mixed, serde.deserializer.deserialize(json, Mixed::class.java), json)
+                                val json = serde.encodeJson(mixed)
+                                assertEquals(mixed, serde.decodeJson<Mixed>(json), json)
                             }
                         },
                     )
@@ -1525,28 +1525,60 @@ class JsonFieldModuleTest {
             val failure = assertFailsWith<MismatchedInputException> { readStrictLenient(token, type) }
             assertTrue(failure.originalMessage.contains("'$buffered'"), failure.originalMessage)
         }
+        val rawValueHolder =
+            object {
+                @Suppress("unused")
+                @get:com.fasterxml.jackson.annotation.JsonRawValue
+                val raw: String = """{"a":1}"""
+            }
+        val rawValueErr =
+            assertFailsWith<IllegalArgumentException> {
+                mapper.convertValue(rawValueHolder, object : TypeReference<Map<String, JsonValue>>() {})
+            }
+        assertIs<MismatchedInputException>(rawValueErr.cause)
+        assertTrue(rawValueErr.cause!!.message.orEmpty().contains("RawValue"), rawValueErr.cause!!.message)
+    }
+
+    data class PetCollectionHolder(val pets: JsonField<Collection<Animal>> = JsonField.Absent)
+
+    data class PetListHolder(val pets: JsonField<List<Animal>> = JsonField.Absent)
+
+    @Test
+    fun `JsonField of Collection of polymorphic base keeps type ids for HashMap values view`() {
+        val backing = HashMap<String, Animal>().apply { put("first", Cat(9)) }
+        val json = mapper.writeValueAsString(PetCollectionHolder(JsonField.known(backing.values)))
+        assertEquals("""{"pets":[{"type":"cat","lives":9}]}""", json)
+        assertEquals(PetListHolder(JsonField.known(listOf(Cat(9)))), mapper.readValue<PetListHolder>(json))
     }
 
     // ----- registration -----
 
+    private inline fun <reified T : Any> org.dexpace.sdk.core.serde.Serde.encodeJson(value: T): String =
+        java.io.ByteArrayOutputStream().also { out ->
+            encode(value, org.dexpace.sdk.core.serde.typeRef<T>(), out)
+        }.toByteArray().decodeToString()
+
+    private inline fun <reified T : Any> org.dexpace.sdk.core.serde.Serde.decodeJson(json: String): T =
+        decode(json.byteInputStream(), org.dexpace.sdk.core.serde.typeRef<T>())
+
     @Test
     fun `JacksonSerde from a bare mapper wires JsonField and JsonValue`() {
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule())
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
-        val decimal = serde.deserializer.deserialize("""{"d":1.000000000000000001}""", DecimalHolder::class.java)
+        assertEquals("""{}""", serde.encodeJson(Holder(JsonField.Absent)))
+        val decimal = serde.decodeJson<DecimalHolder>("""{"d":1.000000000000000001}""")
         assertEquals(JsonField.Known(BigDecimal("1.000000000000000001")), decimal.d)
-        val raw = serde.deserializer.deserialize("""{"n":{"v":1e400}}""", IntHolder::class.java)
+        val raw = serde.decodeJson<IntHolder>("""{"n":{"v":1e400}}""")
         assertEquals(JsonField.Raw(JsonValue.JsonObject.of(mapOf("v" to JsonValue.JsonNumber.of("1e400")))), raw.n)
-        assertEquals("""{"n":{"v":1e400}}""", serde.serializer.serialize(raw))
+        assertEquals("""{"n":{"v":1e400}}""", serde.encodeJson(raw))
     }
 
     @Test
     fun `JacksonSerde from a default mapper registers the module harmlessly and leaves a bare mapper untouched`() {
         val serde = JacksonSerde.create(JacksonObjectMappers.createDefault())
         val mixed = Mixed(pet = JsonField.known(Dog("rex")), n = JsonField.Raw(JsonValue.JsonNumber.of("1e400")))
-        val json = serde.serializer.serialize(mixed)
+        val json = serde.encodeJson(mixed)
         assertEquals("""{"pet":{"type":"dog","name":"rex"},"n":1e400}""", json)
-        assertEquals(mixed, serde.deserializer.deserialize(json, Mixed::class.java))
+        assertEquals(mixed, serde.decodeJson<Mixed>(json))
 
         val bare = ObjectMapper().registerKotlinModule()
         JacksonSerde.create(bare)
@@ -1556,7 +1588,7 @@ class JsonFieldModuleTest {
     @Test
     fun `JacksonSerde from wires JsonField even when Tristate registration is skipped`() {
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule(), registerTristateModule = false)
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
+        assertEquals("""{}""", serde.encodeJson(Holder(JsonField.Absent)))
     }
 
     @Test
@@ -1565,12 +1597,11 @@ class JsonFieldModuleTest {
             val noCopy = NoCopyMapper().registerKotlinModule()
             val serde = JacksonSerde.create(noCopy, registerTristateModule)
             assertSame(noCopy, serde.mapper, "registerTristateModule=$registerTristateModule")
-            assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
-            val raw = serde.deserializer.deserialize("""{"d":1e400}""", DoubleHolder::class.java)
+            assertEquals("""{}""", serde.encodeJson(Holder(JsonField.Absent)))
+            val raw = serde.decodeJson<DoubleHolder>("""{"d":1e400}""")
             assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e400")), raw.d)
-            assertEquals("""{"d":1e400}""", serde.serializer.serialize(raw))
-            // Tristate.Absent is omitted only when the Tristate module was registered too.
-            val absentOmitted = serde.serializer.serialize(Patch()) == "{}"
+            assertEquals("""{"d":1e400}""", serde.encodeJson(raw))
+            val absentOmitted = serde.encodeJson(Patch()) == "{}"
             assertEquals(registerTristateModule, absentOmitted, "registerTristateModule=$registerTristateModule")
         }
     }
@@ -1585,21 +1616,20 @@ class JsonFieldModuleTest {
         val known = Holder(JsonField.known("v"))
 
         val shadowed = JacksonSerde.create(ObjectMapper().registerKotlinModule().registerModule(marking()))
-        assertEquals("1e400", shadowed.serializer.serialize(raw))
-        assertEquals("""{"x":"v"}""", shadowed.serializer.serialize(known))
+        assertEquals("1e400", shadowed.encodeJson(raw))
+        assertEquals("""{"x":"v"}""", shadowed.encodeJson(known))
 
         val customised = JacksonSerde.withDefaults()
         customised.mapper.registerModule(marking())
-        assertEquals("\"custom\"", customised.serializer.serialize(raw))
-        assertEquals("""{"x":"custom"}""", customised.serializer.serialize(known))
-        // Absent is still omitted: that is the property writer's job, not the value serializer's.
-        assertEquals("""{}""", customised.serializer.serialize(Holder(JsonField.Absent)))
+        assertEquals("\"custom\"", customised.encodeJson(raw))
+        assertEquals("""{"x":"custom"}""", customised.encodeJson(known))
+        assertEquals("""{}""", customised.encodeJson(Holder(JsonField.Absent)))
     }
 
     @Test
     fun `a caller module that shares the simple name does not shadow the SDK module`() {
         val sameName = SimpleModule("JsonFieldModule", Version.unknownVersion())
         val serde = JacksonSerde.create(ObjectMapper().registerKotlinModule().registerModule(sameName))
-        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Absent)))
+        assertEquals("""{}""", serde.encodeJson(Holder(JsonField.Absent)))
     }
 }

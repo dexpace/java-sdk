@@ -31,10 +31,14 @@
 # by reflection, so its member names must survive.
 -keep class org.dexpace.sdk.core.client.HttpTransport { *; }
 
-# Serde SPI. JacksonSerde and any other implementation are reached through these interfaces.
+# Serde SPI. JacksonSerde and any other implementation are reached through this interface.
 -keep class org.dexpace.sdk.core.serde.Serde { *; }
--keep class org.dexpace.sdk.core.serde.Serializer { *; }
--keep class org.dexpace.sdk.core.serde.Deserializer { *; }
+
+# TypeRef captures its generic type argument from the direct anonymous subclass's genericSuperclass
+# (via the JVM Signature attribute). Keep the base class and any subclass that survives shrinking
+# so R8 preserves their superclass Signature while still allowing renaming and dead-code removal.
+-keep,allowobfuscation,allowshrinking class org.dexpace.sdk.core.serde.TypeRef
+-keep,allowobfuscation,allowshrinking class * extends org.dexpace.sdk.core.serde.TypeRef
 
 # --- Immutable HTTP models and their builders ----------------------------------------
 
@@ -84,11 +88,12 @@
 -keep class org.dexpace.sdk.core.serde.JsonValue$JsonNull { *; }
 
 # Kotlin emits @Metadata on every class; reflective Kotlin tooling (including Jackson's Kotlin
-# module) reads it to recover constructor parameter names and nullability. Strip it and
-# data-class binding silently degrades, so keep the annotation across the toolkit.
+# module) reads it to recover constructor parameter names and nullability. Signature is required
+# by TypeRef subclasses to read their reified genericSuperclass at runtime. Strip either and
+# reflective binding or TypeRef capture breaks, so keep these attributes across the program.
 #
 # Scope note: `-keepattributes` is a global directive. Because this file ships under
 # META-INF/proguard, depending on sdk-core adds these attributes to the consumer's *entire*
 # program, not just the SDK's classes.
--keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+-keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault
 -keep class kotlin.Metadata { *; }

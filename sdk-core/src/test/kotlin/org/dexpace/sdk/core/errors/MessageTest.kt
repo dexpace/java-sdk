@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.operation.OperationRequest
@@ -168,6 +169,46 @@ class MessageTest {
             }
         assertNoLeak(oneShotEx.message)
         assertNoLeak(oneShotEx.cause?.message)
+    }
+
+    @Test
+    fun `Response decode empty-body message names status, method, origin, and type without leaking path or secrets`() {
+        val req =
+            Request.builder()
+                .method(Method.POST)
+                .url("https://alice:$userPass@api.example.com:8443/$botToken/items?api_key=$querySecret")
+                .body(RequestBody.create("ok"))
+                .build()
+        val resp =
+            Response.builder()
+                .request(req)
+                .status(Status.NO_CONTENT)
+                .protocol(Protocol.HTTP_1_1)
+                .build()
+        val stubSerde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = org.dexpace.sdk.core.http.common.MediaType.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = throw UnsupportedOperationException()
+
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
+            }
+
+        val ex =
+            assertFailsWith<org.dexpace.sdk.core.serde.DeserializationException> {
+                resp.decode(stubSerde, org.dexpace.sdk.core.serde.TypeRef.of(String::class.java))
+            }
+        assertNoLeak(ex.message)
+        assertTrue(ex.message.orEmpty().contains("204"), ex.message)
+        assertTrue(ex.message.orEmpty().contains("POST https://api.example.com:8443"), ex.message)
+        assertTrue(ex.message.orEmpty().contains(String::class.java.name), ex.message)
     }
 
     private fun assertNoLeak(message: String?) {

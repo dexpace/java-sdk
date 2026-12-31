@@ -103,6 +103,19 @@ class ResponseHandlerTest {
         assertEquals("", ResponseHandler.string().handle(resp))
     }
 
+    @Test
+    fun `string handler throws HttpException on 404 and 304 and closes response`() {
+        for (status in listOf(Status.NOT_FOUND, Status.NOT_MODIFIED)) {
+            val body = CountingBody("not-ok")
+            val ex =
+                assertFailsWith<org.dexpace.sdk.core.errors.HttpException> {
+                    ResponseHandler.string().handle(response(status = status, body = body))
+                }
+            assertEquals(status, ex.status)
+            assertEquals(1, body.closeCount.get())
+        }
+    }
+
     // ---- ResponseHandler.discarding() ----
 
     @Test
@@ -117,6 +130,54 @@ class ResponseHandlerTest {
     @Test
     fun `discarding handler tolerates a bodyless response`() {
         ResponseHandler.discarding().handle(response(body = null))
+    }
+
+    @Test
+    fun `discarding handler throws HttpException on 404 and 304 and closes response`() {
+        for (status in listOf(Status.NOT_FOUND, Status.NOT_MODIFIED)) {
+            val body = CountingBody("error-body")
+            val ex =
+                assertFailsWith<org.dexpace.sdk.core.errors.HttpException> {
+                    ResponseHandler.discarding().handle(response(status = status, body = body))
+                }
+            assertEquals(status, ex.status)
+            assertEquals(1, body.closeCount.get())
+        }
+    }
+
+    // ---- ResponseHandler.decoding() ----
+
+    @Test
+    fun `decoding handler decodes 2xx and throws HttpException on 404`() {
+        val serde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = org.dexpace.sdk.core.http.common.CommonMediaTypes.TEXT_PLAIN
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = throw UnsupportedOperationException()
+
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = input.readBytes().decodeToString() as T
+            }
+        val handler = ResponseHandler.decoding(serde, org.dexpace.sdk.core.serde.TypeRef.of(String::class.java))
+
+        val okBody = CountingBody("decoded-text")
+        assertEquals("decoded-text", handler.handle(response(body = okBody)))
+        assertEquals(1, okBody.closeCount.get())
+
+        val errBody = CountingBody("missing")
+        val ex =
+            assertFailsWith<org.dexpace.sdk.core.errors.NotFoundException> {
+                handler.handle(response(status = Status.NOT_FOUND, body = errBody))
+            }
+        assertEquals("missing", ex.response.bodyString())
+        assertEquals(1, errBody.closeCount.get())
     }
 
     // ---- ParsedResponse: raw access without parsing ----

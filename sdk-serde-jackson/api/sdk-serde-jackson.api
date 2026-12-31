@@ -6,15 +6,12 @@ public final class org/dexpace/sdk/serde/jackson/JacksonObjectMappers {
 public final class org/dexpace/sdk/serde/jackson/JacksonSerde : org/dexpace/sdk/core/serde/Serde {
 	public static final field Companion Lorg/dexpace/sdk/serde/jackson/JacksonSerde$Companion;
 	public synthetic fun <init> (Lcom/fasterxml/jackson/databind/ObjectMapper;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun contentType ()Lorg/dexpace/sdk/core/http/common/MediaType;
 	public static final fun create (Lcom/fasterxml/jackson/databind/ObjectMapper;)Lorg/dexpace/sdk/serde/jackson/JacksonSerde;
 	public static final fun create (Lcom/fasterxml/jackson/databind/ObjectMapper;Z)Lorg/dexpace/sdk/serde/jackson/JacksonSerde;
-	public final fun deserialize (Ljava/io/InputStream;Lcom/fasterxml/jackson/core/type/TypeReference;)Ljava/lang/Object;
-	public final fun deserialize (Ljava/lang/String;Lcom/fasterxml/jackson/core/type/TypeReference;)Ljava/lang/Object;
-	public final fun deserialize ([BLcom/fasterxml/jackson/core/type/TypeReference;)Ljava/lang/Object;
-	public fun getDeserializer ()Lorg/dexpace/sdk/core/serde/Deserializer;
+	public fun decode (Ljava/io/InputStream;Lorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
+	public fun encode (Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;Ljava/io/OutputStream;)V
 	public final fun getMapper ()Lcom/fasterxml/jackson/databind/ObjectMapper;
-	public fun getSerializer ()Lorg/dexpace/sdk/core/serde/Serializer;
+	public fun getMediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
 	public static final fun withDefaults ()Lorg/dexpace/sdk/serde/jackson/JacksonSerde;
 }
 
@@ -28,13 +25,6 @@ public final class org/dexpace/sdk/serde/jackson/JacksonSerde$Companion {
 public final class org/dexpace/sdk/serde/jackson/JsonFieldModule : com/fasterxml/jackson/databind/module/SimpleModule {
 	public fun <init> ()V
 	public fun setupModule (Lcom/fasterxml/jackson/databind/Module$SetupContext;)V
-}
-
-public final class org/dexpace/sdk/serde/jackson/JsonResponseHandlers {
-	public static final fun jsonHandler (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
-	public static final fun jsonHandler (Lorg/dexpace/sdk/serde/jackson/JacksonSerde;Lcom/fasterxml/jackson/core/type/TypeReference;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
-	public static final fun jsonSuccessHandler (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
-	public static final fun jsonSuccessHandler (Lorg/dexpace/sdk/serde/jackson/JacksonSerde;Lcom/fasterxml/jackson/core/type/TypeReference;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
 }
 
 public final class org/dexpace/sdk/serde/jackson/OpenEnumModule : com/fasterxml/jackson/databind/module/SimpleModule {

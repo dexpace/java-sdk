@@ -41,6 +41,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
@@ -335,6 +336,64 @@ class ErrorBoundaryTest {
         assertSame(handlerIo, p1.cause)
         val pClose = assertFailsWith<TransportException> { parsed.close() }
         assertSame(closeBoom, pClose.cause)
+
+        // Response.decode caller exit: read failure + close failure attached on cause, VME promotion,
+        // success-path close failure, and blocking interrupt -> CallCancelledException.
+        val echoSerde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = MediaType.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = throw UnsupportedOperationException()
+
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = input.readBytes().decodeToString() as T
+            }
+        val strType = org.dexpace.sdk.core.serde.TypeRef.of(String::class.java)
+        val decodeReadBoom = IOException("decode read failed")
+        val decodeCloseBoom = IOException("decode close failed")
+        val decodeEx =
+            assertFailsWith<TransportException> {
+                responseWithBody(failingBody(readErr = decodeReadBoom, closeErr = decodeCloseBoom))
+                    .decode(echoSerde, strType)
+            }
+        assertSame(decodeReadBoom, decodeEx.cause)
+        assertSame(decodeCloseBoom, decodeReadBoom.suppressed.single())
+
+        val decodeOom = OutOfMemoryError("decode close oom")
+        assertSame(
+            decodeOom,
+            assertFailsWith<OutOfMemoryError> {
+                responseWithBody(failingBody(readErr = IOException("r"), closeErr = decodeOom))
+                    .decode(echoSerde, strType)
+            },
+        )
+
+        val closeAfterDecode = IOException("close after decode")
+        val closeAfterEx =
+            assertFailsWith<TransportException> {
+                responseWithBody(failingBody(readErr = null, closeErr = closeAfterDecode, payload = "ok"))
+                    .decode(echoSerde, strType)
+            }
+        assertSame(closeAfterDecode, closeAfterEx.cause)
+
+        val intrRead = InterruptedIOException("interrupted read")
+        Thread.currentThread().interrupt()
+        try {
+            val cancelEx =
+                assertFailsWith<CallCancelledException> {
+                    responseWithBody(failingBody(readErr = intrRead, closeErr = null)).decode(echoSerde, strType)
+                }
+            assertSame(intrRead, cancelEx.cause)
+        } finally {
+            Thread.interrupted()
+        }
     }
 
     @Test
@@ -1009,13 +1068,21 @@ class ErrorBoundaryTest {
     private fun failingBody(
         readErr: Throwable?,
         closeErr: Throwable?,
+        payload: String = "",
     ): ResponseBody {
+        val bytes = payload.toByteArray()
+        var sent = false
         val src =
             object : Source {
                 override fun read(
                     sink: Buffer,
                     byteCount: Long,
                 ): Long {
+                    if (!sent && bytes.isNotEmpty()) {
+                        sent = true
+                        sink.write(bytes)
+                        return bytes.size.toLong()
+                    }
                     if (readErr != null) throw readErr
                     return -1L
                 }

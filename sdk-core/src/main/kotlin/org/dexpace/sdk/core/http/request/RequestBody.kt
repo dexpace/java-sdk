@@ -15,6 +15,9 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES_INT
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.SerdeException
+import org.dexpace.sdk.core.serde.TypeRef
+import org.dexpace.sdk.core.serde.encodeToBytes
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -193,20 +196,33 @@ public abstract class RequestBody {
         ): RequestBody = FileRequestBody(file, mediaType, offset, length)
 
         /**
-         * Creates a replayable request body by serializing [value] via [serde].
+         * Creates a replayable request body by encoding [value] with its declared [type] through
+         * [serde] immediately.
          *
-         * The [mediaType] defaults to [Serde.contentType] (typically `application/json`). Pass an
-         * explicit [mediaType] to override the content type for a given call without changing the
-         * serde's default (e.g. when a single serde instance is shared across multiple endpoints
-         * that agree on encoding but declare different `Content-Type` values).
+         * Because encoding runs eagerly before any request is sent, a [SerdeException] raised here
+         * reports `mayHaveReachedServer = false` (promoted to `true` if thrown from a hook after
+         * an earlier attempt may already have reached a server).
+         *
+         * The [mediaType] defaults to [Serde.mediaType] (typically `application/json`). Pass an
+         * explicit [mediaType] to override the `Content-Type` without changing the serde's default.
          */
         @JvmStatic
         @JvmOverloads
-        public fun create(
-            value: Any,
+        public fun <T : Any> encoded(
             serde: Serde,
-            mediaType: MediaType = serde.contentType(),
-        ): RequestBody = create(serde.serializer.serializeToByteArray(value), mediaType)
+            value: T,
+            type: TypeRef<T>,
+            mediaType: MediaType = serde.mediaType,
+        ): RequestBody {
+            val bytes =
+                try {
+                    serde.encodeToBytes(value, type)
+                } catch (e: SerdeException) {
+                    e.markNotReachedServer()
+                    throw e
+                }
+            return create(bytes, mediaType)
+        }
 
         /**
          * Creates a replayable `application/x-www-form-urlencoded` body from [formData].

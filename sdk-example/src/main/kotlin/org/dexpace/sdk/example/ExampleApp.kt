@@ -32,12 +32,12 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.parseWith
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
-import org.dexpace.sdk.serde.jackson.jsonHandler
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.net.URL
 import java.time.Duration
@@ -224,15 +224,12 @@ public fun createUser(
         .send(
             Request.builder()
                 .url(endpoint)
-                .post(RequestBody.create(request, serde))
+                .post(RequestBody.encoded(serde, request, TypeRef.of(CreateUserRequest::class.java)))
                 .addHeader(HttpHeaderName.ACCEPT, CommonMediaTypes.APPLICATION_JSON)
                 .build(),
             options,
         )
-        .use { response ->
-            response.throwOnError()
-            response.parseWith(jsonHandler(serde, User::class.java)).value()
-        }
+        .decode(serde, TypeRef.of(User::class.java))
 
 /** Issues a GET health probe through [pipeline] and returns its HTTP [Status]. */
 public fun checkHealth(

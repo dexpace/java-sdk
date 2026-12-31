@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.serde.jackson;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -17,6 +18,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.dexpace.sdk.core.serde.JsonField;
 import org.dexpace.sdk.core.serde.JsonValue;
 import org.dexpace.sdk.core.serde.Serde;
+import org.dexpace.sdk.core.serde.Serdes;
+import org.dexpace.sdk.core.serde.TypeRef;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,10 +110,12 @@ final class JsonFieldJavaModelTest {
     }
 
     private final Serde serde = JacksonSerde.withDefaults();
+    private final TypeRef<Account> accountType = TypeRef.of(Account.class);
+    private final TypeRef<Fatal> fatalType = TypeRef.of(Fatal.class);
 
     @Test
     void missingCreatorPropertiesDecodeToAbsentAndMissingJsonValueToNull() {
-        Account account = serde.getDeserializer().deserialize("{}", Account.class);
+        Account account = Serdes.decode(serde, "{}".getBytes(StandardCharsets.UTF_8), accountType);
 
         assertSame(JsonField.Absent.INSTANCE, account.name());
         assertSame(JsonField.Absent.INSTANCE, account.limit());
@@ -122,7 +127,7 @@ final class JsonFieldJavaModelTest {
         String json = "{\"name\":\"ada\",\"limit\":{\"max\":1.10},\"metadata\":null,"
                 + "\"balance\":1.000000000000000001,\"ratio\":1e400,\"tags\":[\"a\",-0]}";
 
-        Account account = serde.getDeserializer().deserialize(json, Account.class);
+        Account account = Serdes.decode(serde, json.getBytes(StandardCharsets.UTF_8), accountType);
 
         assertEquals(JsonField.<String>known("ada"), account.name());
         JsonField<Integer> expectedLimit =
@@ -130,14 +135,14 @@ final class JsonFieldJavaModelTest {
         assertEquals(expectedLimit, account.limit());
         assertSame(JsonValue.JsonNull.INSTANCE, account.metadata());
         assertEquals(JsonValue.JsonNumber.of("1.000000000000000001"), account.additionalProperties().get("balance"));
-        assertEquals(json, serde.getSerializer().serialize(account));
+        assertEquals(json, new String(Serdes.encodeToBytes(serde, account, accountType), StandardCharsets.UTF_8));
     }
 
     @Test
     void anErrorRaisedByAJavaSetterOrCreatorPropagates() {
-        assertThrows(AssertionError.class, () -> serde.getDeserializer()
-                .deserialize("{\"setter\":{\"max\":1},\"other\":\"x\"}", Fatal.class));
-        assertThrows(AssertionError.class, () -> serde.getDeserializer()
-                .deserialize("{\"creator\":{\"max\":1},\"other\":\"x\"}", Fatal.class));
+        assertThrows(AssertionError.class, () -> Serdes.decode(
+                serde, "{\"setter\":{\"max\":1},\"other\":\"x\"}".getBytes(StandardCharsets.UTF_8), fatalType));
+        assertThrows(AssertionError.class, () -> Serdes.decode(
+                serde, "{\"creator\":{\"max\":1},\"other\":\"x\"}".getBytes(StandardCharsets.UTF_8), fatalType));
     }
 }

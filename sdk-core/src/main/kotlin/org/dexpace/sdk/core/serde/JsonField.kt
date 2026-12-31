@@ -50,7 +50,8 @@ public sealed class JsonField<out T> {
     public data class Known<out T : Any>(public val value: T) : JsonField<T>()
 
     /**
-     * The value did not bind to `T`; [json] is the wire value, re-emitted verbatim on write. Never
+     * The value did not bind to `T`; [json] is the value as the adapter captured it (for example,
+     * an adapter may read an integer `-0` back as `0`), re-emitted verbatim on write. Never
      * [JsonValue.JsonNull], so `Raw` cannot alias [Null]: constructing one throws
      * [IllegalArgumentException].
      */

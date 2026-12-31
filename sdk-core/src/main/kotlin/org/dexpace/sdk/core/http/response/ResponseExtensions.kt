@@ -9,8 +9,11 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.pipeline.asNullable
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
@@ -18,11 +21,10 @@ import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readStrict
+import org.dexpace.sdk.core.serde.DeserializationException
 import org.dexpace.sdk.core.serde.Serde
-import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
 import java.io.IOException
-import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -222,63 +224,67 @@ public fun Response.throwOnError(): Response {
 }
 
 /**
- * Decodes the response body as a [type]-typed value using [serde]'s deserializer, then closes
- * the response in a `finally` block.
+ * Decodes this response's body into a value of [type] using [serde] and closes this response on
+ * every path.
  *
- * @param serde The [Serde] bundle whose [Serde.deserializer] is used for decoding.
- * @param type The target class token required for runtime type dispatch.
- * @throws SerdeException if the response body is `null`.
+ * Evaluation order:
+ * 1. A status outside 2xx (`!status.isSuccessful`) throws [HttpException.from]`(this)` (a plain
+ *    [HttpException] for 1xx or 3xx, or the matching status subclass for 4xx/5xx).
+ * 2. An empty body (checked via [BufferedSource.isExhausted], never `contentLength()`) closes this
+ *    response and throws [DeserializationException] naming the status, request origin, and target
+ *    type.
+ * 3. Any I/O failure while reading or closing surfaces as a
+ *    [org.dexpace.sdk.core.errors.SdkException] (such as
+ *    [org.dexpace.sdk.core.errors.TransportException]).
+ * 4. If [serde] returns `null` (for example, a thin adapter decoding the JSON literal `null`),
+ *    throws [DeserializationException].
+ *
+ * **Redaction note:** codec exception messages produced by [serde] may quote values from the
+ * response body.
+ *
+ * @param serde The [Serde] used to decode the body.
+ * @param type The full generic target type.
  */
-public fun <T> Response.deserialize(
+public fun <T : Any> Response.decode(
     serde: Serde,
-    type: Class<T>,
-): T = decodeAndClose(type) { serde.deserializer.deserialize(it, type) }
-
-/**
- * Decodes the response body as the parametric type captured by [ref] using [serde]'s deserializer,
- * then closes the response in a `finally` block.
- *
- * This is the entry point for generic targets (`List<User>`, `Map<String, User>`) whose element
- * types a bare [Class] token would erase, and the parametric overload Java callers reach for (build
- * a `TypeRef` as an anonymous subclass, e.g. `new TypeRef<List<User>>() {}`). It requires a [serde]
- * whose [Serde.deserializer] resolves generics (e.g. `JacksonSerde`); a format-agnostic deserializer
- * throws [org.dexpace.sdk.core.serde.SerdeException] for a genuinely parametric [ref].
- *
- * @param serde The [Serde] bundle whose [Serde.deserializer] is used for decoding.
- * @param ref The captured generic target type.
- * @throws SerdeException if the response body is `null`.
- */
-public fun <T> Response.deserialize(
-    serde: Serde,
-    ref: TypeRef<T>,
-): T = decodeAndClose(ref.type) { serde.deserializer.deserialize(it, ref) }
-
-private inline fun <T> Response.decodeAndClose(
-    target: Any,
-    decode: (InputStream) -> T,
+    type: TypeRef<T>,
 ): T {
-    val result =
+    if (!status.isSuccessful) {
+        throw HttpException.from(this)
+    }
+    val decoded =
         try {
-            val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $target")
-            decode(b.source().inputStream())
+            decodeBody(serde, type)
         } catch (t: Throwable) {
-            throw closeSuppressing(this, t)
+            val closed = closeSuppressing(this, t)
+            throw if (closed is IOException) closed.toSdkException() else closed
         }
-    closeBody()
-    return result
+    closeBodyOrSdkException()
+    return decoded
 }
 
-/**
- * Decodes the response body as a reified type [T] using [serde]'s deserializer, then closes
- * the response.
- *
- * This is Kotlin-only sugar over [deserialize]; Java callers should use the explicit `Class` or
- * `TypeRef` overload. It captures `T` as a [TypeRef], so a parametric target such as
- * `response.deserialize<List<User>>(serde)` reifies its full type and decodes correctly instead of
- * erasing to the raw class (which would heap-pollute). This routes through the `TypeRef` overload,
- * so it requires a [serde] that resolves generics for a parametric `T`.
- *
- * @param serde The [Serde] bundle whose deserializer is used for decoding.
- * @throws SerdeException if the response body is `null`.
- */
-public inline fun <reified T> Response.deserialize(serde: Serde): T = deserialize(serde, object : TypeRef<T>() {})
+private fun <T : Any> Response.decodeBody(
+    serde: Serde,
+    type: TypeRef<T>,
+): T {
+    val src = body?.source()
+    if (src == null || src.isExhausted()) {
+        throw DeserializationException(
+            "Cannot decode empty ${status.code} response from " +
+                "${request.method.name} ${UrlRedactor.origin(request.url)} into ${type.type.typeName}",
+        )
+    }
+    return asNullable(serde.decode(src.inputStream(), type))
+        ?: throw DeserializationException(
+            "Serde returned null decoding ${status.code} response from " +
+                "${request.method.name} ${UrlRedactor.origin(request.url)} into ${type.type.typeName}",
+        )
+}
+
+private fun Response.closeBodyOrSdkException() {
+    try {
+        closeBody()
+    } catch (io: IOException) {
+        throw io.toSdkException()
+    }
+}

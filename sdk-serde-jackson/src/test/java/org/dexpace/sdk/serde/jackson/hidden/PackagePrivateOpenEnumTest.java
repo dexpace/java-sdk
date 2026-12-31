@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.serde.jackson.hidden;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
 
@@ -15,6 +16,8 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.dexpace.sdk.core.serde.DeserializationException;
 import org.dexpace.sdk.core.serde.OpenEnum;
 import org.dexpace.sdk.core.serde.Serde;
+import org.dexpace.sdk.core.serde.Serdes;
+import org.dexpace.sdk.core.serde.TypeRef;
 import org.dexpace.sdk.serde.jackson.JacksonSerde;
 import org.junit.jupiter.api.Test;
 
@@ -51,16 +54,18 @@ final class PackagePrivateOpenEnumTest {
         }
     }
 
+    private static final TypeRef<Hue> HUE_TYPE = TypeRef.of(Hue.class);
+
     @Test
     void decodesThroughAnAccessOverrideByDefault() {
         Serde serde = JacksonSerde.withDefaults();
 
-        Hue known = serde.getDeserializer().deserialize("\"warm\"", Hue.class);
+        Hue known = Serdes.decode(serde, "\"warm\"".getBytes(StandardCharsets.UTF_8), HUE_TYPE);
         assertSame(Hue.Known.WARM, known.known());
 
-        Hue unknown = serde.getDeserializer().deserialize("\"teal\"", Hue.class);
+        Hue unknown = Serdes.decode(serde, "\"teal\"".getBytes(StandardCharsets.UTF_8), HUE_TYPE);
         assertTrue(unknown.isUnknown());
-        assertEquals("\"teal\"", serde.getSerializer().serialize(unknown));
+        assertEquals("\"teal\"", new String(Serdes.encodeToBytes(serde, unknown, HUE_TYPE), StandardCharsets.UTF_8));
     }
 
     @Test
@@ -70,7 +75,7 @@ final class PackagePrivateOpenEnumTest {
 
         DeserializationException failure = assertThrows(
                 DeserializationException.class,
-                () -> serde.getDeserializer().deserialize("\"warm\"", Hue.class));
+                () -> Serdes.decode(serde, "\"warm\"".getBytes(StandardCharsets.UTF_8), HUE_TYPE));
 
         assertTrue(failure.getMessage().contains(Hue.class.getName()), failure.getMessage());
     }
