@@ -179,9 +179,12 @@ public abstract class RequestBody {
         /**
          * Creates a replayable file-backed request body. Equivalent to constructing
          * [FileRequestBody] directly.
+         *
+         * @throws IOException If the file does not exist or its size cannot be read.
          */
         @JvmStatic
         @JvmOverloads
+        @Throws(IOException::class)
         public fun create(
             file: Path,
             mediaType: MediaType? = null,

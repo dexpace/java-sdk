@@ -156,9 +156,12 @@ public class MultipartBody private constructor(
              * A file field named [name]. The file streams off disk via [FileRequestBody]; the
              * supplied [filename] (defaulting to the file's own name) and [mediaType] populate the
              * part headers.
+             *
+             * @throws IOException If the file does not exist or its size cannot be read.
              */
             @JvmStatic
             @JvmOverloads
+            @Throws(IOException::class)
             public fun file(
                 name: String,
                 file: Path,
@@ -267,8 +270,13 @@ public class MultipartBody private constructor(
             mediaType: MediaType? = null,
         ): Builder = apply { parts.add(Part.serialized(name, value, serde, mediaType)) }
 
-        /** Convenience: appends a file field named [name]. */
+        /**
+         * Convenience: appends a file field named [name].
+         *
+         * @throws IOException If the file does not exist or its size cannot be read.
+         */
         @JvmOverloads
+        @Throws(IOException::class)
         public fun addFile(
             name: String,
             file: Path,

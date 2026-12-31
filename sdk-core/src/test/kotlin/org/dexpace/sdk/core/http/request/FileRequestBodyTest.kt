@@ -177,9 +177,24 @@ class FileRequestBodyTest {
     fun `constructor rejects offset plus length larger than file size`() {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
-        assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, offset = 2L, length = 10L)
-        }
+        val ex =
+            assertFailsWith<IllegalArgumentException> {
+                FileRequestBody(file = file, offset = 2L, length = 10L)
+            }
+        assertTrue(ex.message!!.contains("offset 2"))
+        assertTrue(ex.message!!.contains("length 10"))
+    }
+
+    @Test
+    fun `constructor rejects offset plus Long MAX_VALUE without signed overflow`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(10) { it.toByte() })
+        val ex =
+            assertFailsWith<IllegalArgumentException> {
+                FileRequestBody(file = file, offset = 1L, length = Long.MAX_VALUE)
+            }
+        assertTrue(ex.message!!.contains("offset 1"), "expected offset in message: ${ex.message}")
+        assertTrue(ex.message!!.contains("length ${Long.MAX_VALUE}"), "expected length in message: ${ex.message}")
     }
 
     @Test

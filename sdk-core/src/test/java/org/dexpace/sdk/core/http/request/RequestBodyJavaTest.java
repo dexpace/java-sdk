@@ -20,8 +20,10 @@ import org.dexpace.sdk.core.io.Io;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Exercises the {@code @JvmStatic} forwarder methods that Kotlin emits on
@@ -84,6 +86,41 @@ final class RequestBodyJavaTest {
             assertTrue(body.isReplayable());
         } finally {
             Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void fileFactoriesDeclareCheckedIOExceptionForJavaCallers() throws IOException {
+        Path dir = Files.createTempDirectory("rb-java-missing");
+        Path missing = dir.resolve("absent.bin");
+        try {
+            // Each catch(IOException) compiles only if the target declares throws IOException.
+            try {
+                new FileRequestBody(missing);
+                fail("expected IOException");
+            } catch (IOException expected) {
+                assertInstanceOf(java.nio.file.NoSuchFileException.class, expected);
+            }
+            try {
+                RequestBody.create(missing);
+                fail("expected IOException");
+            } catch (IOException expected) {
+                assertInstanceOf(java.nio.file.NoSuchFileException.class, expected);
+            }
+            try {
+                MultipartBody.Part.file("f", missing);
+                fail("expected IOException");
+            } catch (IOException expected) {
+                assertInstanceOf(java.nio.file.NoSuchFileException.class, expected);
+            }
+            try {
+                MultipartBody.builder().addFile("f", missing);
+                fail("expected IOException");
+            } catch (IOException expected) {
+                assertInstanceOf(java.nio.file.NoSuchFileException.class, expected);
+            }
+        } finally {
+            Files.deleteIfExists(dir);
         }
     }
 }
