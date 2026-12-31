@@ -6,7 +6,7 @@ public final class org/dexpace/sdk/async/reactor/ReactorAdapters {
 	public static final fun serverSentEvents (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;)Lreactor/core/publisher/Flux;
 	public static final fun serverSentEvents (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lreactor/core/publisher/Flux;
 	public static final fun serverSentEvents (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lreactor/core/scheduler/Scheduler;)Lreactor/core/publisher/Flux;
-	public static synthetic fun serverSentEvents$default (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lreactor/core/scheduler/Scheduler;ILjava/lang/Object;)Lreactor/core/publisher/Flux;
-	public static final fun toFlux (Lorg/dexpace/sdk/core/http/sse/ServerSentEventReader;)Lreactor/core/publisher/Flux;
+	public static final fun serverSentEvents (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lreactor/core/scheduler/Scheduler;Lorg/dexpace/sdk/core/http/sse/IncompleteEvent;)Lreactor/core/publisher/Flux;
+	public static synthetic fun serverSentEvents$default (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lreactor/core/scheduler/Scheduler;Lorg/dexpace/sdk/core/http/sse/IncompleteEvent;ILjava/lang/Object;)Lreactor/core/publisher/Flux;
 }
 

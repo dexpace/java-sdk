@@ -29,7 +29,9 @@ import java.util.ArrayDeque
  *
  * **Threading**: not thread-safe. Drive from a single thread.
  */
-internal class ServerSentEventParser {
+internal class ServerSentEventParser(
+    private val incomplete: IncompleteEvent = IncompleteEvent.DISPATCH,
+) {
     private var lineBuffer = ByteArrayOutputStream()
     private val pendingEvents = ArrayDeque<ServerSentEvent>()
 
@@ -48,6 +50,10 @@ internal class ServerSentEventParser {
     private var data: MutableList<String>? = null
 
     private var hasField: Boolean = false
+
+    // At most one event is ever dispatched by endOfInput() (always the last enqueued event);
+    // identity comparison tells EventStream whether an event was cut off by EOF.
+    private var trailingIncompleteEvent: ServerSentEvent? = null
 
     /** Feeds `bytes[offset until offset + length]` into the parser. */
     fun feed(
@@ -70,15 +76,20 @@ internal class ServerSentEventParser {
     }
 
     /**
-     * Signals end of input (idempotent). Flushes any held partial BOM prefix as content (SSE-12),
-     * processes any unterminated final line (SSE-14), and dispatches any pending event with at
-     * least one field seen.
+     * Signals end of input (idempotent). Under [IncompleteEvent.DISPATCH], flushes any held
+     * partial BOM prefix as content (SSE-12), processes any unterminated final line (SSE-14), and
+     * dispatches any pending event with at least one field seen (marking it incomplete). Under
+     * [IncompleteEvent.DISCARD], drops any pending unterminated line and pending event fields.
      */
     fun endOfInput() {
         if (ended) {
             return
         }
         ended = true
+        if (incomplete == IncompleteEvent.DISCARD) {
+            clearPending()
+            return
+        }
         // SSE-12 keeps a partial BOM as content. No event can show it here: the held bytes form a
         // final line whose field name is unknown, which SSE-7 discards.
         if (!bomResolved && bomMatched > 0) {
@@ -93,14 +104,31 @@ internal class ServerSentEventParser {
         }
         if (hasField) {
             enqueueEvent()
+            trailingIncompleteEvent = pendingEvents.peekLast()
         }
     }
 
     /** Whether [poll] has an event to return. */
     val hasEvent: Boolean get() = pendingEvents.isNotEmpty()
 
+    /** Whether [event] was cut off by end of input (dispatched without a trailing blank line). */
+    fun isIncomplete(event: ServerSentEvent): Boolean = event === trailingIncompleteEvent
+
     /** Returns the next completed [ServerSentEvent], or `null` if none is queued. */
     fun poll(): ServerSentEvent? = pendingEvents.pollFirst()
+
+    private fun clearPending() {
+        clearLineBuffer()
+        bomResolved = true
+        bomMatched = 0
+        pendingCr = false
+        id = null
+        event = null
+        comment = null
+        retry = null
+        data = null
+        hasField = false
+    }
 
     private fun consumeBom(
         bytes: ByteArray,

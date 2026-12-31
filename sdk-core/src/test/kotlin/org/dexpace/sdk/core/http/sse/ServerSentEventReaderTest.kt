@@ -13,7 +13,6 @@ import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -334,67 +333,6 @@ class ServerSentEventReaderTest {
     }
 
     @Test
-    fun `readServerSentEvents extension returns all events`() {
-        val src = source("data: 1\n\ndata: 2\n\ndata: 3\n\n")
-        val events = src.readServerSentEvents().toList()
-        assertEquals(3, events.size)
-        assertEquals(listOf("1"), events[0].data)
-        assertEquals(listOf("2"), events[1].data)
-        assertEquals(listOf("3"), events[2].data)
-    }
-
-    @Test
-    fun `readServerSentEvents handles empty stream`() {
-        val src = source("")
-        val events = src.readServerSentEvents().toList()
-        assertTrue(events.isEmpty())
-    }
-
-    @Test
-    fun `listener pattern dispatches events through callback`() {
-        val src = source("data: a\n\ndata: b\n\ndata: c\n\n")
-        val received = mutableListOf<ServerSentEvent>()
-        var closed = false
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {
-                    received.add(event)
-                }
-
-                override fun onClose() {
-                    closed = true
-                }
-            }
-
-        val reader = ServerSentEventReader(src)
-        try {
-            while (true) {
-                val event = reader.next() ?: break
-                listener.onEvent(event)
-            }
-        } finally {
-            listener.onClose()
-        }
-
-        assertEquals(3, received.size)
-        assertEquals(listOf("a"), received[0].data)
-        assertEquals(listOf("b"), received[1].data)
-        assertEquals(listOf("c"), received[2].data)
-        assertTrue(closed)
-    }
-
-    @Test
-    fun `listener default error and close methods are no-op`() {
-        // Verify the default implementations don't throw — fundamental sanity check.
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {}
-            }
-        listener.onError(RuntimeException("boom"))
-        listener.onClose()
-    }
-
-    @Test
     fun `very long data line over 64KB succeeds`() {
         // 100 KB of digits — well above the 64 KB threshold we want to cover.
         val payload =
@@ -459,16 +397,6 @@ class ServerSentEventReaderTest {
         assertNull(reader.next())
     }
 
-    @Test
-    fun `isEmpty flag works as expected`() {
-        assertTrue(ServerSentEvent().isEmpty)
-        assertFalse(ServerSentEvent(data = listOf("x")).isEmpty)
-        assertFalse(ServerSentEvent(id = "1").isEmpty)
-        assertFalse(ServerSentEvent(type = "type").isEmpty)
-        assertFalse(ServerSentEvent(comment = "c").isEmpty)
-        assertFalse(ServerSentEvent(retry = Duration.ofMillis(100)).isEmpty)
-    }
-
     // ---------------------------------------------------------------------
     // parseRetryMillis overflow path
     // ---------------------------------------------------------------------
@@ -524,67 +452,6 @@ class ServerSentEventReaderTest {
     }
 
     // ---------------------------------------------------------------------
-    // ServerSentEventListener default methods coverage
-    // ---------------------------------------------------------------------
-
-    @Test
-    fun `listener default onClose method is invokable`() {
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {}
-            }
-        // Just invoke — default impl is a no-op.
-        listener.onClose()
-    }
-
-    @Test
-    fun `listener default onError method is invokable`() {
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {}
-            }
-        listener.onError(IllegalStateException("test"))
-    }
-
-    @Test
-    fun `listener default onRetry method is invokable`() {
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {}
-            }
-        listener.onRetry(Duration.ofMillis(5_000))
-    }
-
-    @Test
-    fun `listener with all defaults overridden works`() {
-        var error: Throwable? = null
-        var closeCalls = 0
-        var retryDelay: Duration? = null
-        val listener =
-            object : ServerSentEventListener {
-                override fun onEvent(event: ServerSentEvent) {}
-
-                override fun onError(t: Throwable) {
-                    error = t
-                }
-
-                override fun onClose() {
-                    closeCalls++
-                }
-
-                override fun onRetry(delay: Duration) {
-                    retryDelay = delay
-                }
-            }
-        listener.onError(IllegalStateException("nope"))
-        listener.onClose()
-        listener.onRetry(Duration.ofMillis(10))
-        assertNotNull(error)
-        assertEquals(1, closeCalls)
-        assertEquals(Duration.ofMillis(10), retryDelay)
-    }
-
-    // ---------------------------------------------------------------------
     // Unknown field branch and dispatch-on-EOF branches
     // ---------------------------------------------------------------------
 
@@ -621,7 +488,7 @@ class ServerSentEventReaderTest {
     @Test
     fun `next on an interrupted thread throws InterruptedIOException, flag kept, though events are buffered`() {
         // Each call checks the flag first, so a loop over buffered events stops (docs/architecture.md,
-        // "Cancellation"); SseStream releases its response when a read fails.
+        // "Cancellation"); EventStream releases its response when a read fails.
         val reader = ServerSentEventReader(source("data: a\n\ndata: b\n\n"))
         assertEquals(listOf("a"), reader.next()?.data)
         try {
@@ -635,18 +502,29 @@ class ServerSentEventReaderTest {
     }
 
     @Test
-    fun `an SseStream iterated on an interrupted thread stops and releases its resource`() {
-        val closes = java.util.concurrent.atomic.AtomicInteger()
-        val stream = SseStream.of(source("data: a\n\ndata: b\n\n"), java.io.Closeable { closes.incrementAndGet() })
-        val iterator = stream.iterator()
-        assertEquals(listOf("a"), iterator.next().data)
-        try {
-            Thread.currentThread().interrupt()
-            assertFailsWith<java.io.InterruptedIOException> { iterator.hasNext() }
-            assertTrue(Thread.currentThread().isInterrupted)
-        } finally {
-            Thread.interrupted()
-        }
-        assertEquals(1, closes.get(), "the stream releases its resource when the read fails")
+    fun `IncompleteEvent DISPATCH delivers trailing incomplete event and flags lastWasIncomplete`() {
+        val reader = ServerSentEventReader(source("id: 1\ndata: full\n\nid: 2\ndata: {\"tok"), IncompleteEvent.DISPATCH)
+        val first = assertNotNull(reader.next())
+        assertEquals(listOf("full"), first.data)
+        assertEquals(false, reader.lastWasIncomplete)
+
+        val second = assertNotNull(reader.next())
+        assertEquals("2", second.id)
+        assertEquals(listOf("{\"tok"), second.data)
+        assertTrue(reader.lastWasIncomplete, "EOF-dispatched event must set lastWasIncomplete")
+
+        assertNull(reader.next())
+        assertEquals(false, reader.lastWasIncomplete)
+    }
+
+    @Test
+    fun `IncompleteEvent DISCARD drops trailing event without blank line`() {
+        val reader = ServerSentEventReader(source("id: 1\ndata: full\n\nid: 2\ndata: {\"tok"), IncompleteEvent.DISCARD)
+        val first = assertNotNull(reader.next())
+        assertEquals(listOf("full"), first.data)
+        assertEquals(false, reader.lastWasIncomplete)
+
+        assertNull(reader.next())
+        assertEquals(false, reader.lastWasIncomplete)
     }
 }

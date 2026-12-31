@@ -10,6 +10,8 @@ package org.dexpace.sdk.core.internal
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -27,7 +29,7 @@ import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.buffer
 import org.dexpace.sdk.core.http.response.throwOnError
-import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
@@ -337,22 +339,21 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `SseResponses requireSseSuccess suppresses close IOException and promotes close VME on 3xx`() {
+    fun `Response events suppresses close IOException and promotes close VME on 3xx`() {
         val closeIo = IOException("302 close io")
-        val ioThrown =
-            assertFailsWith<IOException> {
-                requireSseSuccess(throwingCloseResponse(closeIo, status = Status.FOUND))
+        val httpThrown =
+            assertFailsWith<HttpException> {
+                throwingCloseResponse(closeIo, status = Status.FOUND).events()
             }
-        assertTrue(ioThrown.message.orEmpty().contains("302"))
-        assertHasSuppressed(ioThrown, closeIo)
+        assertEquals(302, httpThrown.status.code)
+        assertHasSuppressed(httpThrown, closeIo)
 
         val closeOom = OutOfMemoryError("302 close oom")
         val vmeThrown =
             assertFailsWith<OutOfMemoryError> {
-                requireSseSuccess(throwingCloseResponse(closeOom, status = Status.FOUND))
+                throwingCloseResponse(closeOom, status = Status.FOUND).events()
             }
         assertSame(closeOom, vmeThrown)
-        assertTrue(vmeThrown.suppressed.any { it is IOException && it.message.orEmpty().contains("302") })
     }
 
     @Test
@@ -368,21 +369,21 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `SseStream closeResourceQuietly suppresses close IOException and promotes close VME`() {
+    fun `EventStream closeResourceQuietly suppresses close IOException and promotes close VME`() {
         val readErrIo = IOException("sse read boom (io)")
         val closeIo = IOException("sse close io")
         val ioThrown =
-            assertFailsWith<IOException> {
-                SseStream.of(failingReadSource(readErrIo), throwingCloseable(closeIo)).toList()
+            assertFailsWith<TransportException> {
+                responseWithBody(Status.OK, failingReadAndCloseBody(readErrIo, closeIo)).events().toList()
             }
-        assertSame(readErrIo, ioThrown)
-        assertHasSuppressed(ioThrown, closeIo)
+        assertSame(readErrIo, ioThrown.cause)
+        assertHasSuppressed(readErrIo, closeIo)
 
         val readErrVme = IOException("sse read boom (vme)")
         val closeOom = OutOfMemoryError("sse close oom")
         val vmeThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.of(failingReadSource(readErrVme), throwingCloseable(closeOom)).toList()
+                responseWithBody(Status.OK, failingReadAndCloseBody(readErrVme, closeOom)).events().toList()
             }
         assertSame(closeOom, vmeThrown)
         assertHasSuppressed(closeOom, readErrVme)
@@ -390,10 +391,26 @@ class ErrorExitCloseSweepTest {
         val eofOom = OutOfMemoryError("sse eof close oom")
         val eofThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.of(Io.provider.source(ByteArray(0)), throwingCloseable(eofOom)).toList()
+                throwingCloseResponse(eofOom, status = Status.OK).events().toList()
             }
         assertSame(eofOom, eofThrown)
     }
+
+    private fun failingReadAndCloseBody(
+        readError: Throwable,
+        closeError: Throwable,
+    ): ResponseBody =
+        object : ResponseBody() {
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = failingReadSource(readError)
+
+            override fun close() {
+                throw closeError
+            }
+        }
 
     @Test
     fun `LoggingStage prepareResponseForLogging suppresses close IOException and promotes close VME`() {

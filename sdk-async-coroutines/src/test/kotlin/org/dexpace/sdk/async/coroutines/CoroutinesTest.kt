@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -33,11 +34,13 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.sse.IncompleteEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.serde.DeserializationException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.SseTestBodies
@@ -426,10 +429,10 @@ class CoroutinesTest {
             val sender = Sender { request, _ -> responseWithBody(request, body) }
             val seen = ArrayList<ServerSentEvent>()
             val thrown =
-                assertFailsWith<IOException> {
+                assertFailsWith<TransportException> {
                     sender.serverSentEvents(getRequest()).collect { seen.add(it) }
                 }
-            assertEquals("stream broken", thrown.message)
+            assertEquals("stream broken", thrown.cause?.message)
             assertEquals(1, seen.size)
             assertEquals(1, closed.get(), "response must close once on mid-stream error")
         }
@@ -618,9 +621,46 @@ class CoroutinesTest {
                         .body(body)
                         .build()
                 }
-            val failure = assertFailsWith<IOException> { sender.serverSentEvents(getRequest()).toList() }
-            assertTrue(failure.message.orEmpty().contains("304"), failure.message)
+            val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).toList() }
+            assertEquals(304, failure.status.code)
             assertEquals(1, body.closeCount, "the refused response is closed once")
+        }
+
+    @Test
+    fun `serverSentEvents respects IncompleteEvent DISPATCH and DISCARD`() =
+        runBlocking {
+            val payload = "data: ok\n\ndata: {\"tok"
+            val sender = Sender { request, _ -> responseWithBody(request, CloseCountingResponseBody.ofText(payload)) }
+
+            val dispatched = sender.serverSentEvents(getRequest(), incomplete = IncompleteEvent.DISPATCH).toList()
+            assertEquals(listOf("ok", "{\"tok"), dispatched.map { it.joinedData })
+
+            val discarded = sender.serverSentEvents(getRequest(), incomplete = IncompleteEvent.DISCARD).toList()
+            assertEquals(listOf("ok"), discarded.map { it.joinedData })
+        }
+
+    @Test
+    fun `serverSentEvents rejects non-event-stream and unparseable Content-Type on 2xx and closes response`() =
+        runBlocking {
+            for (badType in listOf("application/json", "not/a/valid;type")) {
+                val body = CloseCountingResponseBody.ofText("""{"ok":true}""")
+                val sender =
+                    Sender { request, _ ->
+                        Response.builder()
+                            .request(request)
+                            .protocol(Protocol.HTTP_1_1)
+                            .status(Status.OK)
+                            .setHeader("Content-Type", badType)
+                            .body(body)
+                            .build()
+                    }
+                val failure =
+                    assertFailsWith<DeserializationException> {
+                        sender.serverSentEvents(getRequest()).toList()
+                    }
+                assertTrue(failure.message.orEmpty().contains(badType), failure.message)
+                assertEquals(1, body.closeCount, "rejected response for '$badType' must be closed once")
+            }
         }
 
     @Test

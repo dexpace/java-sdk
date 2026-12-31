@@ -9,6 +9,7 @@ package org.dexpace.sdk.async.reactor
 
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -18,12 +19,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.sse.IncompleteEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
-import org.dexpace.sdk.core.http.sse.ServerSentEventReader
-import org.dexpace.sdk.core.io.Buffer
-import org.dexpace.sdk.core.io.BufferedSource
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.serde.DeserializationException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.SseTestBodies
@@ -315,54 +313,6 @@ class ReactorTest {
     }
 
     @Test
-    fun `toFlux honors request(1) backpressure and does not close caller-owned source`() {
-        val reads = AtomicInteger(0)
-        val closes = AtomicInteger(0)
-        val source = SseTestBodies.countingChunkSource(listOf("data: one\n\n", "data: two\n\n"), reads, closes)
-        val reader = ServerSentEventReader(source)
-        StepVerifier.create(reader.toFlux(), 1)
-            .assertNext { event ->
-                assertEquals(listOf("one"), event.data)
-                assertEquals(1, reads.get(), "request(1) must read at most 1 chunk")
-            }
-            .thenRequest(1)
-            .assertNext { event ->
-                assertEquals(listOf("two"), event.data)
-                assertEquals(2, reads.get(), "second request(1) must read second chunk")
-            }
-            .thenRequest(1)
-            .verifyComplete()
-        assertEquals(0, closes.get(), "toFlux must never close the caller-owned source")
-    }
-
-    @Test
-    fun `toFlux completes immediately on empty source and propagates source exceptions`() {
-        val empty = Io.provider.source(ByteArray(0))
-        StepVerifier.create(ServerSentEventReader(empty).toFlux())
-            .verifyComplete()
-
-        val closes = AtomicInteger(0)
-        val failingSource = failingAfterFirstChunkSource("data: ok\n\n", closes)
-        StepVerifier.create(ServerSentEventReader(failingSource).toFlux())
-            .assertNext { assertEquals(listOf("ok"), it.data) }
-            .expectErrorMatches { it is IOException && it.message == "source broken" }
-            .verify(FAILSAFE_TIMEOUT)
-        assertEquals(0, closes.get(), "toFlux must not close caller-owned source on error")
-    }
-
-    @Test
-    fun `toFlux rejects a second subscriber with IllegalStateException`() {
-        val source = Io.provider.source("data: solo\n\n".toByteArray(Charsets.UTF_8))
-        val flux = ServerSentEventReader(source).toFlux()
-        StepVerifier.create(flux)
-            .assertNext { assertEquals(listOf("solo"), it.data) }
-            .verifyComplete()
-        StepVerifier.create(flux)
-            .expectError(IllegalStateException::class.java)
-            .verify(FAILSAFE_TIMEOUT)
-    }
-
-    @Test
     fun `serverSentEvents sends one call per subscription and closes response on completion`() {
         val requests = AtomicInteger(0)
         val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
@@ -464,9 +414,45 @@ class ReactorTest {
                     .build()
             }
         StepVerifier.create(sender.serverSentEvents(getRequest()))
-            .expectErrorMatches { it is IOException && it.message.orEmpty().contains("304") }
+            .expectErrorMatches { it is HttpException && it.status.code == 304 }
             .verify(FAILSAFE_TIMEOUT)
         assertEquals(1, body.closeCount, "the refused response is closed once")
+    }
+
+    @Test
+    fun `serverSentEvents respects IncompleteEvent DISPATCH and DISCARD`() {
+        val payload = "data: ok\n\ndata: {\"tok"
+        val sender = Sender { request, _ -> responseWithBody(request, CloseCountingResponseBody.ofText(payload)) }
+
+        StepVerifier.create(sender.serverSentEvents(getRequest(), incomplete = IncompleteEvent.DISPATCH))
+            .assertNext { assertEquals("ok", it.joinedData) }
+            .assertNext { assertEquals("{\"tok", it.joinedData) }
+            .verifyComplete()
+
+        StepVerifier.create(sender.serverSentEvents(getRequest(), incomplete = IncompleteEvent.DISCARD))
+            .assertNext { assertEquals("ok", it.joinedData) }
+            .verifyComplete()
+    }
+
+    @Test
+    fun `serverSentEvents rejects non-event-stream and unparseable Content-Type on 2xx and closes response`() {
+        for (badType in listOf("application/json", "not/a/valid;type")) {
+            val body = CloseCountingResponseBody.ofText("""{"ok":true}""")
+            val sender =
+                Sender { request, _ ->
+                    Response.builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .setHeader("Content-Type", badType)
+                        .body(body)
+                        .build()
+                }
+            StepVerifier.create(sender.serverSentEvents(getRequest()))
+                .expectErrorMatches { it is DeserializationException && it.message.orEmpty().contains(badType) }
+                .verify(FAILSAFE_TIMEOUT)
+            assertEquals(1, body.closeCount, "rejected response for '$badType' must be closed once")
+        }
     }
 
     @Test
@@ -525,7 +511,7 @@ class ReactorTest {
         val sender = Sender { request, _ -> responseWithBody(request, body) }
         StepVerifier.create(sender.serverSentEvents(getRequest()))
             .assertNext { assertEquals(listOf("first"), it.data) }
-            .expectErrorMatches { it is IOException && it.message == "stream broken" }
+            .expectErrorMatches { it is TransportException && it.cause?.message == "stream broken" }
             .verify(FAILSAFE_TIMEOUT)
         assertEquals(1, closes.get(), "mid-stream error must close response once")
     }
@@ -686,32 +672,6 @@ class ReactorTest {
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, name).apply { isDaemon = true }
         }
-
-    private fun failingAfterFirstChunkSource(
-        firstChunk: String,
-        closes: AtomicInteger,
-    ): BufferedSource {
-        val step = AtomicInteger(0)
-        val raw =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    if (step.getAndIncrement() == 0) {
-                        val bytes = firstChunk.toByteArray(Charsets.UTF_8)
-                        sink.write(bytes, 0, bytes.size)
-                        return bytes.size.toLong()
-                    }
-                    throw IOException("source broken")
-                }
-
-                override fun close() {
-                    closes.incrementAndGet()
-                }
-            }
-        return Io.provider.bufferedSource(raw)
-    }
 }
 
 private fun installBasicMdcAdapter() {

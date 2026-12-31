@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServerSentEventTest {
@@ -26,12 +27,12 @@ class ServerSentEventTest {
     }
 
     @Test
-    fun `copy also defensively copies its data argument`() {
-        val original = ServerSentEvent(id = "1", data = listOf("a"))
-        val replacement = mutableListOf("b", "c")
-        val copied = original.copy(data = replacement)
-        replacement.add("d")
-        assertEquals(listOf("b", "c"), copied.data)
+    fun `joinedData joins data lines with newline and returns empty string when data is empty`() {
+        assertEquals("", ServerSentEvent().joinedData)
+        assertEquals("", ServerSentEvent(comment = "keep-alive").joinedData)
+        assertEquals("single", ServerSentEvent(data = listOf("single")).joinedData)
+        assertEquals("line1\nline2\nline3", ServerSentEvent(data = listOf("line1", "line2", "line3")).joinedData)
+        assertEquals("\n", ServerSentEvent(data = listOf("", "")).joinedData)
     }
 
     @Test
@@ -54,56 +55,30 @@ class ServerSentEventTest {
     fun `equals distinguishes each field`() {
         val base =
             ServerSentEvent(id = "1", type = "e", data = listOf("d"), comment = "c", retry = Duration.ofMillis(1))
-        assertNotEquals(base, base.copy(id = "2"))
-        assertNotEquals(base, base.copy(type = "other"))
-        assertNotEquals(base, base.copy(data = listOf("other")))
-        assertNotEquals(base, base.copy(comment = "other"))
-        assertNotEquals(base, base.copy(retry = Duration.ofMillis(2)))
+        assertNotEquals(
+            base,
+            ServerSentEvent(id = "2", type = "e", data = listOf("d"), comment = "c", retry = Duration.ofMillis(1)),
+        )
+        assertNotEquals(
+            base,
+            ServerSentEvent(id = "1", type = "other", data = listOf("d"), comment = "c", retry = Duration.ofMillis(1)),
+        )
+        assertNotEquals(
+            base,
+            ServerSentEvent(id = "1", type = "e", data = listOf("other"), comment = "c", retry = Duration.ofMillis(1)),
+        )
+        assertNotEquals(
+            base,
+            ServerSentEvent(id = "1", type = "e", data = listOf("d"), comment = "other", retry = Duration.ofMillis(1)),
+        )
+        assertNotEquals(
+            base,
+            ServerSentEvent(id = "1", type = "e", data = listOf("d"), comment = "c", retry = Duration.ofMillis(2)),
+        )
         // Self-equality and null/other-type inequality.
         assertEquals(base, base)
         assertFalse(base.equals(null))
         assertFalse(base.equals("not an event"))
-    }
-
-    @Test
-    @Suppress("DestructuringDeclarationWithTooManyEntries")
-    fun `component functions destructure in declaration order`() {
-        val event =
-            ServerSentEvent(
-                id = "1",
-                type = "msg",
-                data = listOf("a", "b"),
-                comment = "c",
-                retry = Duration.ofMillis(7),
-            )
-        val (id, type, data, comment, retry) = event
-        assertEquals("1", id)
-        assertEquals("msg", type)
-        assertEquals(listOf("a", "b"), data)
-        assertEquals("c", comment)
-        assertEquals(Duration.ofMillis(7), retry)
-    }
-
-    @Test
-    fun `copy without arguments preserves all fields`() {
-        val event =
-            ServerSentEvent(
-                id = "1",
-                type = "msg",
-                data = listOf("a"),
-                comment = "c",
-                retry = Duration.ofMillis(3),
-            )
-        assertEquals(event, event.copy())
-    }
-
-    @Test
-    fun `copy replaces a single field and leaves the rest intact`() {
-        val event = ServerSentEvent(id = "1", type = "msg", data = listOf("a"))
-        val updated = event.copy(id = "2")
-        assertEquals("2", updated.id)
-        assertEquals("msg", updated.type)
-        assertEquals(listOf("a"), updated.data)
     }
 
     @Test
@@ -120,9 +95,13 @@ class ServerSentEventTest {
     }
 
     @Test
-    fun `default-argument constructor yields an empty event`() {
+    fun `default-argument constructor yields an event with empty data and null metadata`() {
         val event = ServerSentEvent()
-        assertTrue(event.isEmpty)
+        assertNull(event.id)
+        assertNull(event.type)
         assertEquals(emptyList(), event.data)
+        assertEquals("", event.joinedData)
+        assertNull(event.comment)
+        assertNull(event.retry)
     }
 }

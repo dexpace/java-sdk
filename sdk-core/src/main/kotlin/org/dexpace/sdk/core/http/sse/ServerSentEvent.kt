@@ -16,8 +16,8 @@ import java.util.Objects
  * (https://html.spec.whatwg.org/multipage/server-sent-events.html).
  *
  * The [data] field is a list because the spec allows multiple `data:` lines per event;
- * the application layer typically joins them with `\n`, but exposing the lines verbatim
- * lets callers reconstruct, count, or transform them as needed.
+ * [joinedData] provides them joined with `\n`, while exposing the lines verbatim lets callers
+ * reconstruct, count, or transform them as needed.
  *
  * [comment] holds the most recent comment line (lines starting with `:`) seen in this
  * event block. The spec does not require comments to be exposed, but doing so lets
@@ -26,9 +26,8 @@ import java.util.Objects
  * [retry] is the reconnect interval the server advised. Reconnect logic itself is the
  * caller's concern — this SDK only surfaces the value.
  *
- * The type keeps value semantics ([equals]/[hashCode]/[toString]/[copy]/component functions),
- * but is hand-written rather than a `data class` so that [data] can be defensively copied at
- * construction — a `data class` cannot transform a primary-constructor property.
+ * The type keeps value semantics ([equals]/[hashCode]/[toString]) with an unmodifiable defensive
+ * copy of [data] taken at construction.
  *
  * @property id Last `id:` field seen in this event block, or `null` if absent. Per WHATWG
  *   SSE §9.2.6, an `id:` field whose value contains a U+0000 NULL byte is ignored entirely,
@@ -53,39 +52,15 @@ public class ServerSentEvent
         public val data: List<String> = immutableList(data)
 
         /**
-         * True if this event has no meaningful payload. Useful when filtering out
-         * empty dispatches that might slip through if a producer ever sends one.
+         * All [data] lines joined with `\n`, or `""` when [data] is empty.
          *
-         * **Comment-only events count as non-empty** by this definition — `comment != null`
-         * flips the flag. The WHATWG spec is silent on whether to expose pure `:keep-alive`
-         * dispatches; this SDK exposes them (and the reader emits them), and `isEmpty`
-         * reflects that choice so RFC keep-alives appear non-empty to filtering code.
+         * Keep-alive comments and bare `id:` events have an empty [data] list (and therefore an
+         * empty `joinedData`). When consuming unmapped events (such as `response.events()`, a
+         * Reactor `Flux`, or a coroutines `Flow`), skip events where `data.isEmpty()` before
+         * decoding `joinedData`.
          */
-        public val isEmpty: Boolean
-            get() = id == null && type == null && data.isEmpty() && comment == null && retry == null
-
-        public operator fun component1(): String? = id
-
-        public operator fun component2(): String? = type
-
-        public operator fun component3(): List<String> = data
-
-        public operator fun component4(): String? = comment
-
-        public operator fun component5(): Duration? = retry
-
-        /**
-         * Returns a copy of this event with the supplied fields replaced. Like the constructor,
-         * the [data] argument is defensively copied into a fresh list.
-         */
-        @JvmOverloads
-        public fun copy(
-            id: String? = this.id,
-            type: String? = this.type,
-            data: List<String> = this.data,
-            comment: String? = this.comment,
-            retry: Duration? = this.retry,
-        ): ServerSentEvent = ServerSentEvent(id, type, data, comment, retry)
+        public val joinedData: String
+            get() = if (data.isEmpty()) "" else data.joinToString("\n")
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true

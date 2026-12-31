@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -17,7 +18,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.http.sse.EventStream
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
 import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
 import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
@@ -32,7 +34,6 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.io.ByteArrayInputStream
-import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.SequenceInputStream
@@ -47,7 +48,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * End-to-end wiring of the leak detector into [ResponseBody.create] and [SseStream]. Each test
+ * End-to-end wiring of the leak detector into [ResponseBody.create] and [EventStream]. Each test
  * enables detection process-wide through the internal settings seam. It creates resources only
  * on the test thread inside that window, so every tracked resource reports to this test's fake
  * logger, and it counts only the resources registered under its own settings.
@@ -105,7 +106,7 @@ class LeakDetectionEndToEndTest {
     fun `bodies and streams created while detection is disabled are not tracked`() {
         withLeakDetection(null) {
             val body = ResponseBody.create(Io.provider.source(PAYLOAD))
-            val stream = SseStream.of(body.source(), body)
+            val stream = sseResponse(body).events()
             assertNull(trackerOf(body))
             assertNull(trackerOf(stream))
             stream.close()
@@ -270,37 +271,40 @@ class LeakDetectionEndToEndTest {
     private fun leakRequest(): Request =
         Request.builder().method(Method.GET).url("https://api.example.com/leak").build()
 
-    // --- SseStream ------------------------------------------------------------------------
+    // --- EventStream ----------------------------------------------------------------------
 
     @Test
-    fun `an SseStream dropped without close is reported along with its body`() {
+    fun `an EventStream dropped without close is reported along with its body`() {
         val (fake, settings) = recordingSettings()
 
         withLeakDetection(settings) { openStream(consume = false) }
 
         awaitUntil("both leak reports") { leakWarnings(fake).size >= 2 }
         settle()
-        assertEquals(setOf<Any?>("SseStream", "ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf).toSet())
+        assertEquals(
+            setOf<Any?>("EventStream", "ResponseBody"),
+            leakWarnings(fake).map(LeakTesting::resourceOf).toSet(),
+        )
         assertEquals(2, leakWarnings(fake).size)
         assertEquals(0, LeakDetector.liveCount(settings))
     }
 
     @Test
-    fun `an SseStream dropped after its response was closed directly is reported on its own`() {
+    fun `an EventStream dropped after its response was closed directly is reported on its own`() {
         val (fake, settings) = recordingSettings()
 
         // The documented caveat: closing the response settles the body, not the stream over it.
         withLeakDetection(settings) { dropStreamOverClosedBody() }
 
-        awaitUntil("the SseStream leak report") {
+        awaitUntil("the EventStream leak report") {
             LeakDetector.liveCount(settings) == 0 && leakWarnings(fake).isNotEmpty()
         }
         settle()
-        assertEquals(listOf<Any?>("SseStream"), leakWarnings(fake).map(LeakTesting::resourceOf))
+        assertEquals(listOf<Any?>("EventStream"), leakWarnings(fake).map(LeakTesting::resourceOf))
     }
 
     @Test
-    fun `an SseStream released at end of stream deregisters itself and its body`() {
+    fun `an EventStream released at end of stream deregisters itself and its body`() {
         val (fake, settings) = recordingSettings()
 
         val sentinels = withLeakDetection(settings) { openStream(consume = true) }
@@ -310,7 +314,7 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `an SseStream released by a mid-stream failure deregisters itself and its body`() {
+    fun `an EventStream released by a mid-stream failure deregisters itself and its body`() {
         val (fake, settings) = recordingSettings()
 
         val sentinels =
@@ -324,10 +328,10 @@ class LeakDetectionEndToEndTest {
                         },
                     )
                 val body = ResponseBody.create(Io.provider.source(dropping))
-                val stream = SseStream.of(body.source(), body)
+                val stream = sseResponse(body).events()
                 val events = stream.iterator()
                 assertEquals(listOf("a"), events.next().data)
-                assertFailsWith<IOException> { events.hasNext() }
+                assertFailsWith<TransportException> { events.hasNext() }
                 listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
             }
         assertEquals(0, LeakDetector.liveCount(settings))
@@ -336,13 +340,13 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `an explicitly closed SseStream deregisters itself and its body`() {
+    fun `an explicitly closed EventStream deregisters itself and its body`() {
         val (fake, settings) = recordingSettings()
 
         val sentinels =
             withLeakDetection(settings) {
                 val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-                val stream = SseStream.of(body.source(), body)
+                val stream = sseResponse(body).events()
                 stream.close()
                 listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
             }
@@ -352,14 +356,18 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `an SseStream whose resource fails to close is still deregistered`() {
+    fun `an EventStream whose resource fails to close is still deregistered`() {
         val (fake, settings) = recordingSettings()
 
         val stream =
             withLeakDetection(settings) {
-                val failing = Closeable { throw IOException("release failed") }
-                val stream = SseStream.of(Io.provider.source("data: a\n\n".toByteArray()), failing)
-                assertFailsWith<IOException> { stream.close() }
+                val failing =
+                    failingCloseBody(
+                        Io.provider.source("data: a\n\n".toByteArray()),
+                        IOException("release failed"),
+                    )
+                val stream = sseResponse(failing).events()
+                assertFailsWith<TransportException> { stream.close() }
                 WeakReference(stream)
             }
         // The stream deregisters before it releases its resource, so a failing release is not a leak.
@@ -369,13 +377,17 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `an SseStream whose resource fails to close at end of stream is still deregistered`() {
+    fun `an EventStream whose resource fails to close at end of stream is still deregistered`() {
         val (fake, settings) = recordingSettings()
 
         val stream =
             withLeakDetection(settings) {
-                val failing = Closeable { throw IOException("release failed") }
-                val stream = SseStream.of(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                val failing =
+                    failingCloseBody(
+                        Io.provider.source("data: a\n\n".toByteArray()),
+                        IOException("release failed"),
+                    )
+                val stream = sseResponse(failing).events()
                 // The end-of-stream release logs and swallows the failure: the events were delivered.
                 assertEquals(listOf("a"), stream.single().data)
                 WeakReference(stream)
@@ -386,7 +398,7 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `an SseStream whose resource fails to close after a mid-stream failure is still deregistered`() {
+    fun `an EventStream whose resource fails to close after a mid-stream failure is still deregistered`() {
         val (fake, settings) = recordingSettings()
         val releaseFailure = IOException("release failed")
 
@@ -400,13 +412,14 @@ class LeakDetectionEndToEndTest {
                             override fun read(): Int = throw IOException("connection reset")
                         },
                     )
-                val stream = SseStream.of(Io.provider.source(dropping), Closeable { throw releaseFailure })
+                val body = failingCloseBody(Io.provider.source(dropping), releaseFailure)
+                val stream = sseResponse(body).events()
                 val events = stream.iterator()
                 assertEquals(listOf("a"), events.next().data)
-                val readFailure = assertFailsWith<IOException> { events.hasNext() }
-                assertEquals("connection reset", readFailure.message)
-                // The read failure stays the outcome; the release failure rides along as suppressed.
-                assertEquals(listOf<Throwable>(releaseFailure), readFailure.suppressed.toList())
+                val readFailure = assertFailsWith<TransportException> { events.hasNext() }
+                assertEquals("connection reset", readFailure.cause?.message)
+                // The read failure stays the outcome; the release failure rides along as suppressed on its cause.
+                assertEquals(listOf<Throwable>(releaseFailure), readFailure.cause?.suppressed?.toList())
                 WeakReference(stream)
             }
         assertEquals(0, LeakDetector.liveCount(settings), "the failure-path release must deregister first")
@@ -435,11 +448,12 @@ class LeakDetectionEndToEndTest {
     private fun dropUnclosedBody(settings: LeakDetector.Settings): WeakReference<ResponseBody> =
         withLeakDetection(settings) { createBody(close = false) }
 
-    /** Opens a stream over a fresh body, closes only the body, and drops the stream unclosed. */
+    /** Opens a stream over a fresh body, closes only the response, and drops the stream unclosed. */
     private fun dropStreamOverClosedBody() {
         val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-        SseStream.of(body.source(), body)
-        body.close()
+        val response = sseResponse(body)
+        response.events()
+        response.close()
     }
 
     /**
@@ -448,12 +462,36 @@ class LeakDetectionEndToEndTest {
      */
     private fun openStream(consume: Boolean): List<WeakReference<Any>> {
         val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
-        val stream = SseStream.of(body.source(), body)
+        val stream = sseResponse(body).events()
         if (consume) {
             assertEquals(listOf("a"), stream.single().data)
         }
         return listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
     }
+
+    private fun sseResponse(body: ResponseBody): Response =
+        Response.builder()
+            .request(leakRequest())
+            .protocol(Protocol.HTTP_1_1)
+            .status(Status.OK)
+            .body(body)
+            .build()
+
+    private fun failingCloseBody(
+        src: BufferedSource,
+        closeError: Throwable,
+    ): ResponseBody =
+        object : ResponseBody() {
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = src
+
+            override fun close() {
+                throw closeError
+            }
+        }
 
     private companion object {
         val PAYLOAD: ByteArray = "payload".toByteArray()
