@@ -2156,8 +2156,6 @@ public abstract interface class org/dexpace/sdk/core/instrumentation/TracingScop
 public final class org/dexpace/sdk/core/instrumentation/UrlRedactor {
 	public static final field DEFAULT_ALLOWED Ljava/util/Set;
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/UrlRedactor;
-	public static final fun origin (Ljava/lang/String;)Ljava/lang/String;
-	public static final fun origin (Ljava/net/URL;)Ljava/lang/String;
 	public static final fun redact (Ljava/lang/String;)Ljava/lang/String;
 	public static final fun redact (Ljava/lang/String;Ljava/util/Set;)Ljava/lang/String;
 	public static final fun redact (Ljava/net/URL;)Ljava/lang/String;

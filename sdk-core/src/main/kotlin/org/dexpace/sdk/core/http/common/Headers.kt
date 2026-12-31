@@ -287,8 +287,8 @@ public class Headers private constructor(
         public fun addAll(headers: Headers): Builder =
             apply {
                 // Read the backing map directly (as the copy constructor above does) rather
-                // than entries(), whose defensively-copied snapshot would be discarded after
-                // this single iteration. Keys are already canonical, so merging is unchanged.
+                // than iterating entries() through its unmodifiable entry-set wrapper.
+                // Keys are already canonical, so merging is unchanged.
                 headers.headersMap.forEach { (key, values) ->
                     headersMap.computeIfAbsent(key) { mutableListOf() }.addAll(values)
                 }

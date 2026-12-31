@@ -14,7 +14,7 @@ import java.util.Collections
 
 /**
  * Single owner of header redaction rules across logging, pipeline events, and model `toString()`
- * output (CD-7, #303, #375, OBS-17, OBS-18).
+ * output (#303, #375, OBS-17, OBS-18).
  *
  * Owns the default header allow-list (exposed publicly via
  * [org.dexpace.sdk.core.http.pipeline.plugins.Logging.DEFAULT_ALLOWED_HEADERS]), the set of

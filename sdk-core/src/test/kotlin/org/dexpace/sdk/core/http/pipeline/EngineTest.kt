@@ -577,7 +577,7 @@ class EngineTest {
             assertEquals(2, seenCalls.size)
             assertSame(seenCalls[0], seenCalls[1], "every handler in one call must see the same Call (CALL-1)")
             assertSame(seenCalls[0], response.abortHandle, "delivered response must carry its Call abortHandle")
-            // Response compares by identity (CD-7); abortHandle stays outside toString.
+            // Response compares by identity; abortHandle stays outside toString.
             val plainCopy = response.newBuilder().build()
             assertNotEquals(plainCopy, response)
             assertEquals(plainCopy.toString(), response.toString())

@@ -163,7 +163,7 @@ public class Request private constructor(
                     try {
                         URL(url)
                     } catch (_: MalformedURLException) {
-                        // No cause: its message quotes the URL unredacted (XCUT-19, CD-11).
+                        // No cause: its message quotes the URL unredacted (XCUT-19).
                         throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(url)}")
                     }
                 this.url = requireValidUri(parsed)
@@ -185,7 +185,7 @@ public class Request private constructor(
                         throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
                     } catch (_: IllegalArgumentException) {
                         // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
-                        // are re-thrown with only the origin and no cause (XCUT-19, CD-11).
+                        // are re-thrown with only the origin and no cause (XCUT-19).
                         throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
                     }
                 this.url = requireValidUri(converted)
@@ -206,10 +206,11 @@ public class Request private constructor(
             }
 
         /**
-         * Internal URL setter for pipeline stages ([OutboundSecretFilter],
-         * [org.dexpace.sdk.core.auth.ApiKeyAuthenticator]) rewriting a URL that was already on a
-         * built [Request], bypassing the [URL.toURI] check so crafted inputs never turn stripping
-         * into a throw.
+         * Internal URL setter for pipeline stages (`OutboundSecretFilter`,
+         * [org.dexpace.sdk.core.auth.ApiKeyAuthenticator], and `RedirectStage`) rewriting a URL
+         * that was already on a built [Request] or already validated through
+         * `UrlResolver.resolveHttpTarget`, bypassing [URL.toURI] so secret stripping never throws
+         * on crafted inputs and redirect hops avoid a redundant URI parse.
          */
         @JvmSynthetic
         internal fun rewrittenUrl(url: URL): Builder =
@@ -221,7 +222,7 @@ public class Request private constructor(
             try {
                 url.toURI()
             } catch (e: URISyntaxException) {
-                // No cause: URISyntaxException.getMessage() quotes the raw URL unredacted (XCUT-19, CD-11).
+                // No cause: URISyntaxException.getMessage() quotes the raw URL unredacted (XCUT-19).
                 val indexPart = if (e.index >= 0) " at index ${e.index}" else ""
                 throw IllegalArgumentException(
                     "Invalid URL (${e.reason}$indexPart): ${UrlRedactor.origin(url)}",

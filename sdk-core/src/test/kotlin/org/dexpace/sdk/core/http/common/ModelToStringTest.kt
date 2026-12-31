@@ -19,9 +19,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * Verifies CD-7 (#303, #452): `Headers`, `Request`, `Response`, and `QueryParams` render no
- * secrets in `toString()`, and `Headers`, `MediaType`, `Request`, and `Response` are plain classes
- * with no `componentN` methods.
+ * Verifies #303 and #452: `Headers`, `Request`, `Response`, and `QueryParams` render no secrets in
+ * `toString()`, and `Headers`, `MediaType`, `Request`, and `Response` are plain classes with no
+ * `componentN` methods.
  */
 class ModelToStringTest {
     @Test

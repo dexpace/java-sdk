@@ -291,9 +291,8 @@ public class QueryParams private constructor(
          */
         @JvmStatic
         public fun parse(query: String?): QueryParams {
-            if (query.isNullOrBlank()) return EMPTY
-            val raw = query.removePrefix("?")
-            if (raw.isEmpty()) return EMPTY
+            val raw = query?.removePrefix("?") ?: return EMPTY
+            if (raw.isBlank()) return EMPTY
             val builder = Builder()
             for (segment in raw.split('&')) {
                 if (segment.isEmpty()) continue

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.immutableSet
 import java.net.MalformedURLException
@@ -220,9 +221,10 @@ public object UrlRedactor {
      * carries no valid authority or has a malformed authority/path boundary, with no userinfo,
      * path, query, or fragment.
      *
-     * Intended for error messages that only need to name the server (CD-11); use [redact] for logs
-     * and tracing spans where path and allow-listed query parameters are wanted.
+     * Intended for internal error messages that only need to name the server; use [redact] for
+     * logs and tracing spans where path and allow-listed query parameters are wanted.
      */
+    @InternalDexpaceApi
     @JvmStatic
     public fun origin(url: URL): String =
         try {
@@ -253,9 +255,10 @@ public object UrlRedactor {
      * Returns only the `scheme://host[:port]` origin of [value], or `"[malformed url]"` when
      * [value] carries no valid scheme and host, with no userinfo, path, query, or fragment.
      *
-     * Intended for error messages that only need to name the server (CD-11); use [redact] for logs
-     * and tracing spans where path and allow-listed query parameters are wanted.
+     * Intended for internal error messages that only need to name the server; use [redact] for
+     * logs and tracing spans where path and allow-listed query parameters are wanted.
      */
+    @InternalDexpaceApi
     @JvmStatic
     public fun origin(value: String): String =
         try {

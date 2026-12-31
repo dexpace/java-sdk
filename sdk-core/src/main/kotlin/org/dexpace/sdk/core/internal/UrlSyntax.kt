@@ -399,8 +399,8 @@ public object UrlSyntax {
      * Validates that [url] has a non-empty authority (for `http`/`https`), a slash-prefixed path
      * when an authority is present, and no authority-embedded delimiter (`'?'`, `'#'`, `'/'`, or
      * `'\\'`), ASCII whitespace, or control character, throwing [IllegalArgumentException] with
-     * only the redacted URL on violation (TRANSPORT-38, XCUT-19). Public in the internal tier for
-     * the transports.
+     * only the origin or `"[malformed url]"` on violation (TRANSPORT-38, XCUT-19). Public in the
+     * internal tier for the transports.
      *
      * @param kind label included in the rejection message (for example `"URL"` or `"URI"`).
      * @throws IllegalArgumentException if [url] fails any authority or path boundary check.

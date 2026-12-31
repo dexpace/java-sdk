@@ -741,6 +741,10 @@ class UrlBoundaryGuardSweepTest {
         val noSecretMalformedUrls =
             buildList {
                 add("fused path" to URL("http", "good.example", -1, "@evil.example/steal"))
+                add(
+                    "fused path with non-URI query space" to
+                        URL("http", "good.example", -1, "@evil.example/steal?q=a b"),
+                )
                 tryUrl("http", "good.example?x=1", -1, "/steal")?.let { add("authority query delimiter" to it) }
                 tryUrl("http", "good.example#frag", -1, "/steal")?.let { add("authority fragment delimiter" to it) }
                 tryUrl("http", "good.example\\evil", -1, "/steal")?.let { add("authority backslash delimiter" to it) }

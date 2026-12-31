@@ -50,12 +50,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * Verifies HTTP-5 (CD-6, #253, #304, #506): every public collection accessor and static collection
- * field in `sdk-core/api/sdk-core.api` returns an unmodifiable collection (including nested
- * collections and map entries) and resists caller-side mutation after construction.
+ * Verifies HTTP-5 (#253, #304, #506): every public collection accessor and static collection field
+ * in `sdk-core/api/sdk-core.api` returns an unmodifiable collection (including nested collections
+ * and map entries) and resists caller-side mutation after construction.
  *
  * The test parses `sdk-core/api/sdk-core.api` directly and fails whenever a new collection-returning
- * method or static collection field is added without a row in [TABLE] (or when a row becomes stale).
+ * method or static collection field is added without a row in [table] (or when a row becomes stale).
  */
 class CollectionAccessorsTest {
     private val sampleRequest: Request = Request.get("https://api.example.com/items")

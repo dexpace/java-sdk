@@ -599,7 +599,7 @@ class HeadersTest {
     }
 
     @Test
-    fun `data class equality compares case-insensitively-normalised maps`() {
+    fun `value equality compares case-insensitively-normalised maps`() {
         val a = Headers.builder().set("Authorization", "Bearer abc").build()
         val b = Headers.builder().set("authorization", "Bearer abc").build()
         assertEquals(a, b)

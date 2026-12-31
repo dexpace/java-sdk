@@ -191,7 +191,10 @@ class QueryParamsTest {
         assertTrue(QueryParams.parse(" ").isEmpty())
         assertTrue(QueryParams.parse("  \t  ").isEmpty())
         assertTrue(QueryParams.parse("?").isEmpty())
+        assertTrue(QueryParams.parse("? ").isEmpty())
+        assertTrue(QueryParams.parse("?  \t ").isEmpty())
         assertEquals(QueryParams.EMPTY, QueryParams.parse(" "))
+        assertEquals(QueryParams.EMPTY, QueryParams.parse("? "))
     }
 
     @Test

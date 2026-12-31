@@ -36,7 +36,7 @@ class RequestTest {
         assertEquals(original.url, copy.url)
         assertEquals(original.headers, copy.headers)
         assertEquals(original.body, copy.body)
-        // newBuilder must produce a *new* Request — but data class equality should hold
+        // newBuilder must produce a *new* Request — but value equality should hold
         assertEquals(original, copy)
     }
 
@@ -427,17 +427,22 @@ class RequestTest {
 
         val fromUri =
             assertFailsWith<IllegalArgumentException> {
-                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
+                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/secret-path?k=s3cret"))
             }
+        assertNull(fromUri.cause)
+        assertEquals("Invalid URL: bogus://h.example", fromUri.message)
         assertFalse(fromUri.stackTraceToString().contains("s3cret"), fromUri.stackTraceToString())
+        assertFalse(fromUri.stackTraceToString().contains("secret-path"), fromUri.stackTraceToString())
 
         // A URI with no scheme fails `toURL()` with an IllegalArgumentException, not a MalformedURLException.
         val relativeUri =
             assertFailsWith<IllegalArgumentException> {
-                Request.builder().url(java.net.URI("//user:s3cret@h.example/?k=s3cret"))
+                Request.builder().url(java.net.URI("//user:s3cret@h.example/secret-path?k=s3cret"))
             }
-        assertTrue(relativeUri.message.orEmpty().startsWith("Invalid URL: "), relativeUri.message)
+        assertNull(relativeUri.cause)
+        assertEquals("Invalid URL: [malformed url]", relativeUri.message)
         assertFalse(relativeUri.stackTraceToString().contains("s3cret"), relativeUri.stackTraceToString())
+        assertFalse(relativeUri.stackTraceToString().contains("secret-path"), relativeUri.stackTraceToString())
     }
 
     @Test
@@ -484,6 +489,18 @@ class RequestTest {
                 assertFalse(trace.contains(leaked), "leaked '$leaked' in $trace")
             }
         }
+
+        // URI("https://#...") converts via toURL() to URL("https:#..."), which then fails URL.toURI().
+        val uriRoundTripFail =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("https://#S3CR3T_FRAG"))
+            }
+        assertNull(uriRoundTripFail.cause, "url(URI) round-trip failure must carry no native cause")
+        assertEquals(
+            "Invalid URL (Expected scheme-specific part at index 6): [malformed url]",
+            uriRoundTripFail.message,
+        )
+        assertFalse(uriRoundTripFail.stackTraceToString().contains("S3CR3T_FRAG"))
 
         // Unencoded space in path and fragment are rejected too.
         val badPath = assertFailsWith<IllegalArgumentException> { Request.builder().url("https://h.example/a b") }
