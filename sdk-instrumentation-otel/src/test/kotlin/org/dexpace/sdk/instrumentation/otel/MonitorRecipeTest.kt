@@ -16,6 +16,7 @@ import io.opentelemetry.sdk.metrics.data.LongPointData
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -26,7 +27,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock

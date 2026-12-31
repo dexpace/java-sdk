@@ -14,7 +14,9 @@ import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okio.Buffer
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
@@ -26,8 +28,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider

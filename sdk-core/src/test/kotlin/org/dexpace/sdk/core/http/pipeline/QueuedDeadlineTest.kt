@@ -8,10 +8,10 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler

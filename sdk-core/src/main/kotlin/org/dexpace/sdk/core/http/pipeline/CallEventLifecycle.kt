@@ -8,10 +8,12 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.recordAbortPhaseIfUnset
 import org.dexpace.sdk.core.client.resolveAbortPhase
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
@@ -24,8 +26,6 @@ import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.HttpException
 
 /**
  * Shared call and attempt event lifecycle helpers invoked identically by [Call.runCall] and

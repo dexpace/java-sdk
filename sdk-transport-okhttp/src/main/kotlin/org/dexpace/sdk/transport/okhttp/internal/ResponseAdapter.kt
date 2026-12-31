@@ -7,10 +7,10 @@
 
 package org.dexpace.sdk.transport.okhttp.internal
 
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.io.Io

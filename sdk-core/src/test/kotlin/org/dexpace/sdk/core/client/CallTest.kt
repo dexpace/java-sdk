@@ -8,8 +8,6 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.ManualClock
 import java.io.InterruptedIOException
 import java.time.Duration

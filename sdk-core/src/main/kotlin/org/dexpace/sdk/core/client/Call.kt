@@ -19,8 +19,6 @@ import org.dexpace.sdk.core.http.pipeline.events.IdleAwareEventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Span
@@ -160,12 +158,28 @@ public class Call private constructor(
     // The state fields below are JVM fields for their atomic updaters; @field:JvmSynthetic keeps
     // Java code, which a hook, transport or authenticator handed this Call could be, from naming them.
     // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4), plus construction/driver
-    // bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32), FLAG_ASYNC (64).
+    // bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32), FLAG_ASYNC (64),
+    // and FLAG_SENT_ELSEWHERE (128).
     // Updated after construction exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
     @Volatile
     @field:JvmSynthetic
     @JvmField
     internal var flags: Int = 0
+
+    // Number of transport attempts that have reached a transport on this call (or non-side descendants)
+    // and have not been proven never to have reached a server.
+    @Volatile
+    @field:JvmSynthetic
+    @JvmField
+    internal var openAttempts: Int = 0
+
+    /**
+     * `true` if any attempt or interceptor path of this call (or a non-side descendant) may have
+     * reached a server (`XCUT-4`).
+     */
+    @get:JvmSynthetic
+    internal val mayHaveReachedServer: Boolean
+        get() = (flags and FLAG_SENT_ELSEWHERE) != 0 || openAttempts > 0
 
     // Single-thread fast path (Thread) or escalated RegionTable.
     @Volatile
@@ -890,6 +904,54 @@ public class Call private constructor(
         }
     }
 
+    @JvmSynthetic
+    internal fun incrementOpenAttempts() {
+        var cur: Call? = this
+        while (cur != null && cur !== NONE) {
+            openAttemptsUpdater.incrementAndGet(cur)
+            if (cur.isSideCall) {
+                break
+            }
+            cur = cur.parent
+        }
+    }
+
+    @JvmSynthetic
+    internal fun decrementOpenAttempts() {
+        var cur: Call? = this
+        while (cur != null && cur !== NONE) {
+            openAttemptsUpdater.decrementAndGet(cur)
+            if (cur.isSideCall) {
+                break
+            }
+            cur = cur.parent
+        }
+    }
+
+    @JvmSynthetic
+    internal fun markSentElsewhere() {
+        var cur: Call? = this
+        while (cur != null && cur !== NONE) {
+            cur.setFlagBit(FLAG_SENT_ELSEWHERE)
+            if (cur.isSideCall) {
+                break
+            }
+            cur = cur.parent
+        }
+    }
+
+    private fun setFlagBit(bit: Int) {
+        while (true) {
+            val cur = flags
+            if ((cur and bit) != 0) {
+                return
+            }
+            if (flagsUpdater.compareAndSet(this, cur, cur or bit)) {
+                return
+            }
+        }
+    }
+
     override fun toString(): String = "Call(id=$id, hop=$hop, attempt=$attempt, cancelled=$isCancelled)"
 
     public companion object {
@@ -900,6 +962,7 @@ public class Call private constructor(
         internal const val FLAG_SIDE_CALL: Int = 16
         internal const val FLAG_CAPTURED_CONTEXT: Int = 32
         internal const val FLAG_ASYNC: Int = 64
+        internal const val FLAG_SENT_ELSEWHERE: Int = 128
         internal const val ABORT_MASK: Int = FLAG_CANCELLED or FLAG_CALL_DEADLINE
 
         /** What [withEarliestDeadline] passes with no deadline in force; a deadline is always earlier. */
@@ -918,6 +981,9 @@ public class Call private constructor(
 
         private val flagsUpdater: AtomicIntegerFieldUpdater<Call> =
             AtomicIntegerFieldUpdater.newUpdater(Call::class.java, "flags")
+
+        private val openAttemptsUpdater: AtomicIntegerFieldUpdater<Call> =
+            AtomicIntegerFieldUpdater.newUpdater(Call::class.java, "openAttempts")
 
         private val regionStateUpdater: AtomicReferenceFieldUpdater<Call, Any?> =
             AtomicReferenceFieldUpdater.newUpdater(Call::class.java, Any::class.java, "regionState")

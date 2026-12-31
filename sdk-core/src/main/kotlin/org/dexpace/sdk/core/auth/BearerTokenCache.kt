@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ClaimableFutureTask
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
@@ -22,8 +24,6 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.withLockYielding
@@ -1593,7 +1593,15 @@ private val failureConstructors: Map<Class<out Throwable>, (String?) -> Throwabl
 private fun rebuildFailure(failure: Throwable): Throwable {
     val rebuilt =
         when (failure.javaClass) {
-            NetworkException::class.java -> return NetworkException(failure.message, failure)
+            NetworkException::class.java -> {
+                val net = failure as NetworkException
+                return NetworkException(
+                    message = net.message,
+                    cause = net,
+                    isRetryable = net.isRetryable,
+                    mayHaveReachedServer = net.mayHaveReachedServer,
+                )
+            }
             DeadlineExceededException::class.java ->
                 return DeadlineExceededException(failure.message ?: CALL_DEADLINE_EXCEEDED, failure)
             else -> failureConstructors[failure.javaClass]?.invoke(failure.message) ?: return failure

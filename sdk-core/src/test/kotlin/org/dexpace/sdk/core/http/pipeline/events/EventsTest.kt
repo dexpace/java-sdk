@@ -11,7 +11,11 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.NotFoundException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
@@ -29,10 +33,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
@@ -838,7 +838,7 @@ class EventsTest {
             HttpPipeline.builder(transport)
                 .addEventSink(sink)
                 .onResponse(Position.CALL) { resp, _ ->
-                    throw HttpExceptionFactory.fromResponse(resp)
+                    throw HttpException.from(resp)
                 }
                 .build()
 

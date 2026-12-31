@@ -776,7 +776,7 @@ class LoggingTest {
             val req = Request.builder().get().url("https://api.example/v1/items?secret=TOP").build()
             val thrown = assertFailsWith<IOException> { execute(driver, pipeline, req) }
             val expectedType = thrown.javaClass.name
-            assertEquals("org.dexpace.sdk.core.http.response.exception.NetworkException", expectedType)
+            assertEquals("org.dexpace.sdk.core.client.NetworkException", expectedType)
 
             val respRecord = eventsNamed(fake, "http.response").single()
             assertEquals(Level.WARN, respRecord.level)

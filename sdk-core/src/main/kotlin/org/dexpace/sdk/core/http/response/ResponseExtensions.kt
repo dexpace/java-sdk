@@ -9,10 +9,8 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.MediaType
-import org.dexpace.sdk.core.http.response.exception.HttpException
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
-import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
@@ -20,21 +18,12 @@ import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readStrict
-import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
-
-private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseExtensions")
-
-/**
- * Maximum bytes buffered from an error body by [throwOnError]. Bodies exceeding this limit are
- * truncated.
- */
-private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
 
 /**
  * Reads the entire response body into memory (up to [maxBytes]), closes the original response
@@ -77,7 +66,7 @@ public fun Response.buffer(maxBytes: Long): Response {
     } catch (t: Throwable) {
         throw closeSuppressing(this, t)
     }
-    close()
+    closeBody()
     val replayable = ReplayableBytesResponseBody(mediaType, bytes)
     return newBuilder().body(replayable).build()
 }
@@ -216,18 +205,12 @@ private class PrefixThenTailSource(
 
 /**
  * Returns this response unchanged when its status is not an error ([Status.isError] is `false` —
- * any 1xx, 2xx, or 3xx); otherwise buffers the body into an in-memory [ResponseBody], wraps it in
- * a new [Response], and throws the matching [HttpException] produced by
- * [HttpExceptionFactory.fromResponse].
+ * any 1xx, 2xx, or 3xx); otherwise reads an [org.dexpace.sdk.core.errors.ErrorResponse] snapshot,
+ * closes this response, and throws the matching [HttpException] produced by [HttpException.from].
  *
  * Only 4xx/5xx responses are mapped, so a non-error, non-2xx response (e.g. a `304 Not Modified`
- * from a conditional request, or a `3xx` the Redirect plugin did not follow) is returned with its body
- * intact rather than having it consumed and an exception raised.
- *
- * The error body is buffered in memory (up to 1 MiB; bytes beyond that limit are dropped)
- * so it is readable from the thrown exception after the original transport connection is
- * released. The buffered copy is replayable: [HttpException.deserializeBodyOrNull], `body.string()`,
- * and `peekBody()` each read the full buffered bytes independently.
+ * from a conditional request, or a `3xx` the Redirect plugin did not follow) is returned with its
+ * body intact rather than having it consumed and an exception raised.
  *
  * @throws HttpException for any 4xx or 5xx response.
  */
@@ -235,76 +218,7 @@ public fun Response.throwOnError(): Response {
     if (!status.isError) {
         return this
     }
-    throw HttpExceptionFactory.fromResponse(bufferErrorBody(this))
-}
-
-/**
- * Returns a copy of [response] whose body has been drained (up to [MAX_BUFFERED_ERROR_BODY_BYTES];
- * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
- * reads the full buffered bytes again — so the body survives the original transport connection
- * being released and can be read more than once (e.g. decode via
- * [HttpException.deserializeBodyOrNull], then log a snapshot). Returns [response] unchanged (after
- * closing it to release any attached abort handle) when it has no body.
- *
- * The in-memory buffer is acquired inside the error-closing block (closing [response] via
- * [closeSuppressing] on failure), so a failure to resolve an [Io] provider still closes the
- * original body and releases any abort handle rather than leaking the connection (CALL-7, BODY-30).
- */
-private fun bufferErrorBody(response: Response): Response {
-    val original = response.body
-    if (original == null) {
-        response.close()
-        return response
-    }
-    val mediaType: MediaType?
-    val bytes: ByteArray
-    try {
-        mediaType = original.mediaType()
-        val buffer = Io.provider.buffer()
-        val src = original.source()
-        var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
-        while (remaining > 0L) {
-            val n = src.readStrict(buffer, remaining)
-            if (n < 0L) {
-                break
-            }
-            remaining -= n
-        }
-        bytes = buffer.readByteArray()
-    } catch (t: Throwable) {
-        throw closeSuppressing(response, t)
-    }
-    response.close()
-    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
-    return response.newBuilder().body(replayable).build()
-}
-
-/**
- * Attempts to decode the exception's error [body] using [deserializer] as a [type]-typed
- * value. Returns `null` when [HttpException.body] is `null` or when the deserializer throws.
- *
- * The body is closed in a `finally` block whether decoding succeeds or fails. Exceptions
- * thrown by the deserializer are logged at DEBUG and swallowed rather than propagated; this
- * function never throws.
- *
- * @param type The target class token required for runtime type dispatch.
- */
-public fun <T> HttpException.deserializeBodyOrNull(
-    deserializer: Deserializer,
-    type: Class<T>,
-): T? {
-    val b = body ?: return null
-    return try {
-        deserializer.deserialize(b.source().inputStream(), type)
-    } catch (e: Exception) {
-        logger.atDebug()
-            .event("deserializeBodyOrNull.failure")
-            .cause(e)
-            .log("HttpException.deserializeBodyOrNull: deserializer threw; returning null")
-        null
-    } finally {
-        b.close()
-    }
+    throw HttpException.from(this)
 }
 
 /**
@@ -350,7 +264,7 @@ private inline fun <T> Response.decodeAndClose(
         } catch (t: Throwable) {
             throw closeSuppressing(this, t)
         }
-    close()
+    closeBody()
     return result
 }
 

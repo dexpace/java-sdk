@@ -46,8 +46,8 @@ internal object OperationRequestAssembler {
             builder.url(url)
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException(
-                "Cannot assemble a request: base URL '${UrlRedactor.redact(baseUrl)}' resolved to a " +
-                    "malformed URL '${UrlRedactor.redact(url)}'",
+                "Cannot assemble a request: base URL '${UrlRedactor.origin(baseUrl)}' resolved to a " +
+                    "malformed URL '${UrlRedactor.origin(url)}'",
                 e,
             )
         }
@@ -73,7 +73,7 @@ internal object OperationRequestAssembler {
         query: String,
     ): String {
         require('#' !in baseUrl) {
-            "Base URL must not contain a fragment ('#'): '${UrlRedactor.redact(baseUrl)}'"
+            "Base URL must not contain a fragment ('#'): '${UrlRedactor.origin(baseUrl)}'"
         }
         // Split off any query the base URL already carries so the resolved path is inserted
         // before it (`host/base?sig=…` + `/pets` → `host/base/pets?sig=…`), instead of being

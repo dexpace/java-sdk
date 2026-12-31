@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
@@ -20,7 +21,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot

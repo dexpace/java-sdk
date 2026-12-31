@@ -10,9 +10,9 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.instrumentation.foldFailure

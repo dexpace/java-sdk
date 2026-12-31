@@ -15,7 +15,9 @@ import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
@@ -29,8 +31,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.http.sse.sseStream

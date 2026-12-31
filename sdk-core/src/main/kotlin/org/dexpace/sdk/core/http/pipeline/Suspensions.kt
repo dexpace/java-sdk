@@ -14,6 +14,8 @@ import org.dexpace.sdk.core.client.CALL_CANCELLED
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ClaimableFutureTask
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.nanosUntilOnClock
@@ -21,8 +23,6 @@ import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.client.withEarliestDeadline
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly

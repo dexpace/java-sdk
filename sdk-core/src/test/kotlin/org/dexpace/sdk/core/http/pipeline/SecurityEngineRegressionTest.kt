@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.hasActiveEventSinks
@@ -36,8 +38,6 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot

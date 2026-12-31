@@ -8,7 +8,6 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.closeSuppressing

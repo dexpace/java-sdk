@@ -10,10 +10,10 @@
 package org.dexpace.sdk.serde.jackson
 
 import com.fasterxml.jackson.core.type.TypeReference
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
-import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.serde.Serde
@@ -76,13 +76,11 @@ public fun <T> jsonHandler(
  * non-2xx response it throws instead of attempting to deserialize an error payload as [type].
  *
  * A 4xx / 5xx response is mapped through [Response.throwOnError] to the matching
- * [org.dexpace.sdk.core.http.response.exception.HttpException] subclass, whose error
- * [org.dexpace.sdk.core.http.response.ResponseBody] is a **buffered** in-memory copy (bounded to
- * 1 MiB) — so it stays readable from the caught exception (e.g. via `peekBody()` or typed
- * error-body deserialization) even after this handler runs inside a `response.use { … }` block that
- * closes the live response. Any other non-success status (1xx / 3xx reaching a terminal handler)
- * closes the response and fails with a [SerdeException]. On the success path the body is consumed
- * and the response closed exactly as the plain [jsonHandler].
+ * [HttpException] subclass, whose [org.dexpace.sdk.core.errors.ErrorResponse] holds a bounded
+ * in-memory copy of the error body (up to 1 MiB) after closing the live response. Any other
+ * non-success status (1xx / 3xx reaching a terminal handler) closes the response and fails with a
+ * [SerdeException]. On the success path the body is consumed and the response closed exactly as
+ * the plain [jsonHandler].
  *
  * @param serde The serde whose deserializer decodes the body.
  * @param type The non-parametric success target type.

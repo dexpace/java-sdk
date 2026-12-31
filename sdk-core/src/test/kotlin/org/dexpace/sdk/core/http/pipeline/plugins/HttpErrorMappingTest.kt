@@ -7,6 +7,11 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.errors.ClientErrorException
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.NotFoundException
+import org.dexpace.sdk.core.errors.ServerErrorException
+import org.dexpace.sdk.core.errors.ServiceUnavailableException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -14,17 +19,12 @@ import org.dexpace.sdk.core.http.pipeline.TestExecutors.forEachDriver
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.ClientErrorException
-import org.dexpace.sdk.core.http.response.exception.HttpException
-import org.dexpace.sdk.core.http.response.exception.NotFoundException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
-import org.dexpace.sdk.core.http.response.exception.ServerErrorException
-import org.dexpace.sdk.core.http.response.exception.ServiceUnavailableException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -65,19 +65,16 @@ class HttpErrorMappingTest {
                     send(pipeline, getRequest())
                 }
             assertEquals(404, ex.status.code, "[$label]")
-            // bufferErrorBody closes the body via `use` and Engine.runPositionWithPostHooks also closes
-            // the held Response on the escaping HttpException; Response.close() is idempotent.
+            assertIs<ClientErrorException>(ex, "[$label]")
             assertTrue(original.closeCount >= 1, "[$label] original transport body must be closed")
-
-            val snapshot = assertNotNull(ex.peekBody(), "[$label] buffered body must be snapshot-able")
-            assertEquals(json, String(snapshot, Charsets.UTF_8), "[$label]")
-            val body = assertNotNull(ex.body, "[$label] mapped exception must carry the error body")
-            assertEquals(json, body.source().use { it.readUtf8() }, "[$label]")
+            assertFalse(ex.response.isBodyTruncated, "[$label]")
+            assertEquals(json, String(ex.response.bodyBytes(), Charsets.UTF_8), "[$label]")
+            assertEquals(json, ex.response.bodyString(), "[$label]")
         }
     }
 
     @Test
-    fun `503 maps to a RetryClassifiable ServiceUnavailableException with readable error body`() {
+    fun `503 maps to ServiceUnavailableException extending ServerErrorException with readable error body`() {
         forEachDriver { send, label ->
             val transport = FakeHttpTransport(nonBlocking = true).enqueue { status(503).body("unavailable") }
             val pipeline =
@@ -91,9 +88,8 @@ class HttpErrorMappingTest {
                     send(pipeline, getRequest())
                 }
             assertIs<ServiceUnavailableException>(ex, "[$label]")
-            val retryable = assertIs<RetryClassifiable>(ex, "[$label]")
-            assertTrue(retryable.isRetryable, "[$label] 503 must surface as retryable")
-            assertEquals("unavailable", assertNotNull(ex.body).source().use { it.readUtf8() }, "[$label]")
+            assertIs<ServerErrorException>(ex, "[$label]")
+            assertEquals("unavailable", ex.response.bodyString(), "[$label]")
         }
     }
 
@@ -277,7 +273,7 @@ class HttpErrorMappingTest {
                     .build()
             val ex = assertFailsWith<ServiceUnavailableException>("[$label]") { send(pExhausted, getRequest()) }
             assertEquals(503, ex.status.code, "[$label]")
-            assertEquals("still-down-2", assertNotNull(ex.body).source().use { it.readUtf8() }, "[$label]")
+            assertEquals("still-down-2", ex.response.bodyString(), "[$label]")
 
             val tRedirect =
                 FakeHttpTransport(nonBlocking = true)

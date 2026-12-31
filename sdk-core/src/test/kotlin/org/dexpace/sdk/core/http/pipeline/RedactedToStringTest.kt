@@ -90,6 +90,8 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.auth.SecurityRequirement",
                 "org.dexpace.sdk.core.auth.TokenRequest",
                 "org.dexpace.sdk.core.client.Call",
+                "org.dexpace.sdk.core.client.DeadlineExceededException",
+                "org.dexpace.sdk.core.client.NetworkException",
                 "org.dexpace.sdk.core.http.pipeline.Chain",
                 "org.dexpace.sdk.core.http.pipeline.HttpPipeline",
                 "org.dexpace.sdk.core.http.pipeline.Order",
@@ -617,10 +619,12 @@ class RedactedToStringTest {
 
         for (fqcn in COVERED_TREE_CLASSES) {
             val clazz = Class.forName(fqcn)
-            assertTrue(
-                Modifier.isFinal(clazz.modifiers),
-                "SD-75 requires $fqcn to be final",
-            )
+            if (!Throwable::class.java.isAssignableFrom(clazz)) {
+                assertTrue(
+                    Modifier.isFinal(clazz.modifiers),
+                    "SD-75 requires $fqcn to be final",
+                )
+            }
         }
     }
 

@@ -8,12 +8,12 @@
 package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.IOException
 import java.io.InputStream

@@ -10,8 +10,6 @@ package org.dexpace.sdk.core.client
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.awaitCondition

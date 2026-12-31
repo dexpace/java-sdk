@@ -114,6 +114,16 @@ public class Response private constructor(
      */
     @Throws(IOException::class)
     override fun close() {
+        closeBody()
+    }
+
+    /**
+     * Internal close retaining [IOException] for the engine, error-response capture, and
+     * suppression helpers that convert only at the caller boundary.
+     */
+    @JvmSynthetic
+    @Throws(IOException::class)
+    internal fun closeBody() {
         try {
             body?.close()
         } finally {

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.serde.jackson
 
 import com.fasterxml.jackson.core.type.TypeReference
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
@@ -17,7 +18,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.deserialize
-import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.SerdeException
@@ -148,10 +148,9 @@ class JsonResponseHandlersTest {
             assertFailsWith<HttpException> {
                 resp.use { handler.handle(it) }
             }
-        // The error body was buffered into the exception, so it is still readable after the outer
+        // The error body was captured into ErrorResponse, so it is still readable after the outer
         // use{} closed the live response — no use-after-close.
-        val body = ex.body ?: error("expected a buffered error body on the thrown HttpException")
-        assertEquals("""{"error":"boom"}""", body.source().readString(Charsets.UTF_8))
+        assertEquals("""{"error":"boom"}""", ex.response.bodyString())
     }
 
     @Test

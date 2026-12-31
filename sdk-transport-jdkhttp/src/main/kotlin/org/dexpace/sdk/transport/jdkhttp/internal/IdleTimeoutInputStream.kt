@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
-import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException

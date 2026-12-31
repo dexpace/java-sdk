@@ -15,8 +15,8 @@ import okio.Buffer
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.request.Method
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider

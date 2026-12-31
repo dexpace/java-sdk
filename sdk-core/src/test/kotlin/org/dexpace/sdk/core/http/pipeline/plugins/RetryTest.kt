@@ -12,9 +12,13 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
@@ -32,10 +36,6 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
@@ -323,7 +323,7 @@ class RetryTest {
     // ---- Status axis ----
 
     @Test
-    fun `default status classifier, HttpException flag, and defaultPredicate agree across all statuses 100 to 599`() {
+    fun `default status classifier and defaultPredicate agree across all statuses 100 to 599`() {
         val req = request()
         val retryableCodes = setOf(408, 429) + (500..599).filter { it != 501 && it != 505 }.toSet()
         for (code in 100..599) {
@@ -332,10 +332,6 @@ class RetryTest {
             val resp = response(req, Status.fromCode(code))
             val ctx = RetryContext(req, Call.NONE, resp, null, null)
             assertEquals(expected, Retry.defaultPredicate().shouldRetry(ctx), "defaultPredicate mismatch for $code")
-            if (code >= 400) {
-                val ex = HttpExceptionFactory.fromResponse(resp)
-                assertEquals(expected, ex.isRetryable, "HttpException.isRetryable mismatch for $code")
-            }
             resp.close()
         }
     }
@@ -458,8 +454,7 @@ class RetryTest {
             assertSame(retryableRt, assertFailsWith<RetryableRuntimeException> { runCall(mode, rtTransport, retry) })
             assertEquals(1, rtTransport.requestCount)
 
-            val httpEx = HttpExceptionFactory.fromResponse(response(request(), Status.SERVICE_UNAVAILABLE))
-            assertTrue(httpEx.isRetryable)
+            val httpEx = HttpException.from(response(request(), Status.SERVICE_UNAVAILABLE))
             val httpExTransport = FakeHttpTransport().enqueueFailure(httpEx)
             assertSame(httpEx, assertFailsWith<RuntimeException> { runCall(mode, httpExTransport, retry) })
             assertEquals(1, httpExTransport.requestCount)

@@ -308,13 +308,13 @@ class ErrorExitCloseSweepTest {
 
         val errReadIo = IOException("error body read boom (io)")
         val errCloseIo = IOException("error body close io")
-        val errIo =
-            assertFailsWith<IOException> {
+        val errHttp =
+            assertFailsWith<org.dexpace.sdk.core.errors.InternalServerErrorException> {
                 responseWithBody(Status.INTERNAL_SERVER_ERROR, SseTestBodies.failingOnOpen(errReadIo, errCloseIo))
                     .throwOnError()
             }
-        assertSame(errReadIo, errIo)
-        assertHasSuppressed(errIo, errCloseIo)
+        assertHasSuppressed(errHttp, errReadIo)
+        assertHasSuppressed(errReadIo, errCloseIo)
 
         val errReadVme = IOException("error body read boom (vme)")
         val errCloseOom = OutOfMemoryError("error body close oom")

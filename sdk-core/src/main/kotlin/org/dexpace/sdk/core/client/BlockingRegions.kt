@@ -189,7 +189,7 @@ internal object BlockingRegions {
     /**
      * Enters a blocking region of [call] on the current thread.
      *
-     * Throws [InterruptedIOException] or [org.dexpace.sdk.core.http.response.exception.DeadlineExceededException]
+     * Throws [InterruptedIOException] or [DeadlineExceededException]
      * without entering if [call] is already aborted.
      */
     @Throws(IOException::class)

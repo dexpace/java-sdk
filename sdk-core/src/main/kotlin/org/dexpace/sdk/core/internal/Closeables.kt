@@ -10,6 +10,7 @@
 package org.dexpace.sdk.core.internal
 
 import org.dexpace.sdk.core.InternalDexpaceApi
+import org.dexpace.sdk.core.http.response.Response
 
 /**
  * Best-effort close that swallows any non-[VirtualMachineError] failure. Use on a discard path —
@@ -27,8 +28,11 @@ import org.dexpace.sdk.core.InternalDexpaceApi
  */
 @InternalDexpaceApi
 public fun closeQuietly(closeable: AutoCloseable?) {
+    if (closeable == null) {
+        return
+    }
     try {
-        closeable?.close()
+        closeTarget(closeable)
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (_: Throwable) {
@@ -59,7 +63,7 @@ public fun closeSuppressing(
         return primary
     }
     return try {
-        closeable.close()
+        closeTarget(closeable)
         primary
     } catch (vm: VirtualMachineError) {
         if (primary !is VirtualMachineError) {
@@ -73,5 +77,13 @@ public fun closeSuppressing(
             primary.addSuppressed(closeErr)
         }
         primary
+    }
+}
+
+private fun closeTarget(closeable: AutoCloseable) {
+    if (closeable is Response) {
+        closeable.closeBody()
+    } else {
+        closeable.close()
     }
 }
