@@ -8,7 +8,6 @@
 package org.dexpace.sdk.core.io
 
 import org.dexpace.sdk.core.testing.withIoProvider
-import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -79,53 +78,114 @@ class IoTest {
 
     @Test
     fun `concurrent installProvider of two providers elects exactly one winner`() {
-        val threadCount = 12
-        val rounds = 200
-        val pool = Executors.newFixedThreadPool(threadCount)
+        val threadCount = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+        val workerCount = threadCount - 1
+        val rounds = 4_000
+        val pool = Executors.newFixedThreadPool(workerCount)
         try {
-            repeat(rounds) {
-                Io.swapProvider(null)
-                val providerA = object : IoProvider by JdkIoProvider {}
-                val providerB = object : IoProvider by JdkIoProvider {}
-                val barrier = CyclicBarrier(threadCount)
-                val aWins = AtomicInteger(0)
-                val bWins = AtomicInteger(0)
-                val failures = AtomicInteger(0)
-                val unexpected = AtomicReference<Throwable?>(null)
+            val ready = AtomicInteger(0)
+            val done = AtomicInteger(0)
+            val aWins = AtomicInteger(0)
+            val bWins = AtomicInteger(0)
+            val failures = AtomicInteger(0)
+            val unexpected = AtomicReference<Throwable?>(null)
+            val currentA = AtomicReference<IoProvider>(JdkIoProvider)
+            val currentB = AtomicReference<IoProvider>(JdkIoProvider)
+            val startEpoch = AtomicInteger(0)
 
-                val tasks =
-                    (0 until threadCount).map { idx ->
-                        val candidate = if (idx % 2 == 0) providerA else providerB
-                        pool.submit {
-                            barrier.await()
-                            try {
-                                Io.installProvider(candidate)
-                                if (candidate === providerA) aWins.incrementAndGet() else bWins.incrementAndGet()
-                            } catch (_: IllegalStateException) {
-                                failures.incrementAndGet()
-                            } catch (t: Throwable) {
-                                unexpected.compareAndSet(null, t)
+            fun tryInstall(
+                idx: Int,
+                providerA: IoProvider,
+                providerB: IoProvider,
+            ) {
+                val candidate = if (idx % 2 == 0) providerA else providerB
+                try {
+                    Io.installProvider(candidate)
+                    if (candidate === providerA) aWins.incrementAndGet() else bWins.incrementAndGet()
+                } catch (_: IllegalStateException) {
+                    failures.incrementAndGet()
+                } catch (t: Throwable) {
+                    unexpected.compareAndSet(null, t)
+                }
+            }
+
+            val workers =
+                (0 until workerCount).map { idx ->
+                    pool.submit {
+                        var seenEpoch = 0
+                        while (true) {
+                            ready.incrementAndGet()
+                            while (startEpoch.get() == seenEpoch) {
+                                // Busy-spin so worker threads stay on cores and collide within nanoseconds.
                             }
+                            val epoch = startEpoch.get()
+                            if (epoch < 0) return@submit
+                            seenEpoch = epoch
+                            tryInstall(idx, currentA.get(), currentB.get())
+                            done.incrementAndGet()
                         }
                     }
-                tasks.forEach { it.get() }
-                unexpected.get()?.let { throw AssertionError("Unexpected failure during installProvider race", it) }
-
-                val installed = Io.provider
-                assertTrue(installed === providerA || installed === providerB)
-                val half = threadCount / 2
-                if (installed === providerA) {
-                    assertEquals(half, aWins.get(), "All threads installing winner A must succeed")
-                    assertEquals(0, bWins.get(), "No thread installing loser B may succeed")
-                    assertEquals(half, failures.get(), "All threads installing loser B must fail")
-                } else {
-                    assertEquals(0, aWins.get(), "No thread installing loser A may succeed")
-                    assertEquals(half, bWins.get(), "All threads installing winner B must succeed")
-                    assertEquals(half, failures.get(), "All threads installing loser A must fail")
                 }
+
+            try {
+                for (round in 1..rounds) {
+                    while (ready.get() < workerCount) Thread.yield()
+                    ready.set(0)
+                    done.set(0)
+                    aWins.set(0)
+                    bWins.set(0)
+                    failures.set(0)
+                    Io.swapProvider(null)
+                    val providerA = object : IoProvider by JdkIoProvider {}
+                    val providerB = object : IoProvider by JdkIoProvider {}
+                    currentA.set(providerA)
+                    currentB.set(providerB)
+                    startEpoch.set(round)
+                    tryInstall(workerCount, providerA, providerB)
+                    while (done.get() < workerCount) Thread.yield()
+                    unexpected.get()?.let {
+                        throw AssertionError("Unexpected failure during installProvider race (round $round)", it)
+                    }
+                    assertSingleWinner(
+                        round = round,
+                        threadCount = threadCount,
+                        providerA = providerA,
+                        providerB = providerB,
+                        aWins = aWins.get(),
+                        bWins = bWins.get(),
+                        failures = failures.get(),
+                    )
+                }
+            } finally {
+                startEpoch.set(-1)
+                workers.forEach { it.get() }
             }
         } finally {
             pool.shutdownNow()
+        }
+    }
+
+    private fun assertSingleWinner(
+        round: Int,
+        threadCount: Int,
+        providerA: IoProvider,
+        providerB: IoProvider,
+        aWins: Int,
+        bWins: Int,
+        failures: Int,
+    ) {
+        val installed = Io.provider
+        assertTrue(installed === providerA || installed === providerB)
+        val aCount = (threadCount + 1) / 2
+        val bCount = threadCount / 2
+        if (installed === providerA) {
+            assertEquals(aCount, aWins, "Round $round: all threads installing winner A must succeed")
+            assertEquals(0, bWins, "Round $round: no thread installing loser B may succeed")
+            assertEquals(bCount, failures, "Round $round: all threads installing loser B must fail")
+        } else {
+            assertEquals(0, aWins, "Round $round: no thread installing loser A may succeed")
+            assertEquals(bCount, bWins, "Round $round: all threads installing winner B must succeed")
+            assertEquals(aCount, failures, "Round $round: all threads installing loser A must fail")
         }
     }
 

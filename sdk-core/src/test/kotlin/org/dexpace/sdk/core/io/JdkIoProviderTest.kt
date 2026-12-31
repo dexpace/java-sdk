@@ -117,8 +117,13 @@ class JdkIoProviderTest {
     ): Pair<Long, Int> {
         val counting = CountingSinkOutputStream()
         val sink = JdkIoProvider.sink(counting)
-        repeat(iterations) {
-            sink.write(chunk)
+        val stream = sink.outputStream()
+        for (i in 0 until iterations) {
+            if (i and 1 == 0) {
+                sink.write(chunk)
+            } else {
+                stream.write(chunk, 0, chunk.size)
+            }
         }
         val partFilledBeforeFlush = counting.partFilledWrites
         sink.flush()

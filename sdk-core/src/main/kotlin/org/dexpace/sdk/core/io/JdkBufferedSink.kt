@@ -74,9 +74,7 @@ internal class JdkBufferedSink(
             buf.size += step
             pos += step
             left -= step
-            if (seg.writable == 0) {
-                emitCompleteSegments()
-            }
+            emitCompleteSegments()
         }
         return this
     }
@@ -149,9 +147,7 @@ internal class JdkBufferedSink(
                 off: Int,
                 len: Int,
             ) {
-                checkOpen()
-                buf.write(b, off, len)
-                emitCompleteSegments()
+                this@JdkBufferedSink.write(b, off, len)
             }
 
             override fun flush() {
