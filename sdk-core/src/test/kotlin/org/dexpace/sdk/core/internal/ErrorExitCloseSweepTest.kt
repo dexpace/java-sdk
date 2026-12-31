@@ -792,6 +792,8 @@ class ErrorExitCloseSweepTest {
                 val rawFailure = awaitFailure(future)
                 val wire =
                     if (index < 3) {
+                        val sdkEx = assertIs<org.dexpace.sdk.core.errors.TransportException>(rawFailure)
+                        assertFalse(sdkEx.mayHaveReachedServer, "pre-send capture failure must report reached=false")
                         org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(rawFailure)
                     } else {
                         assertIs<IOException>(rawFailure)

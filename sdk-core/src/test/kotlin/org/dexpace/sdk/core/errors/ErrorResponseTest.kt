@@ -162,6 +162,19 @@ class ErrorResponseTest {
     }
 
     @Test
+    fun `direct HttpException subclass constructor attaches ErrorResponse bodyFailure as suppressed`() {
+        val directReadBoom = IOException("direct partial failure")
+        val directBody =
+            partialFailingBody(
+                prefix = "part",
+                onSecondRead = { throw directReadBoom },
+                onClose = {},
+            )
+        val directEx = NotFoundException(ErrorResponse.read(responseWith(Status.NOT_FOUND, directBody), 64))
+        assertSame(directReadBoom, directEx.suppressed.single())
+    }
+
+    @Test
     fun `close IOException after full read is suppressed on HttpException without marking truncated`() {
         val closeBoom = IOException("close failed after full read")
         val closes = AtomicInteger(0)
@@ -187,6 +200,64 @@ class ErrorResponseTest {
         assertEquals("full-error", ex.response.bodyString())
         assertFalse(ex.response.isBodyTruncated, "close failure after full read must not mark body truncated")
         assertSame(closeBoom, ex.suppressed.single())
+    }
+
+    @Test
+    fun `cancellation or interrupt during close after full error body read surfaces CallCancelledException`() {
+        // 1. InterruptedIOException on an interrupted thread inside close() after full read
+        val interruptedCloseBody =
+            object : ResponseBody() {
+                private val src: BufferedSource = Io.provider.source("full".toByteArray())
+
+                override fun mediaType(): MediaType? = MediaType.TEXT_PLAIN
+
+                override fun contentLength(): Long = 4L
+
+                override fun source(): BufferedSource = src
+
+                override fun close() {
+                    Thread.currentThread().interrupt()
+                    throw InterruptedIOException("interrupted on close")
+                }
+            }
+        try {
+            val ex =
+                assertFailsWith<CallCancelledException> {
+                    HttpException.from(responseWith(Status.NOT_FOUND, interruptedCloseBody))
+                }
+            assertIs<InterruptedIOException>(ex.cause)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+
+        // 2. Call cancelled before close() throws plain IOException under HttpErrorMapping
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                val body =
+                    object : ResponseBody() {
+                        private val src: BufferedSource = Io.provider.source("full".toByteArray())
+
+                        override fun mediaType(): MediaType? = MediaType.TEXT_PLAIN
+
+                        override fun contentLength(): Long = 4L
+
+                        override fun source(): BufferedSource = src
+
+                        override fun close() {
+                            call.cancel(byDeadline = false)
+                            throw IOException("socket closed on abort")
+                        }
+                    }
+                responseWith(Status.NOT_FOUND, body, req)
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .install(HttpErrorMapping.INSTANCE)
+                .build()
+        val cancelEx = assertFailsWith<CallCancelledException> { pipeline.send(sampleReq) }
+        assertIs<InterruptedIOException>(cancelEx.cause)
     }
 
     @Test

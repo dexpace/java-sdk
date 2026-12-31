@@ -1129,6 +1129,31 @@ class JdkHttpTransportTest {
     }
 
     @Test
+    fun `TransportFailures classifies HttpConnectTimeoutException and subclasses as retryable and not reached`() {
+        val direct = java.net.http.HttpConnectTimeoutException("HTTP connect timed out")
+        val subclass = object : java.net.http.HttpConnectTimeoutException("subclass connect timed out") {}
+        val live = Call.NONE
+        for (ex in listOf(direct, subclass)) {
+            val sync =
+                kotlin.test.assertIs<org.dexpace.sdk.core.client.NetworkException>(
+                    org.dexpace.sdk.core.client.TransportFailures.classify(ex, live),
+                )
+            assertTrue(sync.isRetryable, "${ex.javaClass.name} must be retryable")
+            assertFalse(sync.mayHaveReachedServer, "${ex.javaClass.name} must report mayHaveReachedServer=false")
+
+            val async =
+                kotlin.test.assertIs<org.dexpace.sdk.core.client.NetworkException>(
+                    org.dexpace.sdk.core.client.TransportFailures.classifyAsync(
+                        java.util.concurrent.CompletionException(ex),
+                        live,
+                    ),
+                )
+            assertTrue(async.isRetryable, "async ${ex.javaClass.name} must be retryable")
+            assertFalse(async.mayHaveReachedServer, "async ${ex.javaClass.name} must report mayHaveReachedServer=false")
+        }
+    }
+
+    @Test
     fun `streamingBodyThatFailsMidWriteFailsTheSend`() {
         // #229: a streaming body whose writeTo throws after a partial write must fail the send with
         // the transport-failure type carrying the writer's cause — never complete as if the

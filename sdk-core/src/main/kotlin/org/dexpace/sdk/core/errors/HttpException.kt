@@ -38,6 +38,10 @@ import java.io.IOException
 public open class HttpException(
     public val response: ErrorResponse,
 ) : SdkException(defaultMessage(response), cause = null, mayHaveReachedServer = true) {
+    init {
+        response.bodyFailure?.let { addSuppressed(it) }
+    }
+
     /** Shortcut for `response.status`. */
     public val status: Status
         get() = response.status
@@ -85,9 +89,7 @@ public open class HttpException(
                 "HttpException.from called with successful status ${status.code}; expected a non-2xx response"
             }
             val snapshot = ErrorResponse.readInternal(response, ErrorResponse.DEFAULT_MAX_BODY_BYTES, call)
-            val exception = instantiate(snapshot)
-            snapshot.bodyFailure?.let { exception.addSuppressed(it) }
-            return exception
+            return instantiate(snapshot)
         }
 
         private fun instantiate(snapshot: ErrorResponse): HttpException =

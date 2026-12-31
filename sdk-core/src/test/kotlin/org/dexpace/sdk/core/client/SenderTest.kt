@@ -422,6 +422,7 @@ class SenderTest {
         val foreign = CancellationException("foreign")
         val future = Sender { req, _ -> okResponse(req) }.sendAsync(sampleReq, RequestOptions.EMPTY) { throw foreign }
         val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause!!
+        assertFalse(assertIs<org.dexpace.sdk.core.errors.TransportException>(failure).mayHaveReachedServer)
         val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
         assertSame<Throwable?>(foreign, wire.cause)
         assertFalse(future.isCancelled)

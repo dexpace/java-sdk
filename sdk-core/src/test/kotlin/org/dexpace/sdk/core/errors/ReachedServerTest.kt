@@ -711,4 +711,118 @@ class ReachedServerTest {
         assertIs<TransportException>(asyncEx)
         assertFalse(asyncEx.mayHaveReachedServer, "giving up before backoff after refusal must report false")
     }
+
+    @Test
+    fun `pass-through CALL interceptor preserves reached false over pre-send hook failure and backoff deadline`() {
+        for (mode in Mode.values()) {
+            // 1. Pre-send ATTEMPT RequestHook throws plain IOException under pass-through CALL interceptor
+            val transport = transportFor(mode) { req, _ -> TestExecutors.okResponse(req) }
+            val preSendPipeline =
+                configureMode(
+                    HttpPipeline.builder(transport)
+                        .remove(Retry.ID)
+                        .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                        .onRequest(Position.ATTEMPT) { _, _ -> throw IOException("pre-send hook failed") },
+                    mode,
+                ).build()
+            val ex = sendExpectFailure(mode, preSendPipeline)
+            assertIs<TransportException>(ex, "mode=$mode")
+            assertFalse(
+                ex.mayHaveReachedServer,
+                "pass-through CALL interceptor must keep reached=false over pre-send hook IO (mode=$mode)",
+            )
+        }
+
+        // 2. Backoff DeadlineExceededException after refusal under pass-through CALL interceptor
+        var nowNanos = 0L
+        val overshootClock =
+            object : Clock {
+                override fun now(): Instant = Instant.ofEpochSecond(0, nowNanos)
+
+                override fun nanoTime(): Long = nowNanos
+
+                override fun sleep(duration: Duration) {
+                    nowNanos += Duration.ofSeconds(10).toNanos()
+                }
+            }
+        val backoffPipeline =
+            HttpPipeline.builder(
+                HttpTransport { _, call -> throw TransportFailures.classify(ConnectException("refused"), call) },
+            )
+                .clock(overshootClock)
+                .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ofMillis(100)).build())
+                .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                .build()
+        val deadlineEx =
+            assertFailsWith<CallTimeoutException> {
+                backoffPipeline.send(postPay(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build())
+            }
+        assertFalse(
+            deadlineEx.mayHaveReachedServer,
+            "pass-through CALL interceptor must keep reached=false over backoff DeadlineExceededException",
+        )
+    }
+
+    @Test
+    fun `second CALL FailureHook sees reached true when first hook replaces with false NetworkException`() {
+        for (mode in Mode.values()) {
+            val secondHookSawReached = AtomicBoolean(false)
+            val pipeline =
+                configureMode(
+                    HttpPipeline.builder(timeoutThenRefusalLeaf(mode))
+                        .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build())
+                        .onFailure(Position.CALL) { _, _ ->
+                            NetworkException(
+                                "replaced",
+                                ConnectException("refused"),
+                                isRetryable = true,
+                                mayHaveReachedServer = false,
+                            )
+                        }
+                        .onFailure(Position.CALL) { err, _ ->
+                            if (err is NetworkException) secondHookSawReached.set(err.mayHaveReachedServer)
+                            err
+                        },
+                    mode,
+                ).build()
+            assertTrue(sendExpectFailure(mode, pipeline).mayHaveReachedServer, "mode=$mode")
+            assertTrue(
+                secondHookSawReached.get(),
+                "second CALL FailureHook must see mayHaveReachedServer=true after hook 1 replaced error (mode=$mode)",
+            )
+        }
+    }
+
+    @Test
+    fun `refused backup suppressed on main refusal and main rethrown keeps mayHaveReachedServer false`() {
+        for (mode in Mode.values()) {
+            val mainTransport =
+                transportFor(mode) { _, call ->
+                    throw TransportFailures.classify(ConnectException("main refused"), call)
+                }
+            val backupPipeline = failingBackupPipeline(AtomicInteger(0), backupTimesOut = false)
+            val pipeline =
+                configureMode(
+                    HttpPipeline.builder(mainTransport)
+                        .remove(Retry.ID)
+                        .intercept(Position.CALL) { req, chain ->
+                            try {
+                                chain.proceed(req)
+                            } catch (mainErr: NetworkException) {
+                                val backupErr = assertFailsWith<TransportException> { backupPipeline.send(req) }
+                                assertFalse(backupErr.mayHaveReachedServer)
+                                mainErr.addSuppressed(backupErr)
+                                throw mainErr
+                            }
+                        },
+                    mode,
+                ).build()
+            val ex = sendExpectFailure(mode, pipeline)
+            assertIs<TransportException>(ex, "mode=$mode")
+            assertFalse(
+                ex.mayHaveReachedServer,
+                "refused backup suppressed on main refusal must keep mayHaveReachedServer=false (mode=$mode)",
+            )
+        }
+    }
 }

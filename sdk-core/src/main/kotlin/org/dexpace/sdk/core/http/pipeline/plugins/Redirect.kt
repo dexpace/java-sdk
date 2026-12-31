@@ -43,8 +43,10 @@ import java.util.EnumSet
  *   `Location` without userinfo.
  * - **Schemes (`REDIR-31`):** Only `http` and `https` redirect targets are followed; all other
  *   schemes (`file`, `ftp`, `jar`, `mailto`, etc.) are logged redacted and returned unfollowed.
- * - **HTTPS downgrades (`REDIR-15`):** `https` to `http` transitions throw [IllegalStateException]
- *   by default (closing the 3xx response first); opt in via [Builder.allowSchemeDowngrade].
+ * - **HTTPS downgrades (`REDIR-15`):** `https` to `http` transitions fail with a non-retryable
+ *   [org.dexpace.sdk.core.client.NetworkException] wrapping [java.net.ProtocolException] (surfacing
+ *   to callers as a non-retryable [org.dexpace.sdk.core.errors.TransportException]) by default
+ *   (closing the 3xx response first); opt in via [Builder.allowSchemeDowngrade].
  *
  * ## Thread-safety
  * Instances are immutable and stateless after [Builder.build] and safe to share concurrently

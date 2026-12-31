@@ -175,7 +175,12 @@ class SegmentFailureTest {
         val restoring = propagating(respondingTransport(), restoreFailingAt(1, foreign))
         for (pipeline in listOf(capturing, restoring)) {
             val future = pipeline.sendAsync(sampleReq)
-            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future))
+            val failure = failureOf(future)
+            assertFalse(
+                assertIs<org.dexpace.sdk.core.errors.TransportException>(failure).mayHaveReachedServer,
+                "pre-send propagator capture/restore failure must report reached=false",
+            )
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
             assertSame(foreign, wire.cause)
             assertFalse(future.isCancelled)
         }

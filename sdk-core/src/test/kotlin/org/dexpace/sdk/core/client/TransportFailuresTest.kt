@@ -441,4 +441,41 @@ class TransportFailuresTest {
         assertTrue(cyclic.isRetryable)
         assertTrue(cyclic.mayHaveReachedServer)
     }
+
+    @Test
+    fun `classifyAsync preserves non-retryable cause inside UncheckedIOException`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+        val nonRetryable =
+            object : IOException("length mismatch"), RetryClassifiable {
+                override val isRetryable: Boolean = false
+            }
+        val unchecked = UncheckedIOException(nonRetryable)
+
+        for (raw in listOf<Throwable>(unchecked, CompletionException(unchecked))) {
+            val mapped = assertIs<NetworkException>(TransportFailures.classifyAsync(raw, live))
+            assertFalse(mapped.isRetryable, "non-retryable cause under UncheckedIOException must stay non-retryable")
+            assertTrue(mapped.mayHaveReachedServer)
+            assertSame(unchecked, mapped.cause)
+        }
+    }
+
+    @Test
+    fun `classify treats java net http HttpConnectTimeoutException as retryable and not reached on JDK 11+`() {
+        val cls =
+            try {
+                Class.forName("java.net.http.HttpConnectTimeoutException")
+            } catch (_: ClassNotFoundException) {
+                return
+            }
+        val instance = cls.getConstructor(String::class.java).newInstance("HTTP connect timed out") as IOException
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+
+        val sync = assertIs<NetworkException>(TransportFailures.classify(instance, live))
+        assertTrue(sync.isRetryable)
+        assertFalse(sync.mayHaveReachedServer)
+
+        val async = assertIs<NetworkException>(TransportFailures.classifyAsync(CompletionException(instance), live))
+        assertTrue(async.isRetryable)
+        assertFalse(async.mayHaveReachedServer)
+    }
 }

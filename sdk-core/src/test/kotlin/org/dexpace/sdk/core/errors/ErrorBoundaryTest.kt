@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.wireFailure
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
@@ -772,6 +773,229 @@ class ErrorBoundaryTest {
             }
         assertIs<CallTimeoutException>(ex2)
         assertTrue(ex2.mayHaveReachedServer)
+    }
+
+    @Test
+    fun `Authenticator onChallenge and onChallengeAsync strip caller TransportException so Retry retries`() {
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+        for (mode in listOf("challenge-sync", "challenge-async-throw", "challenge-async-stage")) {
+            val transportCalls = AtomicInteger(0)
+            val challengeCalls = AtomicInteger(0)
+            val auth =
+                object : Authenticator {
+                    override val scheme: String = "custom"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = request
+
+                    override fun onChallenge(
+                        rejected: Request,
+                        response: Response,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request? {
+                        if (challengeCalls.incrementAndGet() == 1) throw retryableCallerError()
+                        return null
+                    }
+
+                    override fun onChallengeAsync(
+                        rejected: Request,
+                        response: Response,
+                        call: Call,
+                        scopes: List<String>,
+                    ): CompletionStage<Request?>? =
+                        when (mode) {
+                            "challenge-sync" -> null
+                            "challenge-async-throw" -> {
+                                if (challengeCalls.incrementAndGet() == 1) throw retryableCallerError()
+                                CompletableFuture.completedFuture(null)
+                            }
+                            else ->
+                                if (challengeCalls.incrementAndGet() == 1) {
+                                    Futures.failed(retryableCallerError())
+                                } else {
+                                    CompletableFuture.completedFuture(null)
+                                }
+                        }
+                }
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    if (transportCalls.incrementAndGet() == 1) {
+                        Response.builder()
+                            .request(req)
+                            .status(Status.UNAUTHORIZED)
+                            .protocol(Protocol.HTTP_1_1)
+                            .headers(
+                                Headers.builder()
+                                    .add(HttpHeaderName.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\"")
+                                    .build(),
+                            )
+                            .build()
+                    } else {
+                        TestExecutors.okResponse(req)
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(retry)
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(auth)
+                            .defaultSecurity(SecurityRequirement.of("custom"))
+                            .build(),
+                    )
+                    .executor(direct)
+                    .build()
+            pipeline.send(sampleReq).close()
+            assertEquals(1, challengeCalls.get(), "mode=$mode")
+            assertEquals(2, transportCalls.get(), "Retry must re-attempt after challenge wire error in mode=$mode")
+        }
+    }
+
+    @Test
+    fun `FetchBoundSender send and sendAsync convert wire IOExceptions to TransportException`() {
+        val tokenReq = Request.builder().get().url("https://api.example.com/token").build()
+        val transport =
+            HttpTransport { req, _ ->
+                if (req.url.path == "/token") throw IOException("token endpoint down")
+                TestExecutors.okResponse(req)
+            }
+        val syncErr = AtomicReference<Throwable?>()
+        val asyncErr = AtomicReference<Throwable?>()
+        val cred =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken {
+                    syncErr.set(assertFailsWith<Throwable> { sender.send(tokenReq) })
+                    asyncErr.set(
+                        Futures.unwrap(
+                            assertFailsWith<ExecutionException> {
+                                sender.sendAsync(tokenReq, RequestOptions.EMPTY, direct).get(5, TimeUnit.SECONDS)
+                            },
+                        ),
+                    )
+                    return BearerToken("ok-tok", null)
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .executor(direct)
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(HttpBearerAuthenticator("oauth", cred))
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
+                .build()
+        pipeline.send(sampleReq).close()
+        assertIs<TransportException>(syncErr.get())
+        assertIs<TransportException>(asyncErr.get())
+    }
+
+    @Test
+    fun `FetchBoundSender after cancelAll reports CallCancelledException with mayHaveReachedServer false`() {
+        val tokenReq = Request.builder().get().url("https://api.example.com/token").build()
+        val capturedSender = AtomicReference<Sender>()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val pendingStage = CompletableFuture<BearerToken>()
+        val hangingCred =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = error("getTokenAsync answers")
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> {
+                    capturedSender.set(sender)
+                    entered.countDown()
+                    return pendingStage
+                }
+            }
+        val cancelPipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> TestExecutors.okResponse(r) })
+                .remove(Retry.ID)
+                .executor(direct)
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(HttpBearerAuthenticator("oauth", hangingCred))
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
+                .build()
+        val outerFuture = cancelPipeline.sendAsync(sampleReq)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        outerFuture.cancel(true)
+
+        val cancelledSender = capturedSender.get()
+        val cancelSync = assertFailsWith<CallCancelledException> { cancelledSender.send(tokenReq) }
+        assertFalse(cancelSync.mayHaveReachedServer, "cancelled FetchBoundSender.send must report reached=false")
+        val cancelAsync =
+            Futures.unwrap(
+                assertFailsWith<ExecutionException> {
+                    cancelledSender.sendAsync(tokenReq, RequestOptions.EMPTY, direct).get(5, TimeUnit.SECONDS)
+                },
+            )
+        val cancelAsyncEx = assertIs<CallCancelledException>(cancelAsync)
+        assertFalse(
+            cancelAsyncEx.mayHaveReachedServer,
+            "cancelled FetchBoundSender.sendAsync must report reached=false",
+        )
+    }
+
+    @Test
+    fun `nested send timing out inside CALL hook on unbounded outer call gives non-retryable TransportException`() {
+        val innerClock = ManualClock()
+        val innerPipeline =
+            HttpPipeline.builder(
+                HttpTransport { _, _ ->
+                    innerClock.advance(Duration.ofSeconds(5))
+                    throw SocketTimeoutException("inner read timeout")
+                },
+            ).clock(innerClock).remove(Retry.ID).build()
+        val shortOpts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+
+        val outerPipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> TestExecutors.okResponse(r) })
+                .remove(Retry.ID)
+                .executor(direct)
+                .onRequest(Position.CALL) { req, _ ->
+                    innerPipeline.send(sampleReq, shortOpts).close()
+                    req
+                }
+                .build()
+
+        val syncEx = assertFailsWith<TransportException> { outerPipeline.send(sampleReq) }
+        assertFalse(syncEx.isRetryable, "nested CallTimeoutException must surface as non-retryable TransportException")
+        assertIs<DeadlineExceededException>(syncEx.cause)
+
+        val asyncErr =
+            Futures.unwrap(
+                assertFailsWith<ExecutionException> {
+                    outerPipeline.sendAsync(sampleReq).get(5, TimeUnit.SECONDS)
+                },
+            )
+        val asyncEx = assertIs<TransportException>(asyncErr)
+        assertFalse(asyncEx.isRetryable)
+        assertIs<DeadlineExceededException>(asyncEx.cause)
+    }
+
+    @Test
+    fun `wireFailure promotes mayHaveReachedServer on NetworkException when outer TransportException is true`() {
+        val inner =
+            NetworkException("refused", ConnectException("refused"), isRetryable = true, mayHaveReachedServer = false)
+        val outer = TransportException("outer reached", inner, mayHaveReachedServer = true)
+        val stripped = assertIs<NetworkException>(outer.wireFailure())
+        assertSame(inner, stripped)
+        assertTrue(stripped.mayHaveReachedServer, "wireFailure must promote reached=true onto inner NetworkException")
     }
 
     private fun responseWithBody(body: ResponseBody): Response =
