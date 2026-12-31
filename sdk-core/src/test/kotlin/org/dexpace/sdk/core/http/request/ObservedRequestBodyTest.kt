@@ -58,7 +58,7 @@ class ObservedRequestBodyTest {
 
     @Test
     fun `isReplayable returns false when delegate is single-use`() {
-        val delegate = RequestBody.create(Io.provider.source("x".toByteArray()))
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("x".toByteArray()))
         val wrapper = ObservedRequestBody(delegate)
         assertFalse(wrapper.isReplayable())
     }
@@ -79,7 +79,7 @@ class ObservedRequestBodyTest {
 
     @Test
     fun `captures bytes without disturbing primary OutputStream write`() {
-        val original = RequestBody.create(Io.provider.source("payload-xyz".toByteArray()))
+        val original = RequestBody.create(java.io.ByteArrayInputStream("payload-xyz".toByteArray()))
         val loggable = ObservedRequestBody(original)
 
         val out = ByteArrayOutputStream()
@@ -120,7 +120,7 @@ class ObservedRequestBodyTest {
     @Test
     fun `wraps single-use source without double-consuming`() {
         val data = "single-use payload"
-        val original = RequestBody.create(Io.provider.source(data.toByteArray()))
+        val original = RequestBody.create(java.io.ByteArrayInputStream(data.toByteArray()))
         val loggable = ObservedRequestBody(original)
 
         val out = ByteArrayOutputStream()
@@ -162,7 +162,7 @@ class ObservedRequestBodyTest {
     @Test
     fun `bounded snapshot preserves full tap for later reads`() {
         val payload = "abcdefghij".repeat(100)
-        val wrapper = ObservedRequestBody(RequestBody.create(Io.provider.source(payload.toByteArray())))
+        val wrapper = ObservedRequestBody(RequestBody.create(java.io.ByteArrayInputStream(payload.toByteArray())))
         wrapper.writeTo(Io.provider.sink(ByteArrayOutputStream()))
 
         val preview = wrapper.snapshot(64)
@@ -196,19 +196,23 @@ class ObservedRequestBodyTest {
     fun `toReplayable returns this when delegate is already replayable`() {
         val delegate = RequestBody.create("x".toByteArray())
         val wrapper = ObservedRequestBody(delegate)
-        assertSame(wrapper, wrapper.toReplayable())
+        assertSame(wrapper, wrapper.toReplayable(64L))
     }
 
     @Test
-    fun `toReplayable shares capture state so writing replayable copy populates original snapshot`() {
-        val delegate = RequestBody.create(Io.provider.source("logged-once".toByteArray()))
+    fun `toReplayable populates original wrapper capture while returning a plain replayable copy`() {
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("logged-once".toByteArray()))
         val wrapper = ObservedRequestBody(delegate)
         assertFalse(wrapper.isReplayable())
 
-        val replayable = wrapper.toReplayable()
+        val replayable = wrapper.toReplayable(64L)
         assertNotSame(wrapper, replayable)
         assertTrue(replayable.isReplayable())
-        assertTrue(replayable is ObservedRequestBody)
+        assertFalse(replayable is ObservedRequestBody)
+
+        // Making the replayable copy already wrote through ObservedRequestBody's TeeSink.
+        assertContentEquals("logged-once".toByteArray(), wrapper.snapshot())
+        assertEquals(11L, wrapper.totalBytesWritten)
 
         val sink1 = Io.provider.buffer()
         val sink2 = Io.provider.buffer()
@@ -217,10 +221,6 @@ class ObservedRequestBodyTest {
 
         assertContentEquals("logged-once".toByteArray(), sink1.snapshot())
         assertContentEquals("logged-once".toByteArray(), sink2.snapshot())
-        assertContentEquals("logged-once".toByteArray(), replayable.snapshot())
-        // #254: original wrapper held by LoggingStage sees bytes written via toReplayable().
-        assertContentEquals("logged-once".toByteArray(), wrapper.snapshot())
-        assertEquals(11L, wrapper.totalBytesWritten)
     }
 
     @Test
@@ -238,19 +238,18 @@ class ObservedRequestBodyTest {
     }
 
     @Test
-    fun `bounded wrapper preserves the tap cap and shared capture across a replayable rewrite`() {
-        val delegate = RequestBody.create(Io.provider.source("0123456789".toByteArray()))
+    fun `bounded wrapper caps captured preview while materializing full replayable copy`() {
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("0123456789".toByteArray()))
         val wrapper = ObservedRequestBody(delegate, tapLimit = 3)
-        val replayable = wrapper.toReplayable()
-        assertTrue(replayable is ObservedRequestBody)
+        val replayable = wrapper.toReplayable(64L)
+        assertFalse(replayable is ObservedRequestBody)
+
+        assertContentEquals("012".toByteArray(), wrapper.snapshot(), "wrapper preview must honor tap cap")
+        assertEquals(10L, wrapper.totalBytesWritten)
 
         val sink = Io.provider.buffer()
         replayable.writeTo(sink)
-
         assertContentEquals("0123456789".toByteArray(), sink.snapshot(), "full body must reach the sink")
-        assertContentEquals("012".toByteArray(), replayable.snapshot(), "tap cap must survive the rewrite")
-        assertContentEquals("012".toByteArray(), wrapper.snapshot(), "original wrapper must share capture")
-        assertEquals(10L, wrapper.totalBytesWritten)
     }
 
     @Test

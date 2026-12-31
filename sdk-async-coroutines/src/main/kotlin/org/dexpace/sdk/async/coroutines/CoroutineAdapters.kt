@@ -154,7 +154,7 @@ private suspend fun failOnStatus(
 
 private fun openSseStream(response: Response): SseStream? {
     val body = response.body
-    if (body == null) {
+    if (body === org.dexpace.sdk.core.http.response.ResponseBody.EMPTY) {
         response.close()
         return null
     }

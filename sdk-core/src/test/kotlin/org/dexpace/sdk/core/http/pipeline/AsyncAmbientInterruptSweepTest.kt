@@ -104,7 +104,7 @@ class AsyncAmbientInterruptSweepTest {
         req: Request,
         status: Status,
         headers: Headers = Headers.builder().build(),
-        body: ResponseBody? = CloseCountingResponseBody.ofText("ok"),
+        body: ResponseBody = CloseCountingResponseBody.ofText("ok"),
     ): Response =
         Response.builder()
             .request(req)
@@ -605,7 +605,7 @@ class AsyncAmbientInterruptSweepTest {
 
     @Test
     fun `Response decode on empty body closes response and releases abortHandle`() {
-        val resp = statusResponse(request("/no-content"), Status.NO_CONTENT, body = null)
+        val resp = statusResponse(request("/no-content"), Status.NO_CONTENT, body = ResponseBody.EMPTY)
         resp.abortHandle = Runnable { }
         val serde =
             object : Serde {

@@ -103,7 +103,7 @@ public fun interface ResponseHandler<out T> {
                 val text =
                     try {
                         val body = response.body
-                        if (body == null) {
+                        if (body === ResponseBody.EMPTY) {
                             ""
                         } else {
                             body.source().readString(body.mediaType()?.charset ?: Charsets.UTF_8)
@@ -132,7 +132,7 @@ public fun interface ResponseHandler<out T> {
                 }
                 try {
                     val body = response.body
-                    if (body != null) {
+                    if (body !== ResponseBody.EMPTY) {
                         val source = body.source()
                         // Pump into a throwaway scratch buffer (cleared each round) so the connection
                         // is released without materializing the whole body in memory. The buffer is

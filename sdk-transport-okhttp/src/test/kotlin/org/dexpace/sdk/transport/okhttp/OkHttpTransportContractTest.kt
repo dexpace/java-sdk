@@ -187,7 +187,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
 
                 // 3. Dropped pooled connection not retried natively
                 server.enqueue(MockResponse.Builder().code(200).body("warm").build())
-                transport.execute(getRequest("/byo-warm"), Call.NONE).use { it.body?.string() }
+                transport.execute(getRequest("/byo-warm"), Call.NONE).use { it.body.string() }
                 val beforeDrop = server.requestCount
                 server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
                 server.enqueue(MockResponse.Builder().code(200).body("should-not-retry").build())
@@ -228,10 +228,10 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 transport.use {
                     val pipeline = HttpPipeline.builder(it).install(Retry.builder().maxRetries(1).build()).build()
                     List(STALE_CONNECTIONS) {
-                        pool.submit(Callable { pipeline.send(getRequest("/burst")).use { r -> r.body?.string() } })
+                        pool.submit(Callable { pipeline.send(getRequest("/burst")).use { r -> r.body.string() } })
                     }.forEach { call -> assertEquals("ok", call.get(10, TimeUnit.SECONDS)) }
 
-                    pipeline.send(getRequest("/after")).use { r -> assertEquals("ok", r.body?.string()) }
+                    pipeline.send(getRequest("/after")).use { r -> assertEquals("ok", r.body.string()) }
                 }
             } finally {
                 pool.shutdownNow()
@@ -245,7 +245,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
     fun refusedAndEndedCallsLeaveIdleConnectionsPooled() {
         val byo = OkHttpClient()
         server.enqueue(MockResponse.Builder().body("ok").build())
-        OkHttpTransport.create(byo).use { it.execute(getRequest("/warm"), Call.NONE).use { r -> r.body?.string() } }
+        OkHttpTransport.create(byo).use { it.execute(getRequest("/warm"), Call.NONE).use { r -> r.body.string() } }
         assertEquals(1, byo.connectionPool.idleConnectionCount())
         val impatient = byo.newBuilder().readTimeout(Duration.ofMillis(200)).build()
         OkHttpTransport.create(impatient).use { transport ->

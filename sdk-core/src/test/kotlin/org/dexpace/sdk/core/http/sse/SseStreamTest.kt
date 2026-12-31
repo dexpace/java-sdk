@@ -283,15 +283,10 @@ class SseStreamTest {
     }
 
     @Test
-    fun `close during a blocked read aborts the exchange of a body or a rebuilt response`() {
+    fun `close during a blocked read aborts the exchange of a rebuilt response`() {
         val openers =
             mapOf<String, (Response) -> SseStream>(
-                "body" to { SseStream.of(checkNotNull(it.body).source(), checkNotNull(it.body)) },
                 "rebuilt response" to { it.newBuilder().addHeader("X-Copy", "1").build().sseStream() },
-                "rebuilt response's body" to { response ->
-                    val copy = response.newBuilder().build()
-                    SseStream.of(checkNotNull(copy.body).source(), checkNotNull(copy.body))
-                },
             )
         for ((name, open) in openers) {
             val readStarted = CountDownLatch(1)

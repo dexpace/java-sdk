@@ -119,7 +119,7 @@ class JdkHttpTransportTest {
         val request = simpleGet("/sync")
         transport.execute(request).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("hello", response.body?.source()?.readUtf8())
+            assertEquals("hello", response.body.source().readUtf8())
         }
     }
 
@@ -150,7 +150,7 @@ class JdkHttpTransportTest {
         assertTrue(transport.canSend(url), "canSend must accept port 65535")
         proxiedTransport().use { proxied ->
             proxied.execute(Request.builder().method(Method.GET).url(url).build()).use { response ->
-                assertEquals("top-port", response.body?.string())
+                assertEquals("top-port", response.body.string())
             }
         }
         val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -204,7 +204,7 @@ class JdkHttpTransportTest {
         val response = future.get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(200, it.status.code)
-            assertEquals("async-hello", it.body?.source()?.readUtf8())
+            assertEquals("async-hello", it.body.source().readUtf8())
         }
     }
 
@@ -264,13 +264,13 @@ class JdkHttpTransportTest {
         val generous = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).build()
         Sender.of(transport).send(simpleGet("/generous-percall"), generous).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("on-time", response.body?.source()?.readUtf8())
+            assertEquals("on-time", response.body.source().readUtf8())
         }
 
         server.enqueue(MockResponse.Builder().code(200).body("empty-opts").build())
         Sender.of(transport).send(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("empty-opts", response.body?.source()?.readUtf8())
+            assertEquals("empty-opts", response.body.source().readUtf8())
         }
     }
 
@@ -558,7 +558,7 @@ class JdkHttpTransportTest {
                 .build()
         transport.execute(request).use { response ->
             assertEquals(200, response.status.code, "Expect/Upgrade must be dropped, not crash the request")
-            assertEquals("ok", response.body?.source()?.readUtf8())
+            assertEquals("ok", response.body.source().readUtf8())
         }
         val recorded = server.takeRequest()
         // The dropped headers must not appear on the wire; the pass-through header must.
@@ -576,7 +576,7 @@ class JdkHttpTransportTest {
         val request = simpleGet("/vendor-520")
         transport.execute(request).use { response ->
             assertEquals(520, response.status.code, "vendor status 520 must surface, not fail the response")
-            assertEquals("origin-error", response.body?.source()?.readUtf8())
+            assertEquals("origin-error", response.body.source().readUtf8())
         }
     }
 
@@ -597,7 +597,7 @@ class JdkHttpTransportTest {
                     .url(server.url("/stream-up-eager-$size").toUrl())
                     .body(RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM))
                     .build()
-            transport.execute(request).use { it.body?.source()?.readByteArray() }
+            transport.execute(request).use { it.body.source().readByteArray() }
             val recorded = server.takeRequest()
             val received = recorded.body?.toByteArray() ?: ByteArray(0)
             assertEquals(md5(bytes), md5(received), "eager-path round-trip mismatch at size=$size")
@@ -638,7 +638,7 @@ class JdkHttpTransportTest {
                     .url(server.url("/stream-up-piped-$size").toUrl())
                     .body(RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM))
                     .build()
-            transport.execute(request).use { it.body?.source()?.readByteArray() }
+            transport.execute(request).use { it.body.source().readByteArray() }
             val recorded = server.takeRequest()
             val received = recorded.body?.toByteArray() ?: ByteArray(0)
             assertEquals(md5(bytes), md5(received), "piped-path round-trip mismatch at size=$size")
@@ -680,7 +680,7 @@ class JdkHttpTransportTest {
                 .url(server.url("/stream-resub").toUrl())
                 .body(RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM))
                 .build()
-        transport.execute(request).use { it.body?.source()?.readByteArray() }
+        transport.execute(request).use { it.body.source().readByteArray() }
         val recorded = server.takeRequest()
         val received = recorded.body?.toByteArray() ?: ByteArray(0)
         assertEquals(md5(bytes), md5(received), "streaming body must round-trip intact")
@@ -992,9 +992,9 @@ class JdkHttpTransportTest {
                         RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM)
                     } else {
                         RequestBody.create(
-                            Io.provider.source(bytes),
-                            CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                            java.io.ByteArrayInputStream(bytes),
                             size.toLong(),
+                            CommonMediaTypes.APPLICATION_OCTET_STREAM,
                         )
                     }
                 server.enqueue(MockResponse.Builder().code(200).build())
@@ -1877,7 +1877,7 @@ class JdkHttpTransportTest {
         // challengeHandler-bearing ProxyOptions and produced a working transport.
         proxiedTransport.execute(simpleGet("/proxy-challenge")).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("ok", response.body?.source()?.readUtf8())
+            assertEquals("ok", response.body.source().readUtf8())
         }
     }
 
@@ -1939,7 +1939,7 @@ class JdkHttpTransportTest {
                             response.status.code,
                             "request routed through the env-configured proxy must succeed",
                         )
-                        assertEquals("via-proxy", response.body?.source()?.readUtf8())
+                        assertEquals("via-proxy", response.body.source().readUtf8())
                     }
                 }
             val recorded = server.takeRequest()
@@ -1985,7 +1985,7 @@ class JdkHttpTransportTest {
             server.enqueue(MockResponse.Builder().code(200).body(okioBuffer).build())
             val request = simpleGet("/stream-down-$size")
             transport.execute(request).use { response ->
-                val read = response.body?.source()?.readByteArray()
+                val read = response.body.source().readByteArray()
                 assertContentEquals(bytes, read, "response round-trip mismatch at size=$size")
             }
         }

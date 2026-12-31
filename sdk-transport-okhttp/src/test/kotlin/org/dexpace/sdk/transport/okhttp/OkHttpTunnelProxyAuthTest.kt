@@ -92,7 +92,7 @@ class OkHttpTunnelProxyAuthTest {
                 val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
                 transport.execute(req).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("plain-ok", response.body?.source()?.readUtf8())
+                    assertEquals("plain-ok", response.body.source().readUtf8())
                 }
             }
 
@@ -242,7 +242,7 @@ class OkHttpTunnelProxyAuthTest {
                             "derived BYO client must keep the caller's proxyAuthenticator",
                         )
                         val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
-                        transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
+                        transport.execute(req).use { response -> response.body.source().readUtf8() }
                     }
                 assertEquals(listOf("direct", "transport"), listOf(direct, throughTransport))
             } finally {

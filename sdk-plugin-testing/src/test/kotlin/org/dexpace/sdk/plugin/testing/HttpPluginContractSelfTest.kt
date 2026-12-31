@@ -189,7 +189,7 @@ class HttpPluginContractSelfTest {
     private fun oneShotPost(): Request =
         ContractDefaults.defaultRequest().newBuilder()
             .method(Method.POST)
-            .body(RequestBody.create(Io.provider.source("one-shot".toByteArray())))
+            .body(RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray())))
             .build()
 
     /** Runs the secret case for a plugin of one `ATTEMPT` [interceptor], and throws when the case fails. */

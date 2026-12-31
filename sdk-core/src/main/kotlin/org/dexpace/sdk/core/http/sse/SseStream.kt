@@ -8,8 +8,6 @@
 package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.ResponseBody
-import org.dexpace.sdk.core.http.response.fireAbortHandle
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LeakDetector
 import org.dexpace.sdk.core.internal.closeSuppressing
@@ -195,9 +193,8 @@ public class SseStream private constructor(
     }
 
     private fun fireAbortHandle() {
-        when (resource) {
-            is Response -> resource.fireAbortHandle()
-            is ResponseBody -> fireAbortHandle(resource.abortHandle)
+        if (resource is Response) {
+            resource.fireAbortHandle()
         }
     }
 
@@ -244,7 +241,7 @@ public class SseStream private constructor(
          * response body and its connection:
          *
          * ```
-         * SseStream.of(response.body!!.source(), response).use { stream ->
+         * SseStream.of(response.body.source(), response).use { stream ->
          *     for (event in stream) { /* handle event */ }
          * }
          * ```
@@ -253,8 +250,8 @@ public class SseStream private constructor(
          * transport handle.
          *
          * @param source The byte stream to parse as Server-Sent Events.
-         * @param resource The handle to close when the stream closes: the response, or its body. With
-         *   any other handle, a [close] from another thread does not end a read already blocked.
+         * @param resource The handle to close when the stream closes (typically the [Response]).
+         *   With any other handle, a [close] from another thread does not end a read already blocked.
          */
         @JvmStatic
         public fun of(

@@ -11,7 +11,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -173,7 +172,7 @@ class TransportFailuresTest {
             Request.builder()
                 .method(Method.POST)
                 .url(URL("https://api.example/"))
-                .body(RequestBody.create(Io.provider.source("one-shot".toByteArray())))
+                .body(RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray())))
                 .build()
         assertFalse(TransportFailures.isBodyResendable(oneShot))
 

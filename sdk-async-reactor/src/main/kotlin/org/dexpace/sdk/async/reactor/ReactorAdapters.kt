@@ -134,7 +134,7 @@ private fun schedulerExecutor(scheduler: Scheduler): Executor = Executor { comma
 
 private fun prepareSseHandle(response: Response): SseResponseHandle {
     val body = response.body
-    if (body == null || !response.status.isSuccessful) {
+    if (body === org.dexpace.sdk.core.http.response.ResponseBody.EMPTY || !response.status.isSuccessful) {
         return SseResponseHandle(stream = null, response = response)
     }
     return try {

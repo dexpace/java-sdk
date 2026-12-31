@@ -7,13 +7,18 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.http.common.BodyTooLargeException
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.common.QueryParams
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES_INT
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.io.checkArrayBounds
+import org.dexpace.sdk.core.io.readStrict
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
@@ -21,24 +26,28 @@ import org.dexpace.sdk.core.serde.encodeToBytes
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.URLEncoder
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.IllegalCharsetNameException
+import java.nio.charset.UnsupportedCharsetException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /**
  * The payload portion of an HTTP request.
  *
  * A body produces bytes on demand via [writeTo]; the transport drives the write. Concrete
  * implementations differ on whether they can be replayed (see [isReplayable]) — that
- * property is what retry logic queries before deciding whether to buffer the body in memory.
+ * property is what retry and redirect logic query before re-sending a request.
  *
  * ## Thread-safety
  *
  * Implementations are not required to be thread-safe. Concurrent [writeTo] on the same
- * instance is undefined; the built-in stream-backed bodies use atomic guards to fail loudly
+ * instance is undefined; the built-in stream-backed body uses an atomic guard to fail loudly
  * rather than silently emitting corrupt bytes.
  */
 public abstract class RequestBody {
@@ -46,7 +55,16 @@ public abstract class RequestBody {
     public abstract fun mediaType(): MediaType?
 
     /** Returns the number of bytes that will be written to [writeTo], or `-1` if unknown. */
-    public open fun contentLength(): Long = -1
+    public open fun contentLength(): Long = -1L
+
+    /**
+     * Returns true when [writeTo] can be invoked more than once and produces the same bytes
+     * on every call.
+     *
+     * Default: `false`. Subclasses backed by replayable sources (byte arrays, strings, files,
+     * encoded values, form bodies) override to return `true`.
+     */
+    public open fun isReplayable(): Boolean = false
 
     /**
      * Writes the body to [sink]. Called once per send attempt; replayable bodies may have
@@ -58,68 +76,51 @@ public abstract class RequestBody {
     public abstract fun writeTo(sink: BufferedSink)
 
     /**
-     * Returns true when [writeTo] can be invoked more than once and produces the same bytes
-     * on every call. Used by retry logic and body-logging to decide whether the body needs
-     * to be buffered before sending.
+     * Returns this body when [isReplayable] is already `true`; otherwise drains [writeTo] once into
+     * an in-memory copy of at most [maxBytes] bytes and returns a replayable [RequestBody].
      *
-     * Default: false. Subclasses backed by replayable sources (byte arrays, strings, files,
-     * already-buffered content) override to return true.
+     * Fails before invoking [writeTo] when [contentLength] already exceeds [maxBytes], and fails
+     * immediately during streaming the moment written bytes would cross [maxBytes], throwing
+     * [BodyTooLargeException] in both cases.
+     *
+     * **Stream consumption.** When this body is single-use and passes the pre-check, [writeTo]
+     * consumes it. Continue using the returned body, not `this`.
+     *
+     * @param maxBytes maximum permitted byte count, in `0..[Buffer.MAX_BYTE_ARRAY_SIZE]`.
+     * @throws IllegalArgumentException if [maxBytes] is outside `0..[Buffer.MAX_BYTE_ARRAY_SIZE]`.
+     * @throws BodyTooLargeException if the declared length or written bytes exceed [maxBytes].
+     * @throws IOException if writing from this body fails.
      */
-    public open fun isReplayable(): Boolean = false
-
-    /**
-     * Returns a replayable equivalent of this body. If [isReplayable] is already true,
-     * returns `this`. Otherwise drains [writeTo] once into an in-memory [Buffer] obtained
-     * from [Io.provider] and returns a buffer-backed body.
-     *
-     * **The original body must be considered consumed after this method returns** — for
-     * stream-backed bodies the underlying stream is exhausted by the buffering step.
-     * Continue using the returned value, not `this`.
-     *
-     * **Partial-write failure.** If `writeTo(buffer)` throws, the original body has been
-     * partially consumed; the caller has no way to recover from this state. Callers should
-     * use `toReplayable` only when they trust the body's `writeTo` not to fail mid-write.
-     */
-    public open fun toReplayable(): RequestBody {
-        if (isReplayable()) return this
-        val buffer = Io.provider.buffer()
-        writeTo(buffer)
-        return BufferRequestBody(buffer, mediaType(), buffer.size)
+    @Throws(IOException::class)
+    public fun toReplayable(maxBytes: Long): RequestBody {
+        require(maxBytes in 0L..Buffer.MAX_BYTE_ARRAY_SIZE.toLong()) {
+            "maxBytes must be in 0..${Buffer.MAX_BYTE_ARRAY_SIZE}, was $maxBytes"
+        }
+        if (isReplayable()) {
+            return this
+        }
+        val declaredLength = contentLength()
+        if (declaredLength > maxBytes) {
+            throw BodyTooLargeException(
+                "Request body declared length $declaredLength exceeds maxBytes limit of $maxBytes",
+            )
+        }
+        val captured = Io.provider.buffer()
+        try {
+            val sink = CappingBufferedSink(captured, maxBytes)
+            writeTo(sink)
+            sink.flush()
+            return ByteArrayRequestBody(captured.readByteArray(), mediaType())
+        } finally {
+            captured.close()
+        }
     }
 
     /**
-     * Factory entry points for the built-in body shapes. Java callers use `RequestBody.create(...)`.
+     * Factory entry points for the built-in body shapes. Java callers use `RequestBody.create(...)`,
+     * `RequestBody.form(...)`, and `RequestBody.encoded(...)`.
      */
     public companion object {
-        /**
-         * Creates a request body backed by [source]. The body is **single-use** — [writeTo]
-         * drains and closes the source.
-         *
-         * A second call to [writeTo] (or to [toReplayable] after [writeTo]) throws
-         * [IllegalStateException] — it does NOT silently send zero bytes. Call
-         * [toReplayable] **before** [writeTo] to obtain a buffered copy for retries.
-         */
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            source: BufferedSource,
-            mediaType: MediaType? = null,
-            contentLength: Long = -1,
-        ): RequestBody = BufferedSourceRequestBody(source, mediaType, contentLength)
-
-        /**
-         * Creates a replayable request body backed by an in-memory [Buffer]. The buffer's
-         * contents are read via a non-consuming `peek()` on every [writeTo], so the body
-         * can be sent any number of times.
-         */
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            buffer: Buffer,
-            mediaType: MediaType? = null,
-            contentLength: Long = buffer.size,
-        ): RequestBody = BufferRequestBody(buffer, mediaType, contentLength)
-
         /**
          * Creates a replayable request body backed by the given byte array. Every [writeTo]
          * call writes the same bytes; safe for retries.
@@ -132,58 +133,59 @@ public abstract class RequestBody {
         ): RequestBody = ByteArrayRequestBody(bytes, mediaType)
 
         /**
-         * Creates a replayable request body backed by [content] encoded with [charset].
+         * Creates a replayable request body by encoding [content] using the charset declared in
+         * [mediaType], or UTF-8 when [mediaType] is `null` or declares no `charset` parameter.
+         *
+         * Encoding is strict: an unknown or non-encodable `charset` parameter, malformed UTF-16
+         * surrogate sequence, or character that the declared charset cannot represent throws
+         * [IllegalArgumentException] rather than falling back to UTF-8 or substituting `?`.
+         *
+         * @throws IllegalArgumentException if [mediaType] declares an unrecognized/unsupported
+         *   charset or [content] contains a character that cannot be encoded in that charset.
          */
         @JvmStatic
         @JvmOverloads
         public fun create(
             content: String,
             mediaType: MediaType? = null,
-            charset: Charset = Charsets.UTF_8,
-        ): RequestBody = ByteArrayRequestBody(content.toByteArray(charset), mediaType)
+        ): RequestBody {
+            val charset = resolveStrictCharset(mediaType)
+            return ByteArrayRequestBody(encodeStrict(content, charset), mediaType)
+        }
 
         /**
-         * Creates a request body backed by [input]. The body is **replayable** when the
-         * stream supports `mark/reset` AND [length] fits in a `mark` readLimit — this
-         * captures `BufferedInputStream`, `ByteArrayInputStream`, and similar zero-copy
-         * cases. Otherwise it is single-use; call [toReplayable] for an in-memory copy.
+         * Creates a **one-shot** request body backed by [input].
          *
-         * ## Stream ownership
+         * One write only: [isReplayable] is always `false` regardless of whether [input] supports
+         * `mark`/`reset`. A second [writeTo] throws [IllegalStateException]. Call
+         * [toReplayable] before sending if retries are required.
          *
-         * The returned body **owns** [input] for its lifetime. Do not close [input]
-         * externally — the body either reads from it directly (single-use case) or relies
-         * on `mark/reset` to replay. If the stream is closed externally a subsequent
-         * `writeTo` will throw an `IOException` from the underlying read.
+         * **Stream ownership.** The caller keeps ownership of [input] and is responsible for
+         * closing it; the SDK never closes [input].
          *
-         * For mark/reset replay, the `readLimit` is set to [length] — if a caller somehow
-         * reads more than [length] bytes from [input] between `writeTo` calls, the mark may
-         * be invalidated and `reset()` will throw.
-         *
-         * @param length the exact number of bytes that will be read from [input]; must be
-         *               non-negative and not exceed [Buffer.MAX_BYTE_ARRAY_SIZE] when
-         *               mark/reset is used (otherwise the body falls back to single-use).
+         * @param input stream to read bytes from during a single [writeTo].
+         * @param contentLength exact byte count to copy from [input], or `-1` to stream until EOF.
+         * @param mediaType optional `Content-Type` for the body.
+         * @throws IllegalArgumentException if [contentLength] is less than `-1`.
          */
         @JvmStatic
         @JvmOverloads
         public fun create(
             input: InputStream,
-            length: Long,
+            contentLength: Long = -1L,
             mediaType: MediaType? = null,
         ): RequestBody {
-            require(length >= 0) { "length must be non-negative" }
-            return if (input.markSupported() && length <= Buffer.MAX_BYTE_ARRAY_SIZE.toLong()) {
-                input.mark(length.toInt())
-                ResettableInputStreamRequestBody(input, length, mediaType)
-            } else {
-                OneShotInputStreamRequestBody(input, length, mediaType)
+            require(contentLength == -1L || contentLength >= 0L) {
+                "contentLength must be -1 or non-negative, was $contentLength"
             }
+            return OneShotInputStreamRequestBody(input, contentLength, mediaType)
         }
 
         /**
          * Creates a replayable file-backed request body. Equivalent to constructing
          * [FileRequestBody] directly.
          *
-         * @throws IOException If the file does not exist or its size cannot be read.
+         * @throws IOException if the file does not exist or its size cannot be read.
          */
         @JvmStatic
         @JvmOverloads
@@ -191,9 +193,25 @@ public abstract class RequestBody {
         public fun create(
             file: Path,
             mediaType: MediaType? = null,
-            offset: Long = 0,
-            length: Long = -1,
+            offset: Long = 0L,
+            length: Long = -1L,
         ): RequestBody = FileRequestBody(file, mediaType, offset, length)
+
+        /**
+         * Creates a replayable `application/x-www-form-urlencoded` body from [fields], preserving
+         * exact field order and repeated names and encoding in UTF-8 per the WHATWG URL Standard.
+         */
+        @JvmStatic
+        public fun form(fields: QueryParams): RequestBody {
+            val encoded =
+                fields.entries().joinToString("&") { entry ->
+                    "${URLEncoder.encode(entry.key, "UTF-8")}=${URLEncoder.encode(entry.value, "UTF-8")}"
+                }
+            return ByteArrayRequestBody(
+                encoded.toByteArray(Charsets.UTF_8),
+                CommonMediaTypes.APPLICATION_FORM_URLENCODED,
+            )
+        }
 
         /**
          * Creates a replayable request body by encoding [value] with its declared [type] through
@@ -224,46 +242,43 @@ public abstract class RequestBody {
             return create(bytes, mediaType)
         }
 
-        /**
-         * Creates a replayable `application/x-www-form-urlencoded` body from [formData].
-         * The encoded byte array is computed once at construction and reused for every
-         * write — no provider lookup is needed at send time.
-         *
-         * The [charset] parameter affects BOTH the byte encoding of form values AND the
-         * percent-encoding character set used by `URLEncoder.encode`. Non-UTF-8 charsets
-         * are rarely needed for `application/x-www-form-urlencoded` and may produce body
-         * bytes that are not interoperable with all servers; UTF-8 is the safe default.
-         */
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            formData: Map<String, String>,
-            charset: Charset = Charsets.UTF_8,
-        ): RequestBody {
-            val encoded =
-                formData.entries.joinToString("&") { (key, value) ->
-                    "${URLEncoder.encode(key, charset.name())}=${URLEncoder.encode(value, charset.name())}"
-                }
-            return ByteArrayRequestBody(encoded.toByteArray(charset), CommonMediaTypes.APPLICATION_FORM_URLENCODED)
+        private fun resolveStrictCharset(mediaType: MediaType?): Charset {
+            val rawName = mediaType?.parameters?.get("charset") ?: return Charsets.UTF_8
+            return try {
+                Charset.forName(rawName)
+            } catch (e: IllegalCharsetNameException) {
+                throw IllegalArgumentException("Unsupported or invalid charset '$rawName' in Content-Type", e)
+            } catch (e: UnsupportedCharsetException) {
+                throw IllegalArgumentException("Unsupported charset '$rawName' in Content-Type", e)
+            }
         }
-    }
-}
 
-/** Replayable body backed by an in-memory [Buffer]. Reads via non-consuming `peek()`. */
-private class BufferRequestBody(
-    private val buffer: Buffer,
-    private val mediaType: MediaType?,
-    private val length: Long,
-) : RequestBody() {
-    override fun mediaType(): MediaType? = mediaType
-
-    override fun contentLength(): Long = length
-
-    override fun isReplayable(): Boolean = true
-
-    @Throws(IOException::class)
-    override fun writeTo(sink: BufferedSink) {
-        sink.writeAll(buffer.peek())
+        private fun encodeStrict(
+            content: String,
+            charset: Charset,
+        ): ByteArray {
+            val encoder =
+                try {
+                    charset.newEncoder()
+                } catch (e: UnsupportedOperationException) {
+                    throw IllegalArgumentException("Charset '${charset.name()}' does not support encoding", e)
+                }
+            encoder
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            val encoded =
+                try {
+                    encoder.encode(CharBuffer.wrap(content))
+                } catch (e: CharacterCodingException) {
+                    throw IllegalArgumentException(
+                        "Content contains a character that cannot be encoded in charset '${charset.name()}'",
+                        e,
+                    )
+                }
+            val bytes = ByteArray(encoded.remaining())
+            encoded.get(bytes)
+            return bytes
+        }
     }
 }
 
@@ -278,68 +293,15 @@ private class ByteArrayRequestBody(
 
     override fun isReplayable(): Boolean = true
 
-    @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         sink.write(bytes)
     }
 }
 
 /**
- * Replayable body backed by an [InputStream] that supports `mark/reset`. The stream is
- * marked at construction time; each [writeTo] after the first calls `reset()` to rewind
- * before reading.
- *
- * The stream has one cursor, so only the latest write may read it. A transport can abandon a write
- * that is still running and start another; the abandoned one then fails at its next read instead of
- * taking bytes the new one needs.
- */
-private class ResettableInputStreamRequestBody(
-    private val input: InputStream,
-    private val length: Long,
-    private val mediaType: MediaType?,
-) : RequestBody() {
-    private val lock = ReentrantLock()
-    private var writes = 0
-
-    override fun mediaType(): MediaType? = mediaType
-
-    override fun contentLength(): Long = length
-
-    override fun isReplayable(): Boolean = true
-
-    @Throws(IOException::class)
-    override fun writeTo(sink: BufferedSink) {
-        val write =
-            lock.withLock {
-                if (writes > 0) {
-                    input.reset()
-                }
-                ++writes
-            }
-        val rewound =
-            object : InputStream() {
-                override fun read(): Int = throw UnsupportedOperationException("read in chunks")
-
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int =
-                    lock.withLock {
-                        if (write != writes) {
-                            throw IOException("A later write of this body has rewound its stream")
-                        }
-                        input.read(b, off, len)
-                    }
-            }
-        copyExactly(rewound, sink, length)
-    }
-}
-
-/**
- * Non-replayable body — reads [input] once, then the stream is exhausted. The `consumed`
- * flag is an [AtomicBoolean] so concurrent `writeTo` calls cannot both pass the guard;
- * the loser sees [IllegalStateException].
+ * Non-replayable body — reads [input] once without closing it. The `consumed` flag is an
+ * [AtomicBoolean] so concurrent `writeTo` calls cannot both pass the guard; the loser sees
+ * [IllegalStateException].
  */
 private class OneShotInputStreamRequestBody(
     private val input: InputStream,
@@ -351,55 +313,160 @@ private class OneShotInputStreamRequestBody(
     override fun mediaType(): MediaType? = mediaType
 
     override fun contentLength(): Long = length
-    // isReplayable defaults to false; toReplayable defaults to draining into a buffer.
 
-    @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         check(consumed.compareAndSet(false, true)) {
             "OneShotInputStreamRequestBody.writeTo was already called — the underlying stream " +
-                "is exhausted. Call toReplayable() BEFORE writeTo if retries may be needed."
+                "is exhausted. Call toReplayable(maxBytes) BEFORE writeTo if retries may be needed."
         }
-        copyExactly(input, sink, length)
+        if (length >= 0L) {
+            copyExactly(input, sink, length)
+        } else {
+            copyAll(input, sink)
+        }
     }
 }
 
 /**
- * Non-replayable body backed by a [BufferedSource]. The source is drained and closed on the
- * first [writeTo]; a second call fails loudly rather than silently emitting zero bytes.
- *
- * The `consumed` guard is an [AtomicBoolean] CAS so the check is race-free even under
- * concurrent (mis)use.
+ * [BufferedSink] that writes into [target] and throws [BodyTooLargeException] the instant any write
+ * would exceed [maxBytes], avoiding buffering past the caller's cap.
  */
-private class BufferedSourceRequestBody(
-    private val source: BufferedSource,
-    private val mediaType: MediaType?,
-    private val length: Long,
-) : RequestBody() {
-    private val consumed = AtomicBoolean(false)
+private class CappingBufferedSink(
+    private val target: Buffer,
+    private val maxBytes: Long,
+) : BufferedSink {
+    private var written: Long = 0L
+    private var closed: Boolean = false
 
-    override fun mediaType(): MediaType? = mediaType
-
-    override fun contentLength(): Long = length
-
-    @Throws(IOException::class)
-    override fun writeTo(sink: BufferedSink) {
-        check(consumed.compareAndSet(false, true)) {
-            "BufferedSourceRequestBody.writeTo was already called — the underlying source is " +
-                "exhausted/closed. Call toReplayable() BEFORE writeTo if retries may be needed."
+    private fun checkOpen() {
+        if (closed) {
+            throw IOException("Sink is closed")
         }
-        source.use { sink.writeAll(it) }
+    }
+
+    private fun reserve(additional: Long) {
+        checkOpen()
+        if (additional > maxBytes - written) {
+            throw BodyTooLargeException("Request body exceeded maxBytes limit of $maxBytes")
+        }
+    }
+
+    override fun write(
+        source: Buffer,
+        byteCount: Long,
+    ) {
+        require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+        reserve(byteCount)
+        if (byteCount == 0L) return
+        target.write(source, byteCount)
+        written += byteCount
+    }
+
+    override fun write(source: ByteArray): BufferedSink {
+        reserve(source.size.toLong())
+        if (source.isNotEmpty()) {
+            target.write(source)
+            written += source.size.toLong()
+        }
+        return this
+    }
+
+    override fun write(
+        source: ByteArray,
+        offset: Int,
+        byteCount: Int,
+    ): BufferedSink {
+        checkArrayBounds(source.size, offset, byteCount)
+        reserve(byteCount.toLong())
+        if (byteCount > 0) {
+            target.write(source, offset, byteCount)
+            written += byteCount.toLong()
+        }
+        return this
+    }
+
+    override fun writeAll(source: Source): Long {
+        checkOpen()
+        var total = 0L
+        val scratch = Io.provider.buffer()
+        try {
+            while (true) {
+                val remaining = maxBytes - written
+                val toRead = minOf(IO_CHUNK_BYTES, remaining + 1L)
+                val n = source.readStrict(scratch, toRead)
+                if (n < 0L) break
+                if (n > remaining) {
+                    throw BodyTooLargeException("Request body exceeded maxBytes limit of $maxBytes")
+                }
+                target.write(scratch, n)
+                written += n
+                total += n
+            }
+        } finally {
+            scratch.close()
+        }
+        return total
+    }
+
+    override fun writeUtf8(string: String): BufferedSink = write(string.toByteArray(Charsets.UTF_8))
+
+    override fun writeUtf8(
+        string: String,
+        beginIndex: Int,
+        endIndex: Int,
+    ): BufferedSink {
+        if (beginIndex < 0 || endIndex < beginIndex || endIndex > string.length) {
+            throw IndexOutOfBoundsException("beginIndex=$beginIndex, endIndex=$endIndex, length=${string.length}")
+        }
+        return write(string.substring(beginIndex, endIndex).toByteArray(Charsets.UTF_8))
+    }
+
+    override fun writeString(
+        string: String,
+        charset: Charset,
+    ): BufferedSink = write(string.toByteArray(charset))
+
+    override fun outputStream(): OutputStream =
+        object : OutputStream() {
+            override fun write(b: Int) {
+                this@CappingBufferedSink.write(byteArrayOf(b.toByte()))
+            }
+
+            override fun write(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ) {
+                this@CappingBufferedSink.write(b, off, len)
+            }
+
+            override fun flush() {
+                this@CappingBufferedSink.flush()
+            }
+
+            override fun close() {
+                this@CappingBufferedSink.close()
+            }
+        }
+
+    override fun flush() {
+        checkOpen()
+    }
+
+    override fun close() {
+        closed = true
     }
 }
 
 /**
  * Reads exactly [length] bytes from [input] and writes them to [sink] through a scratch array of
- * at most [chunkBytes].
+ * at most [chunkBytes], without closing [input].
  *
  * Treats a `read` return value of `0` as a stream contract violation rather than spinning —
  * `InputStream.read(byte[], off, len)` is required to read at least one byte when `len > 0`,
  * so a zero-return means the stream is broken.
  */
-@Throws(IOException::class)
+@JvmSynthetic
 internal fun copyExactly(
     input: InputStream,
     sink: BufferedSink,
@@ -417,5 +484,24 @@ internal fun copyExactly(
         }
         sink.write(chunk, 0, read)
         remaining -= read
+    }
+}
+
+/**
+ * Reads from [input] until EOF (`-1`) and writes all bytes to [sink], without closing [input].
+ * Treats a `0`-byte return from [InputStream.read] for a positive request as a broken stream.
+ */
+private fun copyAll(
+    input: InputStream,
+    sink: BufferedSink,
+) {
+    val chunk = ByteArray(IO_CHUNK_BYTES_INT)
+    while (true) {
+        val read = input.read(chunk, 0, chunk.size)
+        if (read == -1) return
+        if (read == 0) {
+            throw IOException("InputStream.read returned 0 bytes for a positive request")
+        }
+        sink.write(chunk, 0, read)
     }
 }

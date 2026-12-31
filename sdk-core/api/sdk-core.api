@@ -494,6 +494,11 @@ public class org/dexpace/sdk/core/errors/UnsupportedMediaTypeException : org/dex
 	public fun <init> (Lorg/dexpace/sdk/core/errors/ErrorResponse;)V
 }
 
+public final class org/dexpace/sdk/core/http/common/BodyTooLargeException : java/io/IOException, org/dexpace/sdk/core/client/RetryClassifiable {
+	public fun <init> (Ljava/lang/String;)V
+	public fun isRetryable ()Z
+}
+
 public final class org/dexpace/sdk/core/http/common/CommonMediaTypes {
 	public static final field APPLICATION_FORM_URLENCODED Lorg/dexpace/sdk/core/http/common/MediaType;
 	public static final field APPLICATION_HAL_JSON Lorg/dexpace/sdk/core/http/common/MediaType;
@@ -1585,63 +1590,46 @@ public abstract class org/dexpace/sdk/core/http/request/RequestBody {
 	public static final field Companion Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;
 	public fun <init> ()V
 	public fun contentLength ()J
+	public static final fun create (Ljava/io/InputStream;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/io/InputStream;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/io/InputStream;JLorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/nio/charset/Charset;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/nio/file/Path;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;JJ)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Ljava/util/Map;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Ljava/util/Map;Ljava/nio/charset/Charset;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/Buffer;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create ([B)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun create ([BLorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun encoded (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static final fun encoded (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public static final fun form (Lorg/dexpace/sdk/core/http/common/QueryParams;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public fun isReplayable ()Z
 	public abstract fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
-	public fun toReplayable ()Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public final fun toReplayable (J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public abstract fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
 }
 
 public final class org/dexpace/sdk/core/http/request/RequestBody$Companion {
+	public final fun create (Ljava/io/InputStream;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/io/InputStream;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/io/InputStream;JLorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/nio/charset/Charset;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/nio/file/Path;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create (Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;JJ)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Ljava/util/Map;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Ljava/util/Map;Ljava/nio/charset/Charset;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/Buffer;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create ([B)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun create ([BLorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Ljava/io/InputStream;JLorg/dexpace/sdk/core/http/common/MediaType;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/nio/charset/Charset;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Ljava/nio/file/Path;Lorg/dexpace/sdk/core/http/common/MediaType;JJILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Ljava/util/Map;Ljava/nio/charset/Charset;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/http/common/MediaType;JILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;JILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static synthetic fun create$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;[BLorg/dexpace/sdk/core/http/common/MediaType;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun encoded (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun encoded (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public static synthetic fun encoded$default (Lorg/dexpace/sdk/core/http/request/RequestBody$Companion;Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;Lorg/dexpace/sdk/core/http/common/MediaType;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public final fun form (Lorg/dexpace/sdk/core/http/common/QueryParams;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 }
 
 public final class org/dexpace/sdk/core/http/request/RequestOptions {
@@ -1754,6 +1742,7 @@ public final class org/dexpace/sdk/core/http/response/Response$Companion {
 
 public abstract class org/dexpace/sdk/core/http/response/ResponseBody : java/io/Closeable {
 	public static final field Companion Lorg/dexpace/sdk/core/http/response/ResponseBody$Companion;
+	public static final field EMPTY Lorg/dexpace/sdk/core/http/response/ResponseBody;
 	public fun <init> ()V
 	public final fun bytes ()[B
 	public abstract fun close ()V
@@ -1761,6 +1750,7 @@ public abstract class org/dexpace/sdk/core/http/response/ResponseBody : java/io/
 	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
 	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
 	public static final fun create (Lorg/dexpace/sdk/core/io/BufferedSource;Lorg/dexpace/sdk/core/http/common/MediaType;J)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public fun isReplayable ()Z
 	public abstract fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
 	public abstract fun source ()Lorg/dexpace/sdk/core/io/BufferedSource;
 	public final fun string ()Ljava/lang/String;

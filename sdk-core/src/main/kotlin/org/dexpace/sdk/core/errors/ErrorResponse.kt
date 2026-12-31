@@ -180,7 +180,7 @@ public class ErrorResponse private constructor(
             val headers = response.headers
             val responseBody = response.body
             val captured =
-                if (responseBody == null) {
+                if (responseBody === ResponseBody.EMPTY) {
                     CapturedBody(
                         mediaType = null,
                         bytes = ByteArray(0),

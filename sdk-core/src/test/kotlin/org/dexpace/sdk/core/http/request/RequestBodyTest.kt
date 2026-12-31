@@ -7,20 +7,36 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.http.common.BodyTooLargeException
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.common.QueryParams
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.SerializationException
+import org.dexpace.sdk.core.serde.TypeRef
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.SocketTimeoutException
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.thread
-import kotlin.random.Random
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -40,11 +56,11 @@ class RequestBodyTest {
     }
 
     // ---------------------------------------------------------------------
-    // Abstract RequestBody defaults
+    // Abstract RequestBody defaults and toReplayable(maxBytes)
     // ---------------------------------------------------------------------
 
     @Test
-    fun `default isReplayable returns false`() {
+    fun `default isReplayable returns false and contentLength returns minus one`() {
         val body =
             object : RequestBody() {
                 override fun mediaType(): MediaType? = null
@@ -54,330 +70,333 @@ class RequestBodyTest {
                 }
             }
         assertFalse(body.isReplayable())
-    }
-
-    @Test
-    fun `default contentLength returns minus one`() {
-        val body =
-            object : RequestBody() {
-                override fun mediaType(): MediaType? = null
-
-                override fun writeTo(sink: BufferedSink) {}
-            }
         assertEquals(-1L, body.contentLength())
     }
 
     @Test
-    fun `default toReplayable drains writeTo into a buffer-backed body`() {
-        val payload = "abc".toByteArray()
-        val source =
+    fun `toReplayable returns self when already replayable and validates maxBytes`() {
+        val replayable = RequestBody.create("x".toByteArray())
+        assertSame(replayable, replayable.toReplayable(64L))
+        assertSame(replayable, replayable.toReplayable(0L))
+
+        val writeCalls = AtomicInteger(0)
+        val oneShot =
             object : RequestBody() {
                 override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    writeCalls.incrementAndGet()
+                    sink.writeUtf8("data")
+                }
+            }
+        assertFailsWith<IllegalArgumentException> { oneShot.toReplayable(-1L) }
+        assertFailsWith<IllegalArgumentException> { oneShot.toReplayable(Buffer.MAX_BYTE_ARRAY_SIZE.toLong() + 1L) }
+        assertEquals(0, writeCalls.get(), "invalid maxBytes must fail before calling writeTo")
+    }
+
+    @Test
+    fun `toReplayable drains writeTo into a replayable byte-array copy when within cap`() {
+        val payload = "abcde".toByteArray()
+        val type = MediaType.TEXT_PLAIN
+        val source =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = type
 
                 override fun writeTo(sink: BufferedSink) {
                     sink.write(payload)
                 }
             }
 
-        val replayable = source.toReplayable()
-
-        // Returned body must NOT be the source — it is a fresh BufferRequestBody.
+        // Exact cap fit succeeds.
+        val replayable = source.toReplayable(5L)
         assertNotSame(source, replayable)
         assertTrue(replayable.isReplayable())
-        // Multiple drains return the same bytes — exercising the buffer-peek path.
+        assertSame(type, replayable.mediaType())
+        assertEquals(5L, replayable.contentLength())
         assertContentEquals(payload, drain(replayable))
         assertContentEquals(payload, drain(replayable))
+
+        // Zero-byte body fits maxBytes = 0.
+        val emptyOneShot = RequestBody.create(ByteArrayInputStream(ByteArray(0)))
+        val emptyReplayable = emptyOneShot.toReplayable(0L)
+        assertTrue(emptyReplayable.isReplayable())
+        assertEquals(0L, emptyReplayable.contentLength())
+        assertContentEquals(ByteArray(0), drain(emptyReplayable))
     }
 
     @Test
-    fun `toReplayable returns same body when already replayable`() {
-        val replayable = RequestBody.create("x".toByteArray())
-        assertSame(replayable, replayable.toReplayable())
+    fun `toReplayable fails immediately before writeTo when contentLength exceeds maxBytes`() {
+        val writeCalls = AtomicInteger(0)
+        val body =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun contentLength(): Long = 100L
+
+                override fun writeTo(sink: BufferedSink) {
+                    writeCalls.incrementAndGet()
+                    sink.write(ByteArray(100))
+                }
+            }
+
+        val ex = assertFailsWith<BodyTooLargeException> { body.toReplayable(99L) }
+        assertFalse(ex.isRetryable, "BodyTooLargeException must be non-retryable")
+        assertEquals(0, writeCalls.get(), "pre-check must fail before invoking writeTo")
+    }
+
+    @Test
+    fun `toReplayable fails mid-stream as soon as maxBytes is exceeded without pulling the whole stream`() {
+        // 1) Unknown-length InputStream counting bytes pulled out of a 1 MiB source.
+        val totalStreamBytes = 1024 * 1024L
+        val pulledFromInput = AtomicLong(0L)
+        val largeStream =
+            object : InputStream() {
+                override fun read(): Int {
+                    if (pulledFromInput.get() >= totalStreamBytes) return -1
+                    pulledFromInput.incrementAndGet()
+                    return 'a'.code
+                }
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    val remaining = totalStreamBytes - pulledFromInput.get()
+                    if (remaining <= 0L) return -1
+                    val toRead = minOf(len.toLong(), remaining).toInt()
+                    b.fill('a'.code.toByte(), off, off + toRead)
+                    pulledFromInput.addAndGet(toRead.toLong())
+                    return toRead
+                }
+            }
+        val streamBody = RequestBody.create(largeStream)
+        val streamEx = assertFailsWith<BodyTooLargeException> { streamBody.toReplayable(100L) }
+        assertFalse(streamEx.isRetryable)
+        assertTrue(
+            pulledFromInput.get() <= 8192L,
+            "toReplayable must stop pulling as soon as maxBytes is passed; pulled ${pulledFromInput.get()} bytes",
+        )
+
+        // 2) Chunked RequestBody writing 16-byte pieces: stops on the exact chunk crossing maxBytes.
+        val chunksWritten = AtomicInteger(0)
+        val chunkedBody =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    val piece = ByteArray(16) { 'b'.code.toByte() }
+                    repeat(1000) {
+                        chunksWritten.incrementAndGet()
+                        sink.write(piece)
+                    }
+                }
+            }
+        val chunkEx = assertFailsWith<BodyTooLargeException> { chunkedBody.toReplayable(50L) }
+        assertFalse(chunkEx.isRetryable)
+        assertEquals(4, chunksWritten.get(), "must stop on 4th 16-byte chunk (64 > 50), not after buffering all 1000")
+
+        // 3) Streaming via writeAll(Source) also stops promptly without draining the rest.
+        val sourcePulled = AtomicLong(0L)
+        val sourceBody =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    val src =
+                        object : org.dexpace.sdk.core.io.Source {
+                            override fun read(
+                                sink: Buffer,
+                                byteCount: Long,
+                            ): Long {
+                                val rem = totalStreamBytes - sourcePulled.get()
+                                if (rem <= 0L) return -1L
+                                val n = minOf(byteCount, rem)
+                                sink.write(ByteArray(n.toInt()) { 'c'.code.toByte() })
+                                sourcePulled.addAndGet(n)
+                                return n
+                            }
+
+                            override fun close() = Unit
+                        }
+                    sink.writeAll(src)
+                }
+            }
+        assertFailsWith<BodyTooLargeException> { sourceBody.toReplayable(50L) }
+        assertTrue(
+            sourcePulled.get() <= 51L,
+            "writeAll must request at most remaining+1 bytes; pulled ${sourcePulled.get()}",
+        )
     }
 
     // ---------------------------------------------------------------------
-    // ByteArrayRequestBody
+    // ByteArray factory
     // ---------------------------------------------------------------------
 
     @Test
-    fun `byte array body returns content length and media type and writes bytes`() {
+    fun `byte array body returns content length, media type, and replays identically`() {
         val type = MediaType.parse("application/json")
         val body = RequestBody.create("hello".toByteArray(), type)
         assertEquals(5L, body.contentLength())
         assertSame(type, body.mediaType())
         assertTrue(body.isReplayable())
-        assertContentEquals("hello".toByteArray(), drain(body))
-    }
-
-    @Test
-    fun `byte array body preserves content across multiple writes`() {
-        val body = RequestBody.create("retry-me".toByteArray())
         repeat(3) {
-            assertContentEquals("retry-me".toByteArray(), drain(body))
+            assertContentEquals("hello".toByteArray(), drain(body))
         }
-    }
-
-    @Test
-    fun `byte array body toReplayable returns self`() {
-        val body = RequestBody.create("x".toByteArray())
-        assertSame(body, body.toReplayable())
+        assertSame(body, body.toReplayable(5L))
+        assertNull(RequestBody.create("ab".toByteArray()).mediaType())
     }
 
     // ---------------------------------------------------------------------
-    // BufferRequestBody (created via Buffer factory)
+    // String factory & strict charset handling
     // ---------------------------------------------------------------------
 
     @Test
-    fun `buffer body exposes content length media type and is replayable`() {
-        val buf = Io.provider.buffer()
-        buf.write("payload".toByteArray())
-        val type = MediaType.parse("text/plain")
-        val body = RequestBody.create(buf, type)
+    fun `string factory encodes UTF-8 by default and honors MediaType charset strictly`() {
+        val defaultUtf8 = RequestBody.create("héllo")
+        assertEquals(6L, defaultUtf8.contentLength())
+        assertContentEquals("héllo".toByteArray(Charsets.UTF_8), drain(defaultUtf8))
 
-        assertEquals("payload".length.toLong(), body.contentLength())
-        assertSame(type, body.mediaType())
-        assertTrue(body.isReplayable())
+        val noCharsetParam = RequestBody.create("héllo", MediaType.TEXT_PLAIN)
+        assertContentEquals("héllo".toByteArray(Charsets.UTF_8), drain(noCharsetParam))
+
+        val latin1Type = MediaType.parse("text/plain; charset=ISO-8859-1")
+        val latin1Body = RequestBody.create("héllo", latin1Type)
+        assertEquals(5L, latin1Body.contentLength(), "ISO-8859-1 encodes é as single byte 0xE9")
+        assertContentEquals(
+            byteArrayOf(0x68, 0xE9.toByte(), 0x6C, 0x6C, 0x6F),
+            drain(latin1Body),
+        )
+        assertSame(latin1Type, latin1Body.mediaType())
     }
 
     @Test
-    fun `buffer body writes peeked bytes and survives repeated writes`() {
-        val buf = Io.provider.buffer()
-        buf.write("repeatable".toByteArray())
-        val body = RequestBody.create(buf)
-
-        // The buffer body uses peek(), so successive writes must produce identical output.
-        repeat(3) {
-            assertContentEquals("repeatable".toByteArray(), drain(body))
-        }
-    }
-
-    @Test
-    fun `buffer body toReplayable returns self`() {
-        val buf = Io.provider.buffer()
-        buf.write("x".toByteArray())
-        val body = RequestBody.create(buf)
-        assertSame(body, body.toReplayable())
-    }
-
-    @Test
-    fun `buffer body explicit content length is preserved`() {
-        val buf = Io.provider.buffer()
-        buf.write("ab".toByteArray())
-        val body = RequestBody.create(buf, null, contentLength = 99L)
-        assertEquals(99L, body.contentLength())
-    }
-
-    // ---------------------------------------------------------------------
-    // BufferedSourceRequestBody
-    // ---------------------------------------------------------------------
-
-    @Test
-    fun `buffered source body is not replayable`() {
-        val body = RequestBody.create(Io.provider.source("data".toByteArray()))
-        assertFalse(body.isReplayable())
-        assertEquals(-1L, body.contentLength())
-        assertNull(body.mediaType())
-    }
-
-    @Test
-    fun `buffered source body explicit content length is preserved`() {
-        val body = RequestBody.create(Io.provider.source("data".toByteArray()), null, 4L)
-        assertEquals(4L, body.contentLength())
-    }
-
-    @Test
-    fun `buffered source body drains on first write and fails on second`() {
-        val body = RequestBody.create(Io.provider.source("data".toByteArray()))
-        assertContentEquals("data".toByteArray(), drain(body))
-        val ex = assertFailsWith<IllegalStateException> { drain(body) }
-        // Error message hints at the contract violation.
-        assertTrue(ex.message?.contains("writeTo was already called") == true)
-    }
-
-    @Test
-    fun `buffered source body toReplayable drains into a buffer`() {
-        val body = RequestBody.create(Io.provider.source("ten-bytes!".toByteArray()))
-        val replayable = body.toReplayable()
-        assertTrue(replayable.isReplayable())
-        assertContentEquals("ten-bytes!".toByteArray(), drain(replayable))
-        assertContentEquals("ten-bytes!".toByteArray(), drain(replayable))
-    }
-
-    // ---------------------------------------------------------------------
-    // OneShotInputStreamRequestBody (mark NOT supported)
-    // ---------------------------------------------------------------------
-
-    private class NoMarkInputStream(private val delegate: InputStream) : InputStream() {
-        override fun read(): Int = delegate.read()
-
-        override fun read(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ): Int = delegate.read(b, off, len)
-
-        override fun markSupported(): Boolean = false
-    }
-
-    @Test
-    fun `one shot input stream body is non-replayable`() {
-        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("hello".toByteArray())), 5L)
-        assertFalse(body.isReplayable())
-        assertEquals(5L, body.contentLength())
-    }
-
-    @Test
-    fun `one shot input stream body second writeTo throws IllegalStateException`() {
-        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("hello".toByteArray())), 5L)
-        assertContentEquals("hello".toByteArray(), drain(body))
-        val ex = assertFailsWith<IllegalStateException> { drain(body) }
-        assertTrue(ex.message?.contains("already called") == true)
-    }
-
-    @Test
-    fun `one shot input stream body toReplayable drains into buffer body`() {
-        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("payload".toByteArray())), 7L)
-        val replayable = body.toReplayable()
-        assertTrue(replayable.isReplayable())
-        assertContentEquals("payload".toByteArray(), drain(replayable))
-        assertContentEquals("payload".toByteArray(), drain(replayable))
-    }
-
-    // ---------------------------------------------------------------------
-    // ResettableInputStreamRequestBody (mark/reset supported)
-    // ---------------------------------------------------------------------
-
-    @Test
-    fun `mark supported stream produces a replayable body`() {
-        val body = RequestBody.create(ByteArrayInputStream("hello".toByteArray()), 5L)
-        assertTrue(body.isReplayable())
-        assertEquals(5L, body.contentLength())
-    }
-
-    @Test
-    fun `mark supported body exposes media type`() {
-        val type = MediaType.parse("application/octet-stream")
-        val body = RequestBody.create(ByteArrayInputStream("x".toByteArray()), 1L, type)
-        assertSame(type, body.mediaType())
-    }
-
-    @Test
-    fun `mark supported body second writeTo replays via mark reset`() {
-        val body = RequestBody.create(ByteArrayInputStream("retry-ok".toByteArray()), 8L)
-        assertContentEquals("retry-ok".toByteArray(), drain(body))
-        assertContentEquals("retry-ok".toByteArray(), drain(body))
-        assertContentEquals("retry-ok".toByteArray(), drain(body))
-    }
-
-    @Test
-    fun `mark supported body toReplayable returns self`() {
-        val body = RequestBody.create(ByteArrayInputStream("x".toByteArray()), 1L)
-        assertSame(body, body.toReplayable())
-    }
-
-    // ---------------------------------------------------------------------
-    // Factory companion overloads
-    // ---------------------------------------------------------------------
-
-    @Test
-    fun `string content factory encodes UTF-8 by default`() {
-        val body = RequestBody.create("héllo")
-        assertEquals("héllo".toByteArray(Charsets.UTF_8).size.toLong(), body.contentLength())
-        assertContentEquals("héllo".toByteArray(Charsets.UTF_8), drain(body))
-    }
-
-    @Test
-    fun `string content factory honors charset argument`() {
-        val body = RequestBody.create("héllo", null, Charsets.ISO_8859_1)
-        assertContentEquals("héllo".toByteArray(Charsets.ISO_8859_1), drain(body))
-    }
-
-    @Test
-    fun `byte array factory accepts null media type`() {
-        val body = RequestBody.create("ab".toByteArray())
-        assertNull(body.mediaType())
-    }
-
-    @Test
-    fun `input stream factory requires non-negative length`() {
+    fun `string factory rejects unencodable characters and unknown charsets instead of falling back`() {
+        val latin1Type = MediaType.parse("text/plain; charset=ISO-8859-1")
         assertFailsWith<IllegalArgumentException> {
-            RequestBody.create(ByteArrayInputStream(ByteArray(0)), -1L)
+            RequestBody.create("€", latin1Type)
+        }
+
+        // "latin-1" is not a valid JDK charset name (MediaType.charset returns null for it);
+        // create(String, MediaType) must reject it rather than silently encoding UTF-8.
+        val unknownLatin1 = MediaType.parse("text/plain; charset=latin-1")
+        assertNull(unknownLatin1.charset)
+        assertFailsWith<IllegalArgumentException> {
+            RequestBody.create("hi", unknownLatin1)
+        }
+
+        val unknownCustom = MediaType.parse("text/plain; charset=x-does-not-exist")
+        assertFailsWith<IllegalArgumentException> {
+            RequestBody.create("hi", unknownCustom)
         }
     }
 
-    @Test
-    fun `form data factory encodes pairs with url encoding`() {
-        val body = RequestBody.create(linkedMapOf("a b" to "c&d", "x" to "1 2"))
-        val expected = "a+b=c%26d&x=1+2".toByteArray(Charsets.UTF_8)
-        assertContentEquals(expected, drain(body))
-        assertEquals(CommonMediaTypes.APPLICATION_FORM_URLENCODED, body.mediaType())
-    }
+    // ---------------------------------------------------------------------
+    // InputStream factory (always one-shot, caller owns stream)
+    // ---------------------------------------------------------------------
 
     @Test
-    fun `form data factory honors charset`() {
-        val body = RequestBody.create(linkedMapOf("k" to "é"), Charsets.ISO_8859_1)
-        // ISO-8859-1 maps é to single byte 0xE9 → url-encoded as %E9.
-        val expected = "k=%E9".toByteArray(Charsets.ISO_8859_1)
-        assertContentEquals(expected, drain(body))
-    }
+    fun `BufferedInputStream with 20 MB declared length stays one-shot and does not grow its buffer`() {
+        val twentyMb = 20_000_000L
+        val markCalled = AtomicBoolean(false)
+        val raw =
+            object : InputStream() {
+                private var remaining = twentyMb
 
-    @Test
-    fun `a write that rewinds a mark-reset stream ends the write before it`() {
-        val part = Random(1).nextBytes(200_000)
-        val body = RequestBody.create(ByteArrayInputStream(part + ByteArray(200_000)), part.size.toLong())
-        val firstInSink = CountDownLatch(1)
-        val secondInSink = CountDownLatch(1)
-        val firstDone = CountDownLatch(1)
-        val firstOutcome = AtomicReference<Throwable?>()
-        val abandoned =
-            thread {
-                val sink =
-                    Io.provider.sink(
-                        onFirstWrite {
-                            firstInSink.countDown()
-                            secondInSink.await(5, TimeUnit.SECONDS)
-                        },
-                    )
-                firstOutcome.set(runCatching { body.writeTo(sink) }.exceptionOrNull())
-                firstDone.countDown()
-            }
-        assertTrue(firstInSink.await(5, TimeUnit.SECONDS))
-        val written = ByteArrayOutputStream()
-        val retried =
-            onFirstWrite(written) {
-                secondInSink.countDown()
-                firstDone.await(5, TimeUnit.SECONDS)
-            }
-        Io.provider.sink(retried).use { body.writeTo(it) }
-        abandoned.join(5_000)
-        assertContentEquals(part, written.toByteArray())
-        assertIs<IOException>(firstOutcome.get())
-    }
+                override fun read(): Int {
+                    if (remaining <= 0L) return -1
+                    remaining--
+                    return 'z'.code
+                }
 
-    private fun onFirstWrite(
-        target: ByteArrayOutputStream = ByteArrayOutputStream(),
-        action: () -> Unit,
-    ): OutputStream =
-        object : OutputStream() {
-            private var isFirst = true
-
-            override fun write(b: Int) = target.write(b)
-
-            override fun write(
-                b: ByteArray,
-                off: Int,
-                len: Int,
-            ) {
-                target.write(b, off, len)
-                if (isFirst) {
-                    isFirst = false
-                    action()
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    if (remaining <= 0L) return -1
+                    val n = minOf(len.toLong(), remaining).toInt()
+                    b.fill('z'.code.toByte(), off, off + n)
+                    remaining -= n
+                    return n
                 }
             }
+        val trackedBuffered =
+            object : BufferedInputStream(raw, 8192) {
+                override fun mark(readlimit: Int) {
+                    markCalled.set(true)
+                    super.mark(readlimit)
+                }
+
+                fun bufferCapacity(): Int = buf.size
+            }
+        val body = RequestBody.create(trackedBuffered, twentyMb)
+        assertFalse(body.isReplayable(), "InputStream body must always be one-shot, even for BufferedInputStream")
+        assertFalse(markCalled.get(), "InputStream factory must never call mark()")
+        assertEquals(twentyMb, body.contentLength())
+
+        val countingSink =
+            object : org.dexpace.sdk.core.io.Sink {
+                var total = 0L
+
+                override fun write(
+                    source: Buffer,
+                    byteCount: Long,
+                ) {
+                    source.skip(byteCount)
+                    total += byteCount
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            }
+        Io.provider.bufferedSink(countingSink).use { sink ->
+            body.writeTo(sink)
+            sink.flush()
         }
+        assertEquals(twentyMb, countingSink.total)
+        assertFalse(markCalled.get(), "writeTo must never call mark()")
+        assertTrue(
+            trackedBuffered.bufferCapacity() <= 16_384,
+            "BufferedInputStream internal buffer must stay small; grew to ${trackedBuffered.bufferCapacity()}",
+        )
+    }
 
     @Test
-    fun `one shot InputStream body throws EOFException on zero-byte stream read`() {
+    fun `input stream body is always one-shot, supports unknown length, and never closes caller stream`() {
+        for (knownLength in listOf(true, false)) {
+            val closed = AtomicBoolean(false)
+            val tracked =
+                object : ByteArrayInputStream("stream-data".toByteArray()) {
+                    override fun close() {
+                        closed.set(true)
+                        super.close()
+                    }
+                }
+            val body =
+                if (knownLength) {
+                    RequestBody.create(tracked, 11L, MediaType.TEXT_PLAIN)
+                } else {
+                    RequestBody.create(tracked, mediaType = MediaType.TEXT_PLAIN)
+                }
+            assertFalse(body.isReplayable(), "ByteArrayInputStream must still be one-shot")
+            assertEquals(if (knownLength) 11L else -1L, body.contentLength())
+            assertEquals(MediaType.TEXT_PLAIN, body.mediaType())
+
+            assertContentEquals("stream-data".toByteArray(), drain(body))
+            assertFalse(closed.get(), "SDK must never close caller-owned InputStream (knownLength=$knownLength)")
+            assertFailsWith<IllegalStateException> { drain(body) }
+            assertFailsWith<IllegalStateException> { body.toReplayable(64L) }
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            RequestBody.create(ByteArrayInputStream(ByteArray(0)), -2L)
+        }
+    }
+
+    @Test
+    fun `input stream body rejects zero-byte reads and truncated fixed-length streams`() {
         val pathological =
             object : InputStream() {
                 override fun read(): Int = 0
@@ -387,36 +406,24 @@ class RequestBodyTest {
                     off: Int,
                     len: Int,
                 ): Int = 0
-
-                override fun markSupported(): Boolean = false
             }
-        val body = RequestBody.create(pathological, 16)
-        assertFailsWith<java.io.EOFException> {
-            body.writeTo(Io.provider.buffer())
+        assertFailsWith<EOFException> {
+            RequestBody.create(pathological, 16L).writeTo(Io.provider.buffer())
+        }
+        assertFailsWith<IOException> {
+            RequestBody.create(pathological).writeTo(Io.provider.buffer())
+        }
+        assertFailsWith<EOFException> {
+            RequestBody.create(ByteArrayInputStream("short".toByteArray()), 100L).writeTo(Io.provider.buffer())
         }
     }
 
     @Test
-    fun `one shot InputStream body throws EOFException on truncated input`() {
-        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("short".toByteArray())), 100)
-        assertFailsWith<java.io.EOFException> {
-            body.writeTo(Io.provider.buffer())
-        }
-    }
-
-    @Test
-    fun `toReplayable after writeTo on a one-shot body fails loudly`() {
-        val body = RequestBody.create(Io.provider.source("data".toByteArray()))
-        body.writeTo(Io.provider.buffer())
-        assertFailsWith<IllegalStateException> { body.toReplayable() }
-    }
-
-    @Test
-    fun `one shot body consumed flag is race-free under concurrent writeTo`() {
+    fun `one-shot InputStream consumed flag is race-free under concurrent writeTo`() {
         val bytes = ByteArray(512) { it.toByte() }
-        val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream(bytes)), bytes.size.toLong())
+        val body = RequestBody.create(ByteArrayInputStream(bytes), bytes.size.toLong())
         val gate = CountDownLatch(1)
-        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val executor = Executors.newFixedThreadPool(2)
         try {
             val tasks =
                 (1..2).map {
@@ -426,7 +433,7 @@ class RequestBodyTest {
                     }
                 }
             gate.countDown()
-            val results = tasks.map { it.get() }
+            val results = tasks.map { it.get(5, TimeUnit.SECONDS) }
             assertEquals(1, results.count { it == null })
             assertEquals(1, results.count { it is IllegalStateException })
         } finally {
@@ -434,36 +441,99 @@ class RequestBodyTest {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // form(QueryParams)
+    // ---------------------------------------------------------------------
+
     @Test
-    fun `buffered source body consumed flag is race-free under concurrent writeTo`() {
-        val body = RequestBody.create(Io.provider.source("racing".toByteArray()))
-        val gate = CountDownLatch(1)
-        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
-        try {
-            val tasks =
-                (1..2).map {
-                    executor.submit<Throwable?> {
-                        gate.await()
-                        runCatching { body.writeTo(Io.provider.buffer()) }.exceptionOrNull()
+    fun `form encodes ordered repeatable QueryParams in UTF-8 per application x-www-form-urlencoded`() {
+        val fields =
+            QueryParams.builder()
+                .add("a", "1")
+                .add("b c", "d&e")
+                .add("a", "é")
+                .build()
+        val body = RequestBody.form(fields)
+
+        assertTrue(body.isReplayable())
+        assertEquals(CommonMediaTypes.APPLICATION_FORM_URLENCODED, body.mediaType())
+        val expected = "a=1&b+c=d%26e&a=%C3%A9".toByteArray(Charsets.UTF_8)
+        assertEquals(expected.size.toLong(), body.contentLength())
+        assertContentEquals(expected, drain(body))
+        assertContentEquals(expected, drain(body))
+    }
+
+    // ---------------------------------------------------------------------
+    // encoded(Serde, value, type, mediaType)
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun `encoded fails with mayHaveReachedServer false standalone and true when thrown by a hook after a timeout`() {
+        val failingSerde =
+            object : Serde {
+                override val mediaType: MediaType = CommonMediaTypes.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: TypeRef<T>,
+                    output: OutputStream,
+                ): Unit = throw SerializationException("cannot encode $value")
+
+                override fun <T : Any> decode(
+                    input: InputStream,
+                    type: TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
+            }
+
+        // Standalone: nothing was sent, so mayHaveReachedServer is false.
+        val standalone =
+            assertFailsWith<SerializationException> {
+                RequestBody.encoded(failingSerde, "bad", TypeRef.of(String::class.java))
+            }
+        assertFalse(standalone.mayHaveReachedServer, "standalone RequestBody.encoded failure must say not reached")
+
+        // Blocking & async: attempt 1 times out reading, Retry runs attempt 2, hook calls encoded() -> true!
+        for (asyncMode in listOf(false, true)) {
+            val attempts = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport().enqueueFailure(
+                    NetworkException("read timed out", SocketTimeoutException("read timed out"), isRetryable = true),
+                )
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(Retry.builder().maxRetries(1).baseDelay(Duration.ofMillis(1)).build())
+                    .onRequest(Position.ATTEMPT) { req, _ ->
+                        if (attempts.incrementAndGet() == 2) {
+                            req.newBuilder()
+                                .body(RequestBody.encoded(failingSerde, "bad", TypeRef.of(String::class.java)))
+                                .build()
+                        } else {
+                            req
+                        }
+                    }
+                    .build()
+            val req = Request.builder().url("https://api.example/pay").post(RequestBody.create("{}")).build()
+
+            val thrown =
+                if (!asyncMode) {
+                    assertFailsWith<SerializationException> { pipeline.send(req) }
+                } else {
+                    val exec = Executors.newSingleThreadExecutor()
+                    try {
+                        val ee =
+                            assertFailsWith<ExecutionException> {
+                                pipeline.sendAsync(req, RequestOptions.EMPTY, exec).get(5, TimeUnit.SECONDS)
+                            }
+                        assertIs<SerializationException>(ee.cause)
+                    } finally {
+                        exec.shutdownNow()
                     }
                 }
-            gate.countDown()
-            val results = tasks.map { it.get() }
-            assertEquals(1, results.count { it == null })
-            assertEquals(1, results.count { it is IllegalStateException })
-        } finally {
-            executor.shutdownNow()
+            assertTrue(
+                thrown.mayHaveReachedServer,
+                "SerializationException leaving a call after a timed-out attempt must report reached=true " +
+                    "(async=$asyncMode)",
+            )
         }
-    }
-
-    @Test
-    fun `zero-length one-shot and resettable InputStream bodies honor replayability contracts`() {
-        val oneShot = RequestBody.create(NoMarkInputStream(ByteArrayInputStream(ByteArray(0))), 0L)
-        assertContentEquals(ByteArray(0), drain(oneShot))
-        assertFailsWith<IllegalStateException> { drain(oneShot) }
-
-        val resettable = RequestBody.create(ByteArrayInputStream(ByteArray(0)), 0L)
-        assertContentEquals(ByteArray(0), drain(resettable))
-        assertContentEquals(ByteArray(0), drain(resettable))
     }
 }

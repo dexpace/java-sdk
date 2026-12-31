@@ -10,6 +10,7 @@
 package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.io.BufferedSource
 
 /**
@@ -70,11 +71,11 @@ public fun BufferedSource.readServerSentEventsAsIterable(): Iterable<ServerSentE
  * }
  * ```
  *
- * @throws IllegalStateException if the response has no body.
+ * @throws IllegalStateException if the response has no body ([ResponseBody.EMPTY]).
  */
 public fun Response.sseStream(): SseStream {
-    val responseBody = checkNotNull(body) { "Response has no body to stream as Server-Sent Events" }
-    return SseStream.of(responseBody.source(), this)
+    check(body !== ResponseBody.EMPTY) { "Response has no body to stream as Server-Sent Events" }
+    return SseStream.of(body.source(), this)
 }
 
 /**

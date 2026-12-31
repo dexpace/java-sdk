@@ -21,7 +21,6 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
@@ -283,7 +282,7 @@ internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() 
 /** Sends its `POST` with a one-shot body, which no redirect that keeps the body can re-send. */
 @Tag("known-bad")
 internal class KnownBadRedirectSecretOneShotPluginContract : KnownBadRedirectSecretPluginContract() {
-    override fun requestBody(): RequestBody = RequestBody.create(Io.provider.source("one-shot".toByteArray()))
+    override fun requestBody(): RequestBody = RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray()))
 }
 
 /** Leaks on a `POST` alone, so a redirect that turned its replayable `POST` into a `GET` would hide the leak. */

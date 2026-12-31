@@ -194,7 +194,7 @@ public object ShrinkSurvivalApp {
         subscription.use {
             val syncOp = "${case.label}-sync"
             pipeline.send(buildEchoRequest(baseUrl), buildCallOptions(syncOp)).use { response ->
-                val body = response.body?.source()?.readUtf8()
+                val body = response.body.source().readUtf8()
                 verifyResponse(syncOp, response.status.code, response.headers, body)
             }
             verifyRecordedRequest(syncOp, server)
@@ -204,7 +204,7 @@ public object ShrinkSurvivalApp {
                 pipeline.sendAsync(buildEchoRequest(baseUrl), buildCallOptions(asyncOp), executor)
                     .get(ASYNC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             asyncResponse.use { response ->
-                val body = response.body?.source()?.readUtf8()
+                val body = response.body.source().readUtf8()
                 verifyResponse(asyncOp, response.status.code, response.headers, body)
             }
             verifyRecordedRequest(asyncOp, server)

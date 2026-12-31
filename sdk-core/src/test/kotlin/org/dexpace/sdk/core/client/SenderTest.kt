@@ -135,7 +135,7 @@ class SenderTest {
                     sampleReq,
                     ResponseHandler {
                             r ->
-                        r.body?.string() ?: ""
+                        r.body.string()
                     },
                     RequestOptions.EMPTY,
                     pool,

@@ -2220,7 +2220,7 @@ class AuthTest {
         val cred =
             asyncTokenCredential(AtomicInteger(0)) { sender ->
                 val tokenRequest = getRequest("https://api.example/token")
-                sender.sendAsync(tokenRequest, { resp -> BearerToken(resp.body!!.string(), null) })
+                sender.sendAsync(tokenRequest, { resp -> BearerToken(resp.body.string(), null) })
             }
         val transport =
             FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
@@ -3217,7 +3217,7 @@ class AuthTest {
             val fetches = AtomicInteger(0)
             val cred =
                 asyncTokenCredential(fetches) { sender ->
-                    sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                    sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body.string(), null) })
                 }
             val transport =
                 FakeHttpTransport(nonBlocking = nonBlocking)
@@ -3266,7 +3266,7 @@ class AuthTest {
                 try {
                     val cred =
                         asyncTokenCredential(AtomicInteger(0)) { sender ->
-                            sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                            sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body.string(), null) })
                         }
                     val transport =
                         FakeHttpTransport(nonBlocking = nonBlocking)

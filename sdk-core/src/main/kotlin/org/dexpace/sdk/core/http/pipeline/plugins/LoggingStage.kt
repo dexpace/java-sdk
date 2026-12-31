@@ -221,7 +221,7 @@ internal class LoggingStage(
     ): LoggingResponseState {
         val body = raw.body
         val logger = ctx.logger
-        if (ctx.level != HttpLogLevel.BODY_AND_HEADERS || body == null || logger == null) {
+        if (ctx.level != HttpLogLevel.BODY_AND_HEADERS || body === ResponseBody.EMPTY || logger == null) {
             return LoggingResponseState(raw, readAheadObservation = null, mediaType = null)
         }
         val mediaType: MediaType?
@@ -286,13 +286,7 @@ internal class LoggingStage(
                         observation = observation,
                     )
                 }
-            val wrapped = raw.newBuilder().body(observedBody).build()
-            val handle = raw.abortHandle
-            if (handle != null) {
-                wrapped.abortHandle = handle
-                raw.abortHandle = null
-            }
-            LoggingResponseState(wrapped, readAheadObservation = null, mediaType = mediaType)
+            LoggingResponseState(raw.withBody(observedBody), readAheadObservation = null, mediaType = mediaType)
         } catch (t: Throwable) {
             throw closeSuppressing(raw, t)
         }
@@ -409,7 +403,7 @@ private fun logResponse(
                 .field("url.full", ctx.redactedUrl)
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("http.response.duration_ms", elapsedMs)
-                .field("response.content.length", response.body?.contentLength() ?: -1L)
+                .field("response.content.length", response.body.contentLength())
         appendRedactedHeaders(ev, response.headers, "http.response.header.", ctx, plugin)
         appendRequestBodyFields(ev, capturedRequest)
         ev.log(

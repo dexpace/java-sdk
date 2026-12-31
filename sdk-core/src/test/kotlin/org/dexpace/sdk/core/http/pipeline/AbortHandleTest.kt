@@ -266,7 +266,7 @@ class AbortHandleTest {
     fun `closing a copy with no body or another one leaves the response it came from abortable`() {
         val copies =
             mapOf<String, (Response) -> Response>(
-                "no body" to { it.newBuilder().body(null).build() },
+                "empty body" to { it.newBuilder().body(ResponseBody.EMPTY).build() },
                 "another body" to { it.newBuilder().body(CloseCountingResponseBody.ofText("copy")).build() },
                 "a copy of such a copy" to { response ->
                     val copy = response.newBuilder().body(CloseCountingResponseBody.ofText("copy")).build()

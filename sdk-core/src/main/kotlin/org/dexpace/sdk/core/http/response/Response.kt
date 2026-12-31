@@ -35,15 +35,15 @@ import java.util.Locale
  *
  * ## Thread-safety
  *
- * The header/metadata surface is immutable and safe to share. The [body], when present,
- * carries single-use stream state — see [ResponseBody] for that contract.
+ * The header/metadata surface is immutable and safe to share. The [body] may carry single-use
+ * stream state — see [ResponseBody] for that contract.
  *
  * @property request Request that produced this response.
  * @property protocol Wire protocol negotiated for the exchange.
  * @property status Parsed HTTP status.
  * @property reasonPhrase Reason phrase from the status line, or `null` if absent.
  * @property headers Response headers; may be empty but never `null`.
- * @property body Response body, or `null` for status codes without a payload (e.g. 204).
+ * @property body Response body; never `null` ([ResponseBody.EMPTY] for responses without a payload).
  */
 public class Response private constructor(
     public val request: Request,
@@ -51,22 +51,17 @@ public class Response private constructor(
     public val status: Status,
     public val reasonPhrase: String?,
     public val headers: Headers,
-    public val body: ResponseBody?,
+    public val body: ResponseBody,
 ) : Closeable {
     /**
      * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
      * [CompositeAbortHandle] when that call got the response elsewhere, or a transport's [Runnable] on
-     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Stays outside
-     * [toString] (SD-27).
+     * `Call.NONE`. Stays outside [toString] (SD-27).
      */
     @Volatile
     @get:JvmSynthetic
     @set:JvmSynthetic
     internal var abortHandle: Any? = null
-        set(value) {
-            field = value
-            body?.abortHandle = value
-        }
 
     /** True when [status] is in the 1xx informational range. */
     public val isInformational: Boolean get() = status.isInformational
@@ -129,7 +124,7 @@ public class Response private constructor(
     @Throws(IOException::class)
     internal fun closeBody() {
         try {
-            body?.close()
+            body.close()
         } finally {
             val handle = abortHandle
             if (handle != null) {
@@ -137,6 +132,23 @@ public class Response private constructor(
                 releaseAbortHandle(handle)
             }
         }
+    }
+
+    /**
+     * Returns a copy of this response carrying [body] and transfers any active [abortHandle] onto
+     * the returned response (clearing it on this instance). Used by wrappers that keep reading the
+     * underlying exchange (such as [peek] and logging observers); callers that materialize and
+     * detach from the live exchange (such as [buffer]) call [closeBody] first so no handle moves.
+     */
+    @JvmSynthetic
+    internal fun withBody(body: ResponseBody): Response {
+        val copy = Response(request, protocol, status, reasonPhrase, headers, body)
+        val handle = abortHandle
+        if (handle != null) {
+            copy.abortHandle = handle
+            abortHandle = null
+        }
+        return copy
     }
 
     /**
@@ -156,7 +168,7 @@ public class Response private constructor(
         private var status: Status? = null
         private var reasonPhrase: String? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
-        private var body: ResponseBody? = null
+        private var body: ResponseBody = ResponseBody.EMPTY
         private var source: Response? = null
 
         /**
@@ -257,8 +269,8 @@ public class Response private constructor(
                 headersBuilder = headers.newBuilder()
             }
 
-        /** Sets the response body, or null if none. */
-        public fun body(body: ResponseBody?): Builder =
+        /** Sets the response body. Omit (or pass [ResponseBody.EMPTY]) for a response with no payload. */
+        public fun body(body: ResponseBody): Builder =
             apply {
                 this.body = body
             }

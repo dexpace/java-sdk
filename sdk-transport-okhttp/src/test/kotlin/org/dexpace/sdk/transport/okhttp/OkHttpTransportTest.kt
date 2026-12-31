@@ -36,7 +36,6 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
@@ -94,7 +93,7 @@ class OkHttpTransportTest {
         val request = simpleGet("/sync")
         transport.execute(request).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("hello", response.body?.source()?.readUtf8())
+            assertEquals("hello", response.body.source().readUtf8())
         }
     }
 
@@ -359,7 +358,7 @@ class OkHttpTransportTest {
                     .url(server.url("/stream-up-$size").toUrl())
                     .body(RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM))
                     .build()
-            transport.execute(request).use { it.body?.source()?.readByteArray() }
+            transport.execute(request).use { it.body.source().readByteArray() }
             val recorded = server.takeRequest()
             val received = recorded.body?.toByteArray() ?: ByteArray(0)
             assertEquals(md5(bytes), md5(received), "round-trip mismatch at size=$size")
@@ -377,7 +376,7 @@ class OkHttpTransportTest {
             server.enqueue(MockResponse.Builder().code(200).body(okioBuffer).build())
             val request = simpleGet("/stream-down-$size")
             transport.execute(request).use { response ->
-                val read = response.body?.source()?.readByteArray()
+                val read = response.body.source().readByteArray()
                 assertContentEquals(bytes, read, "round-trip mismatch at size=$size")
             }
         }
@@ -610,13 +609,13 @@ class OkHttpTransportTest {
         val generous = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).build()
         Sender.of(transport).send(simpleGet("/generous-percall"), generous).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("on-time", response.body?.source()?.readUtf8())
+            assertEquals("on-time", response.body.source().readUtf8())
         }
 
         server.enqueue(MockResponse.Builder().code(200).body("empty-opts").build())
         Sender.of(transport).send(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("empty-opts", response.body?.source()?.readUtf8())
+            assertEquals("empty-opts", response.body.source().readUtf8())
         }
     }
 
@@ -751,7 +750,7 @@ class OkHttpTransportTest {
                 .build()
         proxiedTransport.execute(request).use { response ->
             assertEquals(200, response.status.code, "request routed through the configured proxy must succeed")
-            assertEquals("via-proxy", response.body?.source()?.readUtf8())
+            assertEquals("via-proxy", response.body.source().readUtf8())
         }
         val recorded = server.takeRequest()
         // An HTTP forward proxy receives the absolute-form request target; its presence proves the
@@ -818,7 +817,7 @@ class OkHttpTransportTest {
                         response.status.code,
                         "request routed through the env-configured proxy must succeed",
                     )
-                    assertEquals("via-proxy", response.body?.source()?.readUtf8())
+                    assertEquals("via-proxy", response.body.source().readUtf8())
                 }
             }
             val recorded = server.takeRequest()
@@ -966,13 +965,13 @@ class OkHttpTransportTest {
         server.enqueue(MockResponse.Builder().code(520).body("origin down").build())
         transport.execute(simpleGet("/vendor-status")).use { response ->
             assertEquals(520, response.status.code, "vendor code must be surfaced verbatim")
-            assertEquals("origin down", response.body?.source()?.readUtf8())
+            assertEquals("origin down", response.body.source().readUtf8())
         }
         // A second call succeeds, proving the first connection was released cleanly.
         server.enqueue(MockResponse.Builder().code(200).body("recovered").build())
         transport.execute(simpleGet("/after-vendor-status")).use { response ->
             assertEquals(200, response.status.code)
-            assertEquals("recovered", response.body?.source()?.readUtf8())
+            assertEquals("recovered", response.body.source().readUtf8())
         }
     }
 
@@ -1113,9 +1112,9 @@ class OkHttpTransportTest {
     private fun nonReplayableBody(content: String): RequestBody {
         val bytes = content.toByteArray(Charsets.UTF_8)
         return RequestBody.create(
-            Io.provider.source(bytes),
-            CommonMediaTypes.TEXT_PLAIN,
+            java.io.ByteArrayInputStream(bytes),
             bytes.size.toLong(),
+            CommonMediaTypes.TEXT_PLAIN,
         )
     }
 

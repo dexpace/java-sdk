@@ -881,7 +881,7 @@ class SidePipelineTest {
                             .build(),
                     )
                     .onRequest(Position.CALL) { req, call ->
-                        call.sendSubrequest(sidePost).use { it.body?.source()?.use { s -> s.readUtf8() } }
+                        call.sendSubrequest(sidePost).use { it.body.source().use { s -> s.readUtf8() } }
                         sideSenderRef.set(call.detachedSideSender)
                         req
                     }
@@ -890,10 +890,10 @@ class SidePipelineTest {
             }
             val pipeline = builder.build()
 
-            pipeline.send(apiReq).use { it.body?.source()?.use { s -> s.readUtf8() } }
-            sideSenderRef.get().send(sidePost, bodyOpts).use { it.body?.source()?.use { s -> s.readUtf8() } }
+            pipeline.send(apiReq).use { it.body.source().use { s -> s.readUtf8() } }
+            sideSenderRef.get().send(sidePost, bodyOpts).use { it.body.source().use { s -> s.readUtf8() } }
             sideSenderRef.get().sendAsync(sidePost, bodyOpts, direct).get(5, TimeUnit.SECONDS).use {
-                it.body?.source()?.use { s -> s.readUtf8() }
+                it.body.source().use { s -> s.readUtf8() }
             }
 
             assertSideLogsHoldNoBody(fake, reqSecret, respSecret)

@@ -37,7 +37,7 @@ public fun runSimpleGet() {
         OkHttpTransport.builder().build().use { transport ->
             val sender = Sender.of(transport)
             sender.send(Request.get(server.url("/hello").toString())).use { response ->
-                println(response.body?.string())
+                println(response.body.string())
             }
         }
     }

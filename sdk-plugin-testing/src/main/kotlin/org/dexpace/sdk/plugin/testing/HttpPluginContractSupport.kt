@@ -702,7 +702,7 @@ internal object ContractScenarios {
             val bodyObserver =
                 Interceptor { req: Request, chain: Chain ->
                     val response = chain.proceed(req)
-                    val existing = response.body ?: CloseCountingResponseBody.ofText("empty")
+                    val existing = response.body
                     val wrapper = CloseCountingResponseBodyWrapper(existing)
                     wrappedBodies.add(wrapper)
                     response.newBuilder().body(wrapper).build()

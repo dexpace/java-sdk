@@ -17,7 +17,6 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -264,15 +263,76 @@ class ResponseTest {
     }
 
     @Test
-    fun `body setter accepts null`() {
+    fun `body defaults to ResponseBody EMPTY when omitted`() {
         val resp =
             Response.builder()
                 .request(request())
                 .protocol(Protocol.HTTP_1_1)
                 .status(Status.OK)
-                .body(null)
                 .build()
-        assertNull(resp.body)
+        assertSame(ResponseBody.EMPTY, resp.body)
+        assertEquals(0L, resp.body.contentLength())
+        assertTrue(resp.body.isReplayable())
+    }
+
+    @Test
+    fun `buffer closes original and holds nothing of the call while peek keeps abortHandle`() {
+        val callForBuffer =
+            org.dexpace.sdk.core.client.Call(
+                id = 101L,
+                options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+            )
+        var bufferAbortFired = false
+        callForBuffer.onAbort { bufferAbortFired = true }
+        val bufOrigBody = org.dexpace.sdk.core.testing.CloseCountingResponseBody.ofText("buffered-data")
+        val respForBuffer =
+            Response.builder()
+                .request(request())
+                .protocol(Protocol.HTTP_1_1)
+                .status(Status.OK)
+                .body(bufOrigBody)
+                .build()
+        respForBuffer.abortHandle = callForBuffer
+
+        val buffered = respForBuffer.buffer(64L)
+        assertEquals(1, bufOrigBody.closeCount, "buffer() must close original body")
+        assertNull(respForBuffer.abortHandle, "buffer() must clear abortHandle on original")
+        assertNull(buffered.abortHandle, "buffered copy must hold nothing of the call")
+        // Cancelling the call after buffering must not fire the released hook.
+        callForBuffer.cancel(byDeadline = false)
+        assertFalse(bufferAbortFired, "buffer() must release original abortHandle before returning copy")
+        assertTrue(buffered.body.isReplayable())
+        assertEquals("buffered-data", buffered.body.string())
+        assertEquals("buffered-data", buffered.body.string())
+
+        // peek() must move the abort handle onto the peeked copy via withBody().
+        val callForPeek =
+            org.dexpace.sdk.core.client.Call(
+                id = 102L,
+                options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+            )
+        var peekAbortFired = false
+        callForPeek.onAbort { peekAbortFired = true }
+        val peekOrigBody = org.dexpace.sdk.core.testing.CloseCountingResponseBody.ofText("peeked-data")
+        val respForPeek =
+            Response.builder()
+                .request(request())
+                .protocol(Protocol.HTTP_1_1)
+                .status(Status.OK)
+                .body(peekOrigBody)
+                .build()
+        respForPeek.abortHandle = callForPeek
+
+        val peeked = respForPeek.peek(4L)
+        assertNull(respForPeek.abortHandle, "peek() must transfer abortHandle off original")
+        assertSame(callForPeek, peeked.response.abortHandle, "peeked copy must keep the abortHandle")
+        peeked.response.fireAbortHandle()
+        assertTrue(peekAbortFired, "firing abortHandle on peeked copy must abort the call")
+        peeked.response.close()
+        assertNull(peeked.response.abortHandle)
+        assertEquals(1, peekOrigBody.closeCount)
     }
 
     @Test
@@ -330,7 +390,7 @@ class ResponseTest {
     }
 
     @Test
-    fun `close is a no-op when body is null`() {
+    fun `close is a no-op when body is ResponseBody EMPTY`() {
         val resp =
             Response.builder()
                 .request(request())
@@ -339,7 +399,7 @@ class ResponseTest {
                 .build()
         // Should not throw.
         resp.close()
-        assertNull(resp.body)
+        assertSame(ResponseBody.EMPTY, resp.body)
     }
 
     // ---- isSuccessful (T2) -------------------------------------------------------------
@@ -443,145 +503,5 @@ class ResponseTest {
         assertFalse(success.isClientError)
         assertFalse(success.isServerError)
         assertFalse(success.isError)
-    }
-}
-
-class ResponseBodyTest {
-    @Test
-    fun `create returns a body whose source emits the supplied bytes`() {
-        val payload = "hello".toByteArray()
-        val source = Io.provider.source(payload)
-        val type = MediaType.parse("text/plain")
-        val body = ResponseBody.create(source, type, payload.size.toLong())
-
-        assertSame(type, body.mediaType())
-        assertEquals(payload.size.toLong(), body.contentLength())
-        val read = body.source().readByteArray()
-        assertContentEquals(payload, read)
-    }
-
-    @Test
-    fun `create with default arguments produces unknown media type and content length`() {
-        val source = Io.provider.source("x".toByteArray())
-        val body = ResponseBody.create(source)
-        assertNull(body.mediaType())
-        assertEquals(-1L, body.contentLength())
-    }
-
-    @Test
-    fun `create body close closes the underlying source`() {
-        // The okio source wraps a `Buffer` underneath — close is idempotent and safe.
-        val source = Io.provider.source("data".toByteArray())
-        val body = ResponseBody.create(source)
-        // Read the bytes, then close.
-        body.source().readByteArray()
-        body.close()
-        // A second close must not throw (idempotency contract).
-        body.close()
-    }
-
-    @Test
-    fun `create body source returns the same instance on every call`() {
-        val source = Io.provider.source("x".toByteArray())
-        val body = ResponseBody.create(source)
-        assertSame(source, body.source())
-        assertSame(source, body.source())
-    }
-
-    @Test
-    fun `abstract close contract is honored by subclass`() {
-        val closed = AtomicInteger(0)
-        val body =
-            object : ResponseBody() {
-                override fun mediaType(): MediaType? = null
-
-                override fun contentLength(): Long = -1L
-
-                override fun source(): BufferedSource = throw UnsupportedOperationException()
-
-                override fun close() {
-                    closed.incrementAndGet()
-                }
-            }
-        body.close()
-        body.close()
-        assertEquals(2, closed.get())
-    }
-
-    @Test
-    fun `body whose source is not invoked can still be closed`() {
-        val source = Io.provider.source("data".toByteArray())
-        val body = ResponseBody.create(source)
-        body.close()
-        // Reading after close throws via the wrapped source — this just establishes the
-        // "close before read" path is supported.
-        assertTrue(true)
-    }
-
-    // ---- string() and bytes() (T2) ----------------------------------------------------
-
-    @Test
-    fun `string() reads entire body as UTF-8 by default`() {
-        val payload = "Hello, World!"
-        val source = Io.provider.source(payload.toByteArray(Charsets.UTF_8))
-        val body = ResponseBody.create(source)
-        assertEquals(payload, body.string())
-    }
-
-    @Test
-    fun `string() accepts an explicit charset`() {
-        val payload = "café"
-        val bytes = payload.toByteArray(Charsets.ISO_8859_1)
-        val source = Io.provider.source(bytes)
-        val body = ResponseBody.create(source)
-        assertEquals(payload, body.string(Charsets.ISO_8859_1))
-    }
-
-    @Test
-    fun `bytes() reads all raw bytes from body`() {
-        val payload = byteArrayOf(1, 2, 3, 4, 5)
-        val source = Io.provider.source(payload)
-        val body = ResponseBody.create(source)
-        assertContentEquals(payload, body.bytes())
-    }
-
-    @Test
-    fun `string() on empty body returns empty string`() {
-        val source = Io.provider.source(ByteArray(0))
-        val body = ResponseBody.create(source)
-        assertEquals("", body.string())
-    }
-
-    @Test
-    fun `bytes() on empty body returns empty array`() {
-        val source = Io.provider.source(ByteArray(0))
-        val body = ResponseBody.create(source)
-        assertContentEquals(ByteArray(0), body.bytes())
-    }
-
-    // ---- string() default charset derives from the media type ----------------------------
-
-    @Test
-    fun `no-arg string() decodes using the charset declared in the media type`() {
-        // 0xE9 is 'é' in ISO-8859-1 but an invalid lone byte in UTF-8. With the media type
-        // declaring charset=ISO-8859-1, the no-arg string() must latin-1-decode it to "é",
-        // not fall back to UTF-8.
-        val bytes = byteArrayOf(0xE9.toByte())
-        val mediaType = MediaType.parse("text/plain; charset=ISO-8859-1")
-        val source = Io.provider.source(bytes)
-        val body = ResponseBody.create(source, mediaType, bytes.size.toLong())
-        assertEquals("é", body.string())
-    }
-
-    @Test
-    fun `explicit charset argument overrides the media type charset`() {
-        // Bytes are the UTF-8 encoding of "é" (0xC3 0xA9). Even though the media type declares
-        // ISO-8859-1 (under which those bytes decode to "Ã©"), an explicit string(UTF_8) must use
-        // UTF-8 and yield "é" — proving the argument takes precedence over the media type charset.
-        val bytes = "é".toByteArray(Charsets.UTF_8)
-        val mediaType = MediaType.parse("text/plain; charset=ISO-8859-1")
-        val source = Io.provider.source(bytes)
-        val body = ResponseBody.create(source, mediaType, bytes.size.toLong())
-        assertEquals("é", body.string(Charsets.UTF_8))
     }
 }

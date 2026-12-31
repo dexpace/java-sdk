@@ -143,7 +143,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         val body = FileRequestBody(file)
-        assertSame(body, body.toReplayable())
+        assertSame(body, body.toReplayable(64L))
     }
 
     @Test

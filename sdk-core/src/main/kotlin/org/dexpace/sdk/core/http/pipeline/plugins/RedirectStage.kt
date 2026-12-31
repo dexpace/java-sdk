@@ -239,7 +239,7 @@ internal class RedirectStage(
         if (!TransportFailures.isBodyResendable(hopRequest)) {
             val message =
                 "Redirect requires a replayable body when method and body are preserved; " +
-                    "call Request.body.toReplayable() before send."
+                    "call Request.body.toReplayable(maxBytes) before send."
             throw NetworkException(message, java.net.ProtocolException(message), isRetryable = false)
         }
         val (headers, removed) = stripAuthorizationHeader(hopRequest.headers)

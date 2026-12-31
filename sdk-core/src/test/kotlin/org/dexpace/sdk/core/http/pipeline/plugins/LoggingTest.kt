@@ -1701,7 +1701,7 @@ class LoggingTest {
                     HttpPipeline.builder(
                         makeTransport(driver) { req, _ ->
                             val rawBody = assertNotNull(req.body)
-                            val bodyToWrite = if (callToReplayable) rawBody.toReplayable() else rawBody
+                            val bodyToWrite = if (callToReplayable) rawBody.toReplayable(64L) else rawBody
                             val buf = Io.provider.buffer()
                             bodyToWrite.writeTo(buf)
                             transportReceived.add(buf.snapshot())
@@ -2018,7 +2018,7 @@ class LoggingTest {
             val opts = RequestOptions.builder().operationName("listOrders").build()
             execute(driver, pipeline, req, opts).use { resp ->
                 assertEquals(200, resp.status.code)
-                assertEquals("done", resp.body?.string())
+                assertEquals("done", resp.body.string())
             }
             assertRetriedLoggingAndSpans(driver, fake, tracer)
         }

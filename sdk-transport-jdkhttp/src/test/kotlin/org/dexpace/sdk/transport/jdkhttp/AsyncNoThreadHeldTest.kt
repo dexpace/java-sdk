@@ -82,7 +82,7 @@ class AsyncNoThreadHeldTest {
                     releaseSecondHeaders.countDown()
                     future.get(FAILSAFE_WAIT_MS, TimeUnit.MILLISECONDS).use { response ->
                         assertEquals(200, response.status.code)
-                        assertEquals("ok", response.body?.source()?.readUtf8())
+                        assertEquals("ok", response.body.source().readUtf8())
                     }
                     assertEquals(0, manualScheduler.pendingCount)
                 }

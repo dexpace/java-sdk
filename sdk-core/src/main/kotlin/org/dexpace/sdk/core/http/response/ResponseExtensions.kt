@@ -11,6 +11,7 @@ package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.http.common.BodyTooLargeException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.asNullable
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
@@ -32,19 +33,24 @@ import java.util.concurrent.atomic.AtomicBoolean
  * body, and returns a copy whose body is an untracked, replayable in-memory [ResponseBody].
  *
  * Unlike [throwOnError]'s diagnostic buffer, this function NEVER silently truncates: if the body
- * contains more than [maxBytes] bytes, the original body is closed and an [IOException] is thrown.
- * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
- * `Content-Length`. Returns this response unchanged when it has no body.
+ * contains more than [maxBytes] bytes, the original body is closed and a [BodyTooLargeException]
+ * is thrown. Buffers grow incrementally with arriving bytes rather than pre-allocating to the
+ * declared `Content-Length`. For [ResponseBody.EMPTY], releases any abort handle and returns this
+ * response unchanged.
  *
  * @param maxBytes maximum permitted body size, in `0..(Int.MAX_VALUE - 8)`.
  * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
- * @throws IOException if reading fails, the body exceeds [maxBytes], or the source returns `0`
- *   bytes for a positive read request.
+ * @throws BodyTooLargeException if the body exceeds [maxBytes].
+ * @throws IOException if reading fails or the source returns `0` bytes for a positive read request.
  */
 @Throws(IOException::class)
 public fun Response.buffer(maxBytes: Long): Response {
     requireValidMaxBytes(maxBytes)
-    val original = body ?: return this
+    val original = body
+    if (original === ResponseBody.EMPTY) {
+        closeBody()
+        return this
+    }
     val mediaType: MediaType?
     val bytes: ByteArray
     try {
@@ -61,7 +67,7 @@ public fun Response.buffer(maxBytes: Long): Response {
             }
             total += n
             if (total > maxBytes) {
-                throw IOException("Response body exceeded maxBytes limit of $maxBytes")
+                throw BodyTooLargeException("Response body exceeded maxBytes limit of $maxBytes")
             }
         }
         bytes = buffer.readByteArray()
@@ -69,8 +75,7 @@ public fun Response.buffer(maxBytes: Long): Response {
         throw closeSuppressing(this, t)
     }
     closeBody()
-    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
-    return newBuilder().body(replayable).build()
+    return withBody(ReplayableBytesResponseBody(mediaType, bytes))
 }
 
 /**
@@ -80,8 +85,8 @@ public fun Response.buffer(maxBytes: Long): Response {
  *
  * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
  * `Content-Length`. If an error occurs while reading the prefix, the original response is closed
- * and the error propagates. If this response has no body, returns an empty preview with this
- * response.
+ * and the error propagates. If this response carries [ResponseBody.EMPTY], returns an empty
+ * preview with this response.
  *
  * @param maxBytes maximum number of prefix bytes to read ahead, in `0..(Int.MAX_VALUE - 8)`.
  * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
@@ -90,7 +95,10 @@ public fun Response.buffer(maxBytes: Long): Response {
 @Throws(IOException::class)
 public fun Response.peek(maxBytes: Long): PeekedResponse {
     requireValidMaxBytes(maxBytes)
-    val original = body ?: return PeekedResponse(this, ByteArray(0))
+    val original = body
+    if (original === ResponseBody.EMPTY) {
+        return PeekedResponse(this, ByteArray(0))
+    }
     val src: BufferedSource
     val prefix: ByteArray
     try {
@@ -114,13 +122,7 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
         throw closeSuppressing(this, t)
     }
     val peekedBody = PeekedResponseBody(original, src, prefix)
-    val peekedResponse = newBuilder().body(peekedBody).build()
-    val handle = this.abortHandle
-    if (handle != null) {
-        peekedResponse.abortHandle = handle
-        this.abortHandle = null
-    }
-    return PeekedResponse(peekedResponse, prefix)
+    return PeekedResponse(withBody(peekedBody), prefix)
 }
 
 private fun requireValidMaxBytes(maxBytes: Long) {
@@ -136,6 +138,8 @@ private class ReplayableBytesResponseBody(
     override fun mediaType(): MediaType? = type
 
     override fun contentLength(): Long = bytes.size.toLong()
+
+    override fun isReplayable(): Boolean = true
 
     override fun source(): BufferedSource = Io.provider.source(bytes)
 
@@ -267,8 +271,8 @@ private fun <T : Any> Response.decodeBody(
     serde: Serde,
     type: TypeRef<T>,
 ): T {
-    val src = body?.source()
-    if (src == null || src.isExhausted()) {
+    val src = body.source()
+    if (src.isExhausted()) {
         throw DeserializationException(
             "Cannot decode empty ${status.code} response from " +
                 "${request.method.name} ${UrlRedactor.origin(request.url)} into ${type.type.typeName}",

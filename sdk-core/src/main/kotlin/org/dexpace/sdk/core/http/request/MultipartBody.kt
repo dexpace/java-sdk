@@ -84,19 +84,16 @@ public class MultipartBody private constructor(
     override fun isReplayable(): Boolean = parts.all { it.body.isReplayable() }
 
     // toReplayable is inherited from RequestBody: it returns this when isReplayable() is true and
-    // otherwise drains writeTo once into a buffer — exactly the behaviour this body needs.
+    // otherwise drains writeTo once into a bounded in-memory copy.
 
     /**
      * Returns a [Builder] pre-filled with this body's [boundary] and [parts], so a modified copy
      * (for example one with an extra part appended) can be derived without rebuilding from scratch.
      */
-    public fun newBuilder(): Builder {
-        val builder = Builder().boundary(boundary)
-        for (part in parts) {
-            builder.addPart(part)
-        }
-        return builder
-    }
+    public fun newBuilder(): Builder =
+        parts.fold(
+            Builder().boundary(boundary),
+        ) { builder, part -> builder.addPart(part) }
 
     @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {

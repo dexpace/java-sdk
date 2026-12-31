@@ -207,7 +207,7 @@ public abstract class HttpTransportContract {
                 val text =
                     pipeline.sendThrough(view, getRequest("/trickle"), opts).use { response ->
                         assertEquals(200, response.status.code)
-                        response.body?.string()
+                        response.body.string()
                     }
                 assertEquals("abcdef", text, "body trickle after headers must read fully")
             }
@@ -737,7 +737,7 @@ public abstract class HttpTransportContract {
                 val response = completed.toCompletableFuture().get(5, TimeUnit.SECONDS)
                 response.use { r ->
                     assertEquals(200, r.status.code)
-                    assertEquals("late", r.body?.string())
+                    assertEquals("late", r.body.string())
                 }
                 assertNotNull(completionThread.get())
                 assertTrue(
@@ -997,7 +997,7 @@ public abstract class HttpTransportContract {
             factory().use { transport ->
                 transport.execute(getRequest("/start"), Call.NONE).use { response ->
                     assertEquals(302, response.status.code)
-                    assertEquals("moved", response.body?.string())
+                    assertEquals("moved", response.body.string())
                 }
             }
             assertEquals(before + 1, server.requestCount, "transport must not follow redirects natively")
@@ -1022,7 +1022,7 @@ public abstract class HttpTransportContract {
                 val pipeline = HttpPipeline.builder(view).build()
                 pipeline.sendThrough(view, getRequest("/v1/items?page=1")).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("reached", response.body?.string())
+                    assertEquals("reached", response.body.string())
                 }
 
                 val targets = List(4) { requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).target }
@@ -1051,7 +1051,7 @@ public abstract class HttpTransportContract {
                     server.enqueue(MockResponse.Builder().code(200).body("warm").build())
                     transport.execute(getRequest("/warm-$method"), Call.NONE).use { warm ->
                         assertEquals(200, warm.status.code)
-                        warm.body?.string()
+                        warm.body.string()
                     }
                     val before = server.requestCount
                     server.enqueue(
@@ -1120,7 +1120,7 @@ public abstract class HttpTransportContract {
                     releaseBody.countDown()
                     assertEquals(
                         "delivered-body",
-                        response.body?.string(),
+                        response.body.string(),
                         "obtrudeException after delivery must not abort body reads",
                     )
                 } finally {
@@ -1155,7 +1155,7 @@ public abstract class HttpTransportContract {
             managedTransportWithProxy(proxyOptions).use { transport ->
                 transport.execute(getRequest("/bypass"), Call.NONE).use { directResp ->
                     assertEquals(200, directResp.status.code)
-                    assertEquals("direct", directResp.body?.string())
+                    assertEquals("direct", directResp.body.string())
                 }
                 assertEquals(1, server.requestCount, "bypassed host must hit origin directly")
                 assertEquals(0, proxyServer.requestCount, "bypassed host must not hit proxy")
@@ -1167,7 +1167,7 @@ public abstract class HttpTransportContract {
                         .build()
                 transport.execute(proxiedReq, Call.NONE).use { proxiedResp ->
                     assertEquals(200, proxiedResp.status.code)
-                    assertEquals("proxied", proxiedResp.body?.string())
+                    assertEquals("proxied", proxiedResp.body.string())
                 }
                 assertEquals(1, proxyServer.requestCount, "non-bypassed host must route through proxy")
             }
@@ -1369,7 +1369,7 @@ public abstract class HttpTransportContract {
                         if (replayable) {
                             RequestBody.create(payload, mediaType)
                         } else {
-                            RequestBody.create(Io.provider.source(payload), mediaType, size.toLong())
+                            RequestBody.create(java.io.ByteArrayInputStream(payload), size.toLong(), mediaType)
                         }
                     server.enqueue(MockResponse.Builder().code(200).body("ok").build())
                     val req =
@@ -1622,7 +1622,7 @@ public abstract class HttpTransportContract {
                 transport.execute(getRequest("/read-stall"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
                     val startNanos = System.nanoTime()
-                    val failure = expectFailure { response.body?.string() }
+                    val failure = expectFailure { response.body.string() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertReadTimeoutFailure(unwrapWireCause<NetworkException>(failure))
                     assertTrue(
@@ -1655,7 +1655,7 @@ public abstract class HttpTransportContract {
             managedTransport(readTimeout = Duration.ZERO).use { transport ->
                 transport.execute(getRequest("/read-zero"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("quiet-ok", response.body?.string())
+                    assertEquals("quiet-ok", response.body.string())
                 }
             }
         } finally {
@@ -1684,7 +1684,7 @@ public abstract class HttpTransportContract {
             managedTransport(readTimeout = Duration.ofSeconds(1)).use { transport ->
                 transport.execute(getRequest("/read-bursts"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
-                    val source = requireNotNull(response.body?.source())
+                    val source = response.body.source()
                     val scratch = Io.provider.buffer()
                     val received = StringBuilder()
                     while (received.length < 30) {

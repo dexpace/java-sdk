@@ -1471,11 +1471,11 @@ private fun closeThrowingResponse(
     val delegate = textResponse(request, body)
     val throwingBody =
         object : ResponseBody() {
-            override fun mediaType(): MediaType? = delegate.body?.mediaType()
+            override fun mediaType(): MediaType? = delegate.body.mediaType()
 
-            override fun contentLength(): Long = delegate.body?.contentLength() ?: -1L
+            override fun contentLength(): Long = delegate.body.contentLength()
 
-            override fun source(): BufferedSource = checkNotNull(delegate.body).source()
+            override fun source(): BufferedSource = delegate.body.source()
 
             override fun close() {
                 throw IOException("close exploded on drain")
@@ -1493,11 +1493,11 @@ private fun countingResponse(
     val delegate = textResponse(request, body, extraHeaders)
     val countingBody =
         object : ResponseBody() {
-            override fun mediaType(): MediaType? = delegate.body?.mediaType()
+            override fun mediaType(): MediaType? = delegate.body.mediaType()
 
-            override fun contentLength(): Long = delegate.body?.contentLength() ?: -1L
+            override fun contentLength(): Long = delegate.body.contentLength()
 
-            override fun source(): BufferedSource = checkNotNull(delegate.body).source()
+            override fun source(): BufferedSource = delegate.body.source()
 
             override fun close() {
                 closeCounter.incrementAndGet()
