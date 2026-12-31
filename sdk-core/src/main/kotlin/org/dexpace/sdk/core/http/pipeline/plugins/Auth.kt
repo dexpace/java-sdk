@@ -8,9 +8,9 @@
 package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.SdkBuilder
-import org.dexpace.sdk.core.auth.AuthChallengeParser
 import org.dexpace.sdk.core.auth.Authenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.challenges
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
@@ -453,9 +453,7 @@ internal class AuthStage(
         }
     }
 
-    private fun firstChallengeScheme(response: Response): String? =
-        response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
-            .firstNotNullOfOrNull { AuthChallengeParser.parse(it).firstOrNull()?.scheme }
+    private fun firstChallengeScheme(response: Response): String? = response.challenges().firstOrNull()?.scheme
 
     private companion object {
         private const val HTTPS_SCHEME: String = "https"
