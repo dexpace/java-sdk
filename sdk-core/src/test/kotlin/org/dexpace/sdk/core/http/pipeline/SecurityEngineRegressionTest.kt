@@ -17,7 +17,6 @@ import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.CallStarted
@@ -86,7 +85,7 @@ import kotlin.test.assertTrue
  * non-blocking `asTransport()`, `sendDirectPassthrough` parity, async thread-interrupt hygiene,
  * `Suspensions` error/VME/boundary handling, `RetryStage` overflow safety, `FetchBoundSender`
  * cleanup, idle `Monitor` zero-frame detection, `Sender.sendAsync` MDC propagation, and
- * `Headers.forEachEntry`.
+ * `Headers.entries()`.
  */
 class SecurityEngineRegressionTest {
     private val directExecutor: Executor = Executor { it.run() }
@@ -914,15 +913,13 @@ class SecurityEngineRegressionTest {
         return status to seenInHandler.get()
     }
 
-    // ---- 10. Headers.forEachEntry ----
+    // ---- 10. Headers.entries() and isEmpty() ----
 
     @Test
-    fun `Headers forEachEntry matches entries order and isEmpty reflects header presence`() {
+    fun `Headers entries preserves order and isEmpty reflects header presence`() {
         val empty = Headers.builder().build()
         assertTrue(empty.isEmpty())
-        var visitedEmpty = 0
-        empty.forEachEntry { _, _ -> visitedEmpty += 1 }
-        assertEquals(0, visitedEmpty)
+        assertTrue(empty.entries().isEmpty())
 
         val populated =
             Headers.builder()
@@ -931,8 +928,9 @@ class SecurityEngineRegressionTest {
                 .set("X-Second", "c")
                 .build()
         assertFalse(populated.isEmpty())
-        val collected = LinkedHashMap<String, List<String>>()
-        populated.forEachEntry { name, values -> collected[name] = values }
-        assertEquals(populated.entries().associate { it.key to it.value }, collected)
+        assertEquals(
+            listOf("x-first" to listOf("a", "b"), "x-second" to listOf("c")),
+            populated.entries().map { it.key to it.value },
+        )
     }
 }

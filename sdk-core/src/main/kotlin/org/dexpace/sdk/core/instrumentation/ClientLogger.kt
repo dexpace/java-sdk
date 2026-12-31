@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.InternalDexpaceApi
+import org.dexpace.sdk.core.internal.immutableSet
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
@@ -102,9 +103,10 @@ public class ClientLogger private constructor(
          * Default MDC key allow-list: only `trace.id` and `span.id` are folded into
          * structured events. Prevents arbitrary application MDC from leaking into SDK events.
          * Pass `null` to [ClientLogger] for unfiltered fold (backwards-compat behaviour).
+         * Unmodifiable.
          */
         @JvmField
-        public val DEFAULT_MDC_KEYS: Set<String> = setOf("trace.id", "span.id")
+        public val DEFAULT_MDC_KEYS: Set<String> = immutableSet(listOf("trace.id", "span.id"))
     }
 
     /** Returns a [LoggingEvent] at [LogLevel.ERROR] (SLF4J `ERROR`); see the class KDoc for the disabled-level NOOP fast path. */

@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.internal.immutableList
+import org.dexpace.sdk.core.internal.immutableMap
+
 // Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
 
 /**
@@ -63,9 +66,8 @@ public class QueryParams private constructor(
     public fun get(name: String): String? = paramsMap[name]?.firstOrNull()
 
     /**
-     * Returns all values for the given parameter name in insertion order, or an empty list
-     * if the name is absent. The returned list is a point-in-time snapshot exposed through
-     * Kotlin's read-only [List] type.
+     * Returns an unmodifiable list of all values for the given parameter name in insertion order,
+     * or an empty list if the name is absent.
      */
     public fun values(name: String): List<String> = paramsMap[name].orEmpty()
 
@@ -75,25 +77,15 @@ public class QueryParams private constructor(
     public fun contains(name: String): Boolean = paramsMap.containsKey(name)
 
     /**
-     * Returns a defensive snapshot of all parameter names at the time of the call, in
-     * insertion order, exposed through Kotlin's read-only [Set] type.
+     * Returns an unmodifiable view of all parameter names in insertion order.
      */
-    public fun names(): Set<String> = LinkedHashSet(paramsMap.keys)
+    public fun names(): Set<String> = paramsMap.keys
 
     /**
-     * Returns a defensive snapshot of all parameter entries at the time of the call.
-     *
-     * The snapshot is isolated from this [QueryParams] instance: mutating the builder it
-     * came from cannot reach these entries. Each entry's value list and the entry set are
-     * exposed through Kotlin's read-only [List] / [Set] types.
+     * Returns an unmodifiable view of all parameter entries; both the entry set and each entry's
+     * value list refuse mutation.
      */
-    public fun entries(): Set<Map.Entry<String, List<String>>> {
-        val snapshot = LinkedHashMap<String, List<String>>(paramsMap.size)
-        paramsMap.forEach { (key, value) ->
-            snapshot[key] = value
-        }
-        return snapshot.entries
-    }
+    public fun entries(): Set<Map.Entry<String, List<String>>> = paramsMap.entries
 
     /**
      * Returns `true` if no parameters are present.
@@ -230,7 +222,7 @@ public class QueryParams private constructor(
         /** Builds an immutable [QueryParams] from the builder's current state. */
         public fun build(): QueryParams {
             // Deep, defensive copy so later builder mutations cannot reach into the built
-            // instance; the per-name value lists are isolated copies.
+            // instance; the per-name value lists and enclosing map are unmodifiable.
             //
             // A name whose value list is empty (e.g. `add(name, emptyList())`) contributes
             // nothing to encode(), so it is dropped here: keeping it would leave a phantom
@@ -240,10 +232,10 @@ public class QueryParams private constructor(
             val snapshot = LinkedHashMap<String, List<String>>(paramsMap.size)
             paramsMap.forEach { (key, values) ->
                 if (values.isNotEmpty()) {
-                    snapshot[key] = ArrayList(values)
+                    snapshot[key] = immutableList(values)
                 }
             }
-            return QueryParams(snapshot)
+            return if (snapshot.isEmpty()) EMPTY else QueryParams(immutableMap(snapshot))
         }
     }
 

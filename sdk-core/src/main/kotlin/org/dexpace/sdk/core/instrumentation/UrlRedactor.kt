@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.internal.UrlSyntax
+import org.dexpace.sdk.core.internal.immutableSet
 import java.net.URL
 
 /**
@@ -42,10 +43,10 @@ public object UrlRedactor {
     /**
      * Default allow-list: just `api-version`, the canonical safe-to-log REST query param.
      * This allow-list also governs fragment redaction — `key=value` tokens in the fragment
-     * are redacted under the same rules as query parameters.
+     * are redacted under the same rules as query parameters. Unmodifiable.
      */
     @JvmField
-    public val DEFAULT_ALLOWED: Set<String> = setOf("api-version")
+    public val DEFAULT_ALLOWED: Set<String> = immutableSet(listOf("api-version"))
 
     private const val REDACTED = "***"
 

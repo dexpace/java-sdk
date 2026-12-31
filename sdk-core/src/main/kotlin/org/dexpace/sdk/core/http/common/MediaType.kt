@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.internal.immutableMap
 import java.nio.charset.Charset
 import java.util.Locale
 
@@ -112,40 +113,10 @@ public data class MediaType private constructor(
     override fun toString(): String {
         val formattedParams =
             parameters.entries.joinToString(separator = ";") { (key, value) ->
-                "$key=${formatParameterValue(value)}"
+                "$key=${HttpSyntax.tokenOrQuoted(value)}"
             }
         return if (formattedParams.isEmpty()) essence else "$essence;$formattedParams"
     }
-
-    /**
-     * Renders a parameter [value] for the wire form. Bare when it is a non-empty RFC 7230
-     * token; otherwise a quoted-string with `\` and `"` escaped as quoted-pairs.
-     */
-    private fun formatParameterValue(value: String): String {
-        if (value.isNotEmpty() && value.all(::isTokenChar)) {
-            return value
-        }
-        return buildString(value.length + 2) {
-            append('"')
-            value.forEach { ch ->
-                if (ch == '\\' || ch == '"') {
-                    append('\\')
-                }
-                append(ch)
-            }
-            append('"')
-        }
-    }
-
-    /**
-     * True if [ch] is an RFC 7230 §3.2.6 `tchar` — a character permitted in a bare `token`:
-     * an ASCII letter, an ASCII digit, or one of the [TOKEN_SPECIALS] punctuation characters.
-     */
-    private fun isTokenChar(ch: Char): Boolean =
-        ch in 'a'..'z' ||
-            ch in 'A'..'Z' ||
-            ch in '0'..'9' ||
-            ch in TOKEN_SPECIALS
 
     /**
      * True if [ch] is disallowed inside a header value, delegating to the shared outbound
@@ -188,9 +159,6 @@ public data class MediaType private constructor(
 
         // -------------------------------------------------------------------------------
 
-        /** RFC 7230 §3.2.6 `tchar` punctuation (the non-alphanumeric members of the token set). */
-        private const val TOKEN_SPECIALS: String = "!#$%&'*+-.^_`|~"
-
         /**
          * Constructs a [MediaType] from explicit parts. All inputs are lower-cased and
          * validated: [type] and [subtype] must be non-blank, and a wildcard [type] is only
@@ -214,7 +182,7 @@ public data class MediaType private constructor(
             return MediaType(
                 type = type.lowercase(Locale.US),
                 subtype = subtype.lowercase(Locale.US),
-                parameters = parameters.mapKeys { it.key.lowercase(Locale.US) },
+                parameters = immutableMap(parameters.mapKeys { it.key.lowercase(Locale.US) }),
             )
         }
 
@@ -231,7 +199,7 @@ public data class MediaType private constructor(
             // Split into MIME type and optional parameters. The split must respect
             // quoted-strings: a parameter value such as `boundary="a;b"` carries a `;`
             // that is NOT a parameter separator, so a naive `split(";")` would corrupt it.
-            val segments = splitRespectingQuotes(mediaType, ';').map(String::trim)
+            val segments = HttpSyntax.split(mediaType, ';').map(String::trim)
             val mimeString = segments.first()
             val parameterSegments = segments.drop(1)
 
@@ -263,77 +231,14 @@ public data class MediaType private constructor(
                         require(key.isNotEmpty() && rawValue.isNotEmpty()) {
                             "Invalid parameter format: $parameter"
                         }
-                        // RFC 7230 §3.2.6: strip surrounding double-quotes and unescape
+                        // RFC 9110 §5.6.4: strip surrounding double-quotes and unescape
                         // quoted-pair sequences (`\"` → `"`, `\\` → `\`).
                         // Keys are lower-cased for case-insensitive lookup; values are preserved
                         // because boundaries, base64 tokens, etc. are case-sensitive.
-                        key.lowercase(Locale.US) to unescapeQuotedValue(rawValue)
+                        key.lowercase(Locale.US) to HttpSyntax.unquote(rawValue)
                     }
 
-            return MediaType(type, subtype, parametersMap)
-        }
-
-        /**
-         * Splits [input] on [delimiter], ignoring any delimiter that appears inside a
-         * double-quoted string. A backslash escapes the next character while inside quotes,
-         * so an escaped quote does not end the quoted-string. This is the inverse of the
-         * quoting [formatParameterValue] applies, so `parse(toString(x)) == x` holds for
-         * values that contain the delimiter (e.g. a multipart `boundary`).
-         */
-        private fun splitRespectingQuotes(
-            input: String,
-            delimiter: Char,
-        ): List<String> {
-            val result = ArrayList<String>()
-            val current = StringBuilder()
-            var inQuotes = false
-            var i = 0
-            while (i < input.length) {
-                val ch = input[i]
-                when {
-                    inQuotes && ch == '\\' && i + 1 < input.length -> {
-                        current.append(ch).append(input[i + 1])
-                        i += 2
-                        continue
-                    }
-                    ch == '"' -> {
-                        inQuotes = !inQuotes
-                        current.append(ch)
-                    }
-                    ch == delimiter && !inQuotes -> {
-                        result.add(current.toString())
-                        current.setLength(0)
-                    }
-                    else -> current.append(ch)
-                }
-                i++
-            }
-            result.add(current.toString())
-            return result
-        }
-
-        /**
-         * Strips the surrounding double-quotes from a parameter [rawValue] and unescapes its
-         * quoted-pair sequences (`\"` → `"`, `\\` → `\`), per RFC 7230 §3.2.6. A value that is
-         * not a `quoted-string` is returned unchanged. Inverse of [formatParameterValue].
-         */
-        private fun unescapeQuotedValue(rawValue: String): String {
-            if (!(rawValue.startsWith("\"") && rawValue.endsWith("\"") && rawValue.length >= 2)) {
-                return rawValue
-            }
-            val inner = rawValue.substring(1, rawValue.length - 1)
-            return buildString(inner.length) {
-                var i = 0
-                while (i < inner.length) {
-                    if (inner[i] == '\\' && i + 1 < inner.length) {
-                        append(inner[i + 1])
-                        i += 2
-                    } else {
-                        append(inner[i])
-                        i++
-                    }
-                }
-            }
+            return MediaType(type, subtype, immutableMap(parametersMap))
         }
     }
 }

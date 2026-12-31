@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.PercentEncoding.decodeComponent
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.checkRequired
+import org.dexpace.sdk.core.internal.immutableList
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -20,7 +21,6 @@ import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.net.URISyntaxException
-import java.util.Collections
 import java.util.regex.Pattern
 
 /**
@@ -98,12 +98,7 @@ public class ProxyOptions private constructor(
     public val isBypassAllHosts: Boolean,
 ) {
     /** Unmodifiable copy of the configured non-proxy host glob patterns. */
-    public val nonProxyHosts: List<String> =
-        if (nonProxyHosts.isEmpty()) {
-            emptyList()
-        } else {
-            Collections.unmodifiableList(ArrayList(nonProxyHosts))
-        }
+    public val nonProxyHosts: List<String> = immutableList(nonProxyHosts)
 
     // Pre-compiled at construction so per-request matches don't re-compile.
     private val nonProxyPatterns: List<Pattern> = this.nonProxyHosts.map { compileGlob(it) }

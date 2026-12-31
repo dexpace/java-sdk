@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import org.dexpace.sdk.core.internal.immutableList
 import java.time.Duration
 import java.util.Objects
 
@@ -33,10 +34,10 @@ import java.util.Objects
  *   SSE §9.2.6, an `id:` field whose value contains a U+0000 NULL byte is ignored entirely,
  *   so it never appears here and never updates the last event ID.
  * @property type Last `event:` field seen in this event block, or `null` if absent.
- * @property data All `data:` field values seen in this event block, in order. This is a
- *   defensive copy taken at construction: the caller's list (and any later mutation of it)
- *   cannot reach inside the event. It is exposed through Kotlin's read-only [List] type and
- *   participates in value semantics like any other property.
+ * @property data All `data:` field values seen in this event block, in order. This is an
+ *   unmodifiable defensive copy taken at construction: the caller's list (and any later
+ *   mutation of it) cannot reach inside the event, and mutating the returned list throws
+ *   [UnsupportedOperationException]. Participates in value semantics like any other property.
  * @property comment Most recent comment line, or `null` if none was seen.
  * @property retry Reconnect interval advised by the server, or `null` if not advised.
  */
@@ -49,7 +50,7 @@ public class ServerSentEvent
         public val comment: String? = null,
         public val retry: Duration? = null,
     ) {
-        public val data: List<String> = ArrayList(data)
+        public val data: List<String> = immutableList(data)
 
         /**
          * True if this event has no meaningful payload. Useful when filtering out

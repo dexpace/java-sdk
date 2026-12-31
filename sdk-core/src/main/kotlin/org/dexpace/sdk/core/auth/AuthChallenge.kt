@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.internal.immutableMap
 import java.util.Objects
 
 /**
@@ -22,12 +23,14 @@ import java.util.Objects
  * are recorded under the synthetic key `"token68"`.
  *
  * @property scheme the auth scheme, normalised to lower case.
- * @property parameters auth-param map; keys are lower-cased, values are stored verbatim.
+ * @property parameters unmodifiable auth-param map; keys are lower-cased, values are stored verbatim.
  */
 public class AuthChallenge(
     public val scheme: String,
-    public val parameters: Map<String, String>,
+    parameters: Map<String, String>,
 ) {
+    public val parameters: Map<String, String> = immutableMap(parameters)
+
     /** Value equality on [scheme] and [parameters]. */
     override fun equals(other: Any?): Boolean =
         this === other || (other is AuthChallenge && scheme == other.scheme && parameters == other.parameters)

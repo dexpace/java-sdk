@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.internal.immutableList
+import org.dexpace.sdk.core.internal.immutableMapValues
 import java.util.Locale
 
 // Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
@@ -50,7 +52,7 @@ public data class Headers private constructor(
      * Returns all header values for the given name.
      *
      * @param name the header name (case-insensitive)
-     * @return a read-only list of header values, or an empty list if none
+     * @return an unmodifiable list of header values, or an empty list if none
      */
     public fun values(name: String): List<String> = headersMap[sanitizeName(name)].orEmpty()
 
@@ -70,33 +72,18 @@ public data class Headers private constructor(
     public fun contains(name: HttpHeaderName): Boolean = headersMap.containsKey(name.canonicalName)
 
     /**
-     * Returns a snapshot of all header names.
-     *
-     * A defensive copy (`Set<String>`) exposed through Kotlin's read-only [Set] type, so
-     * callers cannot observe later mutations to this [Headers] instance through it.
+     * Returns an unmodifiable view of all header names in insertion order.
      */
-    public fun names(): Set<String> = headersMap.keys.toSet()
+    public fun names(): Set<String> = headersMap.keys
 
     /**
-     * Returns a snapshot of all header entries.
-     *
-     * Each entry is copied into a fresh map so that callers cannot observe later mutations
-     * to this [Headers] instance through the returned set. The set and its per-name value
-     * lists are exposed through Kotlin's read-only [Set] / [List] types.
+     * Returns an unmodifiable view of all header entries in insertion order; both the entry set
+     * and each entry's value list refuse mutation.
      */
-    public fun entries(): Set<Map.Entry<String, List<String>>> {
-        val snapshot = LinkedHashMap<String, List<String>>(headersMap.size)
-        headersMap.forEach { (key, value) ->
-            snapshot[key] = value
-        }
-        return snapshot.entries
-    }
+    public fun entries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
 
     @JvmSynthetic
     internal fun isEmpty(): Boolean = headersMap.isEmpty()
-
-    @JvmSynthetic
-    internal fun rawEntries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
 
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
@@ -285,14 +272,10 @@ public data class Headers private constructor(
 
         /** Builds an immutable [Headers] instance. */
         public fun build(): Headers {
-            // Deep, defensive copy: snapshot each value list into its own fresh copy so
-            // that later builder mutations cannot reach into the built instance. The
-            // copies are exposed through Kotlin's read-only List type.
-            val snapshot = LinkedHashMap<String, List<String>>(headersMap.size)
-            headersMap.forEach { (key, values) ->
-                snapshot[key] = ArrayList(values)
-            }
-            return Headers(snapshot)
+            if (headersMap.isEmpty()) return EMPTY
+            // Deep, defensive copy: each value list and the enclosing map are unmodifiable so
+            // later builder mutations or downcast caller mutations cannot reach the built instance.
+            return Headers(immutableMapValues(headersMap, ::immutableList))
         }
     }
 
@@ -321,20 +304,5 @@ public data class Headers private constructor(
          * does for raw input) would be redundant. `Locale.US` per [sanitizeName]'s rationale.
          */
         private fun canonicalKey(validatedName: String): String = validatedName.lowercase(Locale.US)
-    }
-}
-
-/**
- * Iterates the internal header map directly without allocating a defensive [LinkedHashMap]
- * snapshot. Keys are canonical lower-case header names.
- *
- * Kept top-level (outside [Headers]) because `sdk-core.pro` retains all members of [Headers]
- * (`-keep class ...Headers { *; }`); an uncalled `inline` member on a kept class keeps its
- * unshrunk body referencing `kotlin.jvm.functions.Function2` after R8 renames `Function2`.
- */
-@JvmSynthetic
-internal inline fun Headers.forEachEntry(action: (name: String, values: List<String>) -> Unit) {
-    for ((name, values) in rawEntries()) {
-        action(name, values)
     }
 }

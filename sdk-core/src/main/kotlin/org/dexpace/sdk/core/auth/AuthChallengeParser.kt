@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.internal.immutableList
 import java.util.Locale
 
 /**
@@ -32,7 +33,7 @@ public object AuthChallengeParser {
     private const val PARAM_MAP_INITIAL_CAP = 4
 
     /**
-     * Parses [header] and returns the list of challenges it contains. Returns an
+     * Parses [header] and returns an unmodifiable list of challenges it contains. Returns an
      * empty list for blank input or input that contains no recognisable scheme.
      *
      * Both scheme and parameter names are normalised to lower case (US locale);
@@ -49,7 +50,7 @@ public object AuthChallengeParser {
             // A malformed challenge yields null after parseChallenge recovered past it; skip it.
             parseChallenge(cursor)?.let(out::add)
         }
-        return out
+        return immutableList(out)
     }
 
     /**

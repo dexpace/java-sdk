@@ -15,7 +15,6 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.SlotStage
@@ -525,7 +524,7 @@ private fun appendRedactedHeaders(
     val allowedHeaders = plugin.allowedHeaderLowerNames
     val allowedQuery = plugin.allowedQueryParameterLowerNames
     val secretQuery = ctx.secretQueryParams
-    headers.forEachEntry { nameLower, values ->
+    for ((nameLower, values) in headers.entries()) {
         val allowed = nameLower in allowedHeaders && !ctx.call.isSecretHeader(nameLower)
         when {
             !allowed -> {

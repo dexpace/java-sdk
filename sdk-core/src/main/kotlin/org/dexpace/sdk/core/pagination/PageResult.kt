@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.immutableList
 
 /**
  * Output of [PaginationStrategy.parse]: the items on a page plus the request that fetches
@@ -18,10 +19,12 @@ import org.dexpace.sdk.core.http.request.Request
  * end-of-stream signal.
  *
  * @param T Element type carried in [items].
- * @property items Items on the page, in server order. Never `null`; may be empty.
+ * @property items Unmodifiable items on the page, in server order. Never `null`; may be empty.
  * @property nextRequest Request to execute for the following page, or `null` at end of stream.
  */
 public class PageResult<T>(
-    public val items: List<T>,
+    items: List<T>,
     public val nextRequest: Request?,
-)
+) {
+    public val items: List<T> = immutableList(items)
+}

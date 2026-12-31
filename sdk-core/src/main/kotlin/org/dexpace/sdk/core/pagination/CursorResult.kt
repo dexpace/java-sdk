@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.immutableList
 import java.util.Objects
 
 /**
@@ -23,21 +24,20 @@ import java.util.Objects
  *
  * ## Thread-safety
  *
- * The [items] list passed at construction is stored by reference, so a caller that retains a
- * mutable list can mutate it afterwards and the change will be visible through this result.
- * The bundled extractor path always builds a fresh list per page, so values produced by the
- * SDK are effectively immutable; hand-built results that share a mutable list should copy it
- * (`items.toList()`) before constructing.
+ * [items] is stored as an unmodifiable defensive copy, so mutating the caller's list after
+ * construction or downcasting [items] cannot alter this result.
  *
  * @param T Element type carried in [items].
- * @property items Items on the page, in server-defined order. Never `null`; may be empty.
+ * @property items Unmodifiable items on the page, in server-defined order. Never `null`; may be empty.
  * @property nextCursor Opaque cursor to send on the next request, or `null` (or empty) when
  *   the response signals end-of-stream.
  */
 public class CursorResult<out T>(
-    public val items: List<T>,
+    items: List<T>,
     public val nextCursor: String?,
 ) {
+    public val items: List<T> = immutableList(items)
+
     /** Value equality on [items] and [nextCursor]. */
     override fun equals(other: Any?): Boolean =
         this === other || (other is CursorResult<*> && items == other.items && nextCursor == other.nextCursor)

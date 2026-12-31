@@ -11,7 +11,6 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.http.common.Headers
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
@@ -59,7 +58,7 @@ internal object EventRedactor {
         val allowedQueryParameterNames = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
         val secretQueryParamNames = call.effectiveSecretQueryParamNames()
         val builder = Headers.builder()
-        headers.forEachEntry { name, values ->
+        for ((name, values) in headers.entries()) {
             appendRedactedHeader(
                 builder = builder,
                 name = name,

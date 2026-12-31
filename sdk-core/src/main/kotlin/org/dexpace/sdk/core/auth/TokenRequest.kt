@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
-import java.util.Collections
+import org.dexpace.sdk.core.internal.immutableList
 import java.util.Objects
 
 /**
@@ -42,13 +42,6 @@ public class TokenRequest private constructor(
          * Creates a [TokenRequest] holding an unmodifiable defensive copy of [scopes].
          */
         @JvmStatic
-        public fun of(scopes: List<String>): TokenRequest =
-            TokenRequest(
-                if (scopes.isEmpty()) {
-                    emptyList()
-                } else {
-                    Collections.unmodifiableList(ArrayList(scopes))
-                },
-            )
+        public fun of(scopes: List<String>): TokenRequest = TokenRequest(immutableList(scopes))
     }
 }

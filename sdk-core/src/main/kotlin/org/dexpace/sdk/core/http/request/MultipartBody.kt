@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.internal.immutableList
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.serde.Serde
 import java.io.IOException
@@ -54,8 +55,8 @@ public class MultipartBody private constructor(
     public val boundary: String,
     parts: List<Part>,
 ) : RequestBody() {
-    /** A defensive copy of the parts in send order, exposed as a read-only List. */
-    public val parts: List<Part> = ArrayList(parts)
+    /** An unmodifiable copy of the parts in send order. */
+    public val parts: List<Part> = immutableList(parts)
 
     private val contentType: MediaType =
         MediaType.of("multipart", "form-data", mapOf("boundary" to boundary))

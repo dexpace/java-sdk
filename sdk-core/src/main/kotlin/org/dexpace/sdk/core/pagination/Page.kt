@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.immutableList
 import java.io.Closeable
 import java.io.IOException
 
@@ -48,7 +49,7 @@ import java.io.IOException
  * @param T Element type carried in [items].
  * @property response Live transport response backing this page; its body/connection is valid
  *   only until [close].
- * @property items Items on the page, fully materialized; survive [close]. Never `null`; may be empty.
+ * @property items Unmodifiable items on the page, fully materialized; survive [close]. Never `null`; may be empty.
  * @property continuationToken Opaque cursor for the next page, or `null`.
  * @property nextLink HATEOAS `rel="next"` link, or `null`.
  * @property previousLink HATEOAS `rel="prev"` link, or `null`.
@@ -59,13 +60,15 @@ public class Page<T>
     @JvmOverloads
     constructor(
         public val response: Response,
-        public val items: List<T>,
+        items: List<T>,
         public val continuationToken: String? = null,
         public val nextLink: String? = null,
         public val previousLink: String? = null,
         public val firstLink: String? = null,
         public val lastLink: String? = null,
     ) : Closeable {
+        public val items: List<T> = immutableList(items)
+
         /** HTTP status code, derived from [response]; survives [close]. */
         public val statusCode: Int get() = response.status.code
 
