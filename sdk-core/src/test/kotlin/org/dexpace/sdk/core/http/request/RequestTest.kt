@@ -439,4 +439,34 @@ class RequestTest {
         assertTrue(relativeUri.message.orEmpty().startsWith("Invalid URL: "), relativeUri.message)
         assertFalse(relativeUri.stackTraceToString().contains("s3cret"), relativeUri.stackTraceToString())
     }
+
+    @Test
+    fun `Request Builder headers rejects inbound non-ASCII values and accepts them once removed`() {
+        val inbound =
+            Headers.builder()
+                .add("X-Ascii", "ok")
+                .addInbound("X-Obs", "caf\u00E9")
+                .build()
+
+        // Response keeps inbound obs-text untouched.
+        val response =
+            org.dexpace.sdk.core.http.response.Response.builder()
+                .request(Request.get("https://api.example/x"))
+                .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                .status(org.dexpace.sdk.core.http.response.Status.OK)
+                .headers(inbound)
+                .build()
+        assertEquals("caf\u00E9", response.headers.get("X-Obs"))
+
+        // Request.Builder.headers re-validates by the outbound rule and does not corrupt prior headers on failure.
+        val reqBuilder = Request.builder().get().url("https://api.example/x").setHeader("X-Keep", "1")
+        assertFailsWith<IllegalArgumentException> { reqBuilder.headers(inbound) }
+        assertEquals("1", reqBuilder.build().headers.get("X-Keep"))
+
+        // Removing the offending non-ASCII header lets the remaining headers pass.
+        val cleaned = inbound.newBuilder().remove("X-Obs").build()
+        val request = Request.builder().get().url("https://api.example/x").headers(cleaned).build()
+        assertEquals("ok", request.headers.get("X-Ascii"))
+        assertNull(request.headers.get("X-Obs"))
+    }
 }

@@ -335,6 +335,19 @@ class HeadersTest {
     }
 
     @Test
+    fun `addInbound rejects names with surrounding whitespace while add keeps trimming`() {
+        val nbsp = '\u00A0'
+        for (badName in listOf("", " ", " X-Foo", "X-Foo ", "\tX-Foo", "X-Foo\t", "X-Foo\n", "${nbsp}X-Foo")) {
+            assertFailsWith<IllegalArgumentException>("addInbound must reject [$badName]") {
+                Headers.builder().addInbound(badName, "v")
+            }
+        }
+        // Outbound add keeps trimming surrounding whitespace.
+        val trimmed = Headers.builder().add(" X-Foo ", "v").build()
+        assertEquals("v", trimmed.get("X-Foo"))
+    }
+
+    @Test
     fun `set with null still removes even though value validation is in place`() {
         // Removal must not run value validation — null is the documented removal signal.
         val headers =

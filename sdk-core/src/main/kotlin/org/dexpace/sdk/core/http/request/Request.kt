@@ -281,9 +281,17 @@ public class Request private constructor(
                 headersBuilder.set(name, values)
             }
 
-        /** Sets a complete Headers instance, replacing all other headers. */
+        /**
+         * Sets a complete [Headers] instance, replacing all other headers.
+         *
+         * Re-checks every header value against the strict outbound ASCII rule so inbound obs-text
+         * values added via [Headers.Builder.addInbound] cannot be placed on a request.
+         *
+         * @throws IllegalArgumentException if any header value violates the outbound header grammar.
+         */
         public fun headers(headers: Headers): Builder =
             apply {
+                headers.requireOutboundValues()
                 headersBuilder = headers.newBuilder()
             }
 

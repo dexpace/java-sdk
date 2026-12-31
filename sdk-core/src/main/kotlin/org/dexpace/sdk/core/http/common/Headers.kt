@@ -89,6 +89,17 @@ public class Headers private constructor(
     @JvmSynthetic
     internal fun isEmpty(): Boolean = headersMap.isEmpty()
 
+    /**
+     * Re-validates every header value against the strict outbound ASCII grammar so inbound
+     * `obs-text` values cannot be smuggled onto an outgoing [org.dexpace.sdk.core.http.request.Request].
+     */
+    @JvmSynthetic
+    internal fun requireOutboundValues() {
+        headersMap.forEach { (name, values) ->
+            requireValidHeaderValues(name, values)
+        }
+    }
+
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
 
@@ -150,29 +161,28 @@ public class Headers private constructor(
          * Adds an inbound (already-received) header, permitting non-ASCII (obs-text) bytes in
          * [value] that the strict outbound [add] grammar rejects.
          *
-         * A transport uses this when copying a *response*'s headers into the model. RFC 7230 allows
-         * obs-text (`0x80`+) in a field-value — a server legitimately puts Latin-1 bytes in values
+         * A transport uses this when copying a *response*'s headers into the model. RFC 9110 allows
+         * obs-text (`0x80`+) in a field-value — a server legitimately puts non-ASCII bytes in values
          * such as a `Content-Disposition` filename — and both reference transports surface such
          * values on read, so validating them with the outbound grammar would silently drop
-         * legitimate response headers. The name is still validated strictly (control and non-ASCII
-         * bytes rejected); in the value, only the ASCII restriction is relaxed — control characters
-         * are still rejected. Like OkHttp's `addUnsafeNonAscii` this relaxes the value's ASCII
-         * restriction; unlike it (whose `addLenient` validates nothing on the value), the
-         * control-character guard is kept here as defence-in-depth.
+         * legitimate response headers. The name is validated strictly without trimming (RFC 9110
+         * §5.1 forbids surrounding whitespace on a wire field-name, and control/non-ASCII bytes are
+         * rejected); in the value, only the ASCII restriction is relaxed — control characters are
+         * still rejected.
          *
-         * @param name the header name
+         * @param name the header name (must not be empty or have surrounding whitespace)
          * @param value the header value, which may contain non-ASCII bytes
-         * @throws IllegalArgumentException if [name] is blank or contains a control/non-ASCII byte,
-         *   or [value] contains a prohibited control character
+         * @throws IllegalArgumentException if [name] is empty, has surrounding whitespace, or
+         *   contains a control/non-ASCII byte, or if [value] contains a prohibited control character
          */
         public fun addInbound(
             name: String,
             value: String,
         ): Builder =
             apply {
-                val trimmedName = requireValidHeaderName(name)
-                requireValidInboundHeaderValue(trimmedName, value)
-                headersMap.computeIfAbsent(canonicalKey(trimmedName)) { mutableListOf() }.add(value)
+                val validatedName = requireValidInboundHeaderName(name)
+                requireValidInboundHeaderValue(validatedName, value)
+                headersMap.computeIfAbsent(canonicalKey(validatedName)) { mutableListOf() }.add(value)
             }
 
         /**
