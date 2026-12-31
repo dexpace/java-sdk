@@ -192,7 +192,9 @@ public abstract class TypeRef<T> {
         private fun containsTypeVariable(type: Type): Boolean =
             when (type) {
                 is TypeVariable<*> -> true
-                is ParameterizedType -> type.actualTypeArguments.any(::containsTypeVariable)
+                is ParameterizedType ->
+                    type.actualTypeArguments.any(::containsTypeVariable) ||
+                        type.ownerType?.let(::containsTypeVariable) == true
                 is GenericArrayType -> containsTypeVariable(type.genericComponentType)
                 is WildcardType ->
                     type.upperBounds.any(::containsTypeVariable) ||

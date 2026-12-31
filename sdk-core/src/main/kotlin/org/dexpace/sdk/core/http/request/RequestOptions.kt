@@ -16,12 +16,12 @@ import java.util.Collections
 import java.util.Objects
 
 /**
- * Per-call operational overrides threaded alongside a [Request] through the pipeline and into the
- * transport.
+ * Operational call options that control pipeline behavior without altering the wire request.
  *
- * A [Request] models only what goes on the wire (method, URL, headers, body). Operational knobs —
- * whole-call and per-attempt deadlines, retry budget, security requirement, operation name, and
- * typed plugin attributes — are not part of the wire form, so they live here instead.
+ * A [Request]'s wire fields are its method, URL, headers, and body; operational knobs — whole-call
+ * and per-attempt deadlines, retry budget, security requirement, operation name, and typed plugin
+ * attributes — live in [RequestOptions] and may be configured as pipeline defaults, carried on
+ * [Request.options], or passed per call.
  *
  * Every field is nullable or empty by default and means "**use the pipeline default**":
  *  - [timeout] — deadline for the whole call until the final response's headers arrive, across

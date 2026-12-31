@@ -159,6 +159,25 @@ class JacksonSerdeTest {
         }
     }
 
+    @Test
+    fun `malformed UCS-4 BOM yields DeserializationException while stream CharConversionException propagates`() {
+        val serde = JacksonSerde.withDefaults()
+        val type = TypeRef.of(Inner::class.java)
+        val ucs4 = byteArrayOf(0xFE.toByte(), 0xFF.toByte(), 0x00, 0x00)
+
+        val streamEx = assertFailsWith<DeserializationException> { serde.decode(ByteArrayInputStream(ucs4), type) }
+        assertTrue(streamEx.cause is java.io.CharConversionException, "expected CharConversionException: $streamEx")
+        val bytesEx = assertFailsWith<DeserializationException> { serde.decode(ucs4, type) }
+        assertTrue(bytesEx.cause is java.io.CharConversionException, "expected CharConversionException: $bytesEx")
+
+        val streamCharErr = java.io.CharConversionException("underlying stream encoding fault")
+        val thrown =
+            assertFailsWith<java.io.CharConversionException> {
+                serde.decode(FailingInputStream(streamCharErr), type)
+            }
+        assertSame(streamCharErr, thrown)
+    }
+
     private class FailingInputStream(private val failure: IOException) : InputStream() {
         override fun read(): Int = throw failure
     }

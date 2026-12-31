@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerializationException
 import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.serde.jackson.internal.specializeType
+import java.io.CharConversionException
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -62,8 +63,8 @@ public class JacksonSerde private constructor(
         // INDENT_OUTPUT are initialised, while disabling AUTO_CLOSE_TARGET per call so the caller
         // retains stream ownership and the shared mapper is never mutated.
         try {
-            mapper.createGenerator(target).disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET).use { gen ->
-                translateSerializationExceptions {
+            translateSerializationExceptions {
+                mapper.createGenerator(target).disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET).use { gen ->
                     val provider = mapper.serializerProviderInstance as DefaultSerializerProvider
                     provider.serializeValue(gen, value, rootType)
                 }
@@ -208,6 +209,8 @@ private inline fun <T> translateDeserializationExceptions(block: () -> T): T =
  *
  * An [IOException] that [input] itself threw is rethrown unwrapped (`SERDE-12`). Jackson lets most of them through but
  * wraps one raised while it reads an element of a collection, a map or an array in a [JsonProcessingException].
+ * Conversely, a [CharConversionException] synthesized by Jackson's encoding detector (such as malformed UCS-4 byte
+ * order marks) when [input] itself did not fail is translated into a [DeserializationException].
  */
 private inline fun <T : Any> ObjectMapper.decodeStream(
     input: InputStream,
@@ -215,12 +218,16 @@ private inline fun <T : Any> ObjectMapper.decodeStream(
     read: (JsonParser) -> T?,
 ): T {
     val source = FailureRecordingInputStream(input)
-    return createParser(source).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE).use { parser ->
-        try {
-            requireNonNull(translateDeserializationExceptions { read(parser) }, typeName)
-        } catch (e: DeserializationException) {
-            throw source.failure ?: e
+    return try {
+        translateDeserializationExceptions {
+            createParser(source).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE).use { parser ->
+                requireNonNull(read(parser), typeName)
+            }
         }
+    } catch (e: DeserializationException) {
+        throw source.failure ?: e
+    } catch (e: CharConversionException) {
+        throw source.failure ?: DeserializationException(e.message, e)
     }
 }
 

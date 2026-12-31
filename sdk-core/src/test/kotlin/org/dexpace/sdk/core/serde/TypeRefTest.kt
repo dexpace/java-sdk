@@ -36,8 +36,16 @@ class TypeRefTest {
     // Intermediate non-generic subclass: also rejected because superclass !== TypeRef::class.java.
     private open class UserRef : TypeRef<User>()
 
+    // Generic outer class with generic inner class: Outer<T>.Inner<String> puts T in ownerType.
+    class Outer<T> {
+        inner class Inner<U>
+    }
+
     // Anonymous TypeRef built inside a generic function: T is the function's type variable, erased.
     private fun <T> makeErasedRef(): TypeRef<T> = object : TypeRef<T>() {}
+
+    private fun <T> makeErasedOwnerRef(): TypeRef<Outer<T>.Inner<String>> =
+        object : TypeRef<Outer<T>.Inner<String>>() {}
 
     @Test
     fun `non-generic captured ref captures the plain Class`() {
@@ -76,6 +84,16 @@ class TypeRefTest {
     @Test
     fun `anonymous TypeRef built in a generic function rejects the unresolved type variable`() {
         assertFailsWith<IllegalArgumentException> { makeErasedRef<User>() }
+    }
+
+    @Test
+    fun `unresolved type variable in ParameterizedType ownerType is rejected while concrete ownerType succeeds`() {
+        assertFailsWith<IllegalArgumentException> { makeErasedOwnerRef<User>() }
+        val concrete = object : TypeRef<Outer<User>.Inner<String>>() {}
+        val pt = concrete.type as ParameterizedType
+        val owner = pt.ownerType as ParameterizedType
+        assertSame(User::class.java, owner.actualTypeArguments.single())
+        assertSame(String::class.java, pt.actualTypeArguments.single())
     }
 
     @Test
