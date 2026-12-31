@@ -21,17 +21,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Thread-safety
  *
  * Not safe for concurrent use. The atomic flags are only used to make close state visible
- * across threads (e.g. when a slice on one thread detects parent closure on another); the
+ * across threads (e.g. when a peek view on one thread detects parent closure on another); the
  * source itself is not intended for concurrent reads.
  *
  * ## Close semantics
  *
  * Two separate flags govern closure:
  * - [closed] — per-instance; guards THIS source's own [delegate.close] call (single-shot).
- * - [rootClosed] — shared with every slice/peek spawned from the ROOT; signals "parent is gone"
+ * - [rootClosed] — shared with every peek view spawned from the ROOT; signals "parent is gone"
  *   to derived views WITHOUT blocking the root from closing its own delegate.
  *
- * The root source flips [rootClosed] on close so that all outstanding slices start throwing.
+ * The root source flips [rootClosed] on close so that all outstanding peeks start throwing.
  * A peek view (constructed via [peek]) shares [rootClosed] but has its own [closed];
  * closing the peek does NOT win the parent's flag and therefore does NOT prevent the root's
  * later [close] from reaching [delegate.close].
@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class OkioBufferedSource private constructor(
     internal val delegate: okio.BufferedSource,
     /**
-     * Shared closed-state passed DOWN to slices so they can detect parent closure.
+     * Shared closed-state passed DOWN to peek views so they can detect parent closure.
      * Only the ROOT source sets this flag on close; peek views share it read-only.
      */
     private val rootClosed: AtomicBoolean,
@@ -92,13 +92,14 @@ internal class OkioBufferedSource private constructor(
 
     @Throws(IOException::class)
     override fun close() {
+        // The root signals all outstanding peeks before closing its delegate so peeks observe
+        // closure even if delegate.close() blocks or throws.
+        if (isRoot) {
+            rootClosed.set(true)
+        }
         // Single-shot: each instance closes its own delegate exactly once.
         if (closed.compareAndSet(false, true)) {
             delegate.close()
-        }
-        // The root also signals all outstanding peeks that the parent is gone.
-        if (isRoot) {
-            rootClosed.set(true)
         }
     }
 

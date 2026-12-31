@@ -28,10 +28,10 @@ internal class JdkBufferedSource private constructor(
 ) : BufferedSource {
     private val buf = SegmentBuffer()
     private val closed = AtomicBoolean(false)
-    private var upstreamExhausted: Boolean = false
 
     internal constructor(upstream: Source) : this(upstream, AtomicBoolean(false), isRoot = true)
 
+    @JvmSynthetic
     internal fun isClosed(): Boolean = closed.get() || rootClosed.get()
 
     private fun checkOpen() {
@@ -40,16 +40,9 @@ internal class JdkBufferedSource private constructor(
         }
     }
 
+    @JvmSynthetic
     @Throws(IOException::class)
-    internal fun fillOnce(): Boolean {
-        if (upstreamExhausted) return false
-        val read = upstream.readStrict(buf, IO_CHUNK_BYTES)
-        if (read == -1L) {
-            upstreamExhausted = true
-            return false
-        }
-        return true
-    }
+    internal fun fillOnce(): Boolean = upstream.readStrict(buf, IO_CHUNK_BYTES) != -1L
 
     @Throws(IOException::class)
     private fun requireBytes(byteCount: Long) {
@@ -168,27 +161,26 @@ internal class JdkBufferedSource private constructor(
 
     @Throws(IOException::class)
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
-            upstream.close()
-        }
         if (isRoot) {
             rootClosed.set(true)
+        }
+        if (closed.compareAndSet(false, true)) {
+            upstream.close()
         }
     }
 
     internal companion object {
+        @JvmSynthetic
         fun peekOf(
             upstreamSource: JdkBufferedSource?,
             parentBuf: SegmentBuffer,
             sharedRootClosed: AtomicBoolean = AtomicBoolean(false),
-        ): BufferedSource {
-            parentBuf.markHasPeek()
-            return JdkBufferedSource(
+        ): BufferedSource =
+            JdkBufferedSource(
                 upstream = PeekSource(upstreamSource, parentBuf),
                 rootClosed = sharedRootClosed,
                 isRoot = false,
             )
-        }
     }
 }
 

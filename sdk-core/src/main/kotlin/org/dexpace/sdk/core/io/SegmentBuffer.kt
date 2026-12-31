@@ -40,27 +40,27 @@ internal class Segment(
  * reads and writes recycle a single array instead of allocating on every chunk.
  */
 internal class SegmentBuffer : Buffer {
+    @get:JvmSynthetic
     internal val segments: ArrayDeque<Segment> = ArrayDeque()
 
     override var size: Long = 0L
+        @JvmSynthetic
         internal set
 
     /** Monotonic count of bytes consumed or cleared from the head; checked by open [PeekSource]s. */
+    @get:JvmSynthetic
     internal var consumed: Long = 0L
         private set
 
     private var spare: Segment? = null
-    private var hasPeek: Boolean = false
 
-    internal fun markHasPeek() {
-        hasPeek = true
-    }
-
+    @JvmSynthetic
     internal fun markConsumed(byteCount: Int) {
         size -= byteCount
         consumed += byteCount
     }
 
+    @JvmSynthetic
     internal fun writableSegment(): Segment {
         val tail = segments.lastOrNull()
         if (tail != null && tail.writable > 0) {
@@ -74,6 +74,7 @@ internal class SegmentBuffer : Buffer {
     }
 
     /** Pops an unused empty tail segment back into [spare] after an EOF or failed direct read. */
+    @JvmSynthetic
     internal fun releaseEmptyTail() {
         val tail = segments.lastOrNull() ?: return
         if (tail.readable == 0) {
@@ -85,6 +86,7 @@ internal class SegmentBuffer : Buffer {
      * Bytes belonging to full segments (and any non-tail segments) ready for a sink to pass
      * downstream without splitting or prematurely flushing a part-filled tail segment (M46).
      */
+    @JvmSynthetic
     internal fun completeSegmentByteCount(): Long {
         if (size == 0L) return 0L
         val tail = segments.last()
@@ -92,6 +94,7 @@ internal class SegmentBuffer : Buffer {
     }
 
     /** Drains [byteCount] bytes directly from segments into [output] without allocating. */
+    @JvmSynthetic
     @Throws(IOException::class)
     internal fun drainTo(
         output: OutputStream,
@@ -131,7 +134,7 @@ internal class SegmentBuffer : Buffer {
             consumed += size
             size = 0L
         }
-        if (spare == null && !hasPeek && segments.isNotEmpty()) {
+        if (spare == null && segments.isNotEmpty()) {
             val reusable = segments.first()
             if (reusable.bytes.size == SEGMENT_SIZE) {
                 reusable.start = 0
@@ -152,7 +155,9 @@ internal class SegmentBuffer : Buffer {
         if (byteCount == 0L) return this
         var toSkip = offset
         var left = byteCount
-        for (seg in segments) {
+        var segIdx = 0
+        while (left > 0L) {
+            val seg = segments[segIdx++]
             val avail = seg.readable.toLong()
             if (toSkip >= avail) {
                 toSkip -= avail
@@ -162,7 +167,6 @@ internal class SegmentBuffer : Buffer {
                 out.write(seg.bytes, startInSeg, step)
                 toSkip = 0L
                 left -= step
-                if (left == 0L) break
             }
         }
         return this
@@ -329,6 +333,7 @@ internal class SegmentBuffer : Buffer {
         return this
     }
 
+    @JvmSynthetic
     internal fun writeByte(value: Int) {
         val seg = writableSegment()
         seg.bytes[seg.end++] = value.toByte()
@@ -397,6 +402,7 @@ internal class SegmentBuffer : Buffer {
             override fun close() {}
         }
 
+    @JvmSynthetic
     internal fun readInto(
         dest: ByteArray,
         offset: Int,
@@ -465,6 +471,9 @@ internal class SegmentBuffer : Buffer {
         while (left > 0L) {
             val chunk = minOf(left, IO_CHUNK_BYTES)
             val bytes = source.readByteArray(chunk)
+            if (bytes.size.toLong() != chunk) {
+                throw EOFException("Expected $chunk bytes from Buffer, got ${bytes.size}")
+            }
             appendBytes(bytes, 0, bytes.size)
             size += bytes.size
             left -= bytes.size
@@ -472,7 +481,7 @@ internal class SegmentBuffer : Buffer {
     }
 
     private fun recycle(segment: Segment) {
-        if (spare == null && !hasPeek && segment.bytes.size == SEGMENT_SIZE) {
+        if (spare == null && segment.bytes.size == SEGMENT_SIZE) {
             segment.start = 0
             segment.end = 0
             spare = segment
@@ -497,6 +506,7 @@ internal class SegmentBuffer : Buffer {
     }
 }
 
+@JvmSynthetic
 internal fun checkCopyRange(
     offset: Long,
     byteCount: Long,
@@ -510,6 +520,7 @@ internal fun checkCopyRange(
     }
 }
 
+@JvmSynthetic
 internal fun checkArrayBounds(
     arraySize: Int,
     offset: Int,

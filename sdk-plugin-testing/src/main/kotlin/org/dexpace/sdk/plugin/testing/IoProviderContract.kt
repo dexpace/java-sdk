@@ -169,6 +169,38 @@ public abstract class IoProviderContract {
         assertThrows(IndexOutOfBoundsException::class.java) { src.copyTo(dst, offset = 1, byteCount = Long.MAX_VALUE) }
     }
 
+    @Test
+    public fun copyToSelfAcrossMultipleSegmentsDuplicatesBytes() {
+        val payload = ByteArray(100 * 1024) { (it % 251).toByte() }
+        val buf = bufferWith(payload)
+        buf.copyTo(buf, offset = 0L, byteCount = buf.size)
+        assertEquals(payload.size.toLong() * 2L, buf.size)
+        assertArrayEquals(payload + payload, buf.readByteArray())
+
+        val partialPayload = ByteArray(25_000) { (it % 241).toByte() }
+        val partial = bufferWith(partialPayload)
+        partial.copyTo(partial, offset = 5_000L, byteCount = 15_000L)
+        assertEquals(40_000L, partial.size)
+        assertArrayEquals(
+            partialPayload + partialPayload.copyOfRange(5_000, 20_000),
+            partial.readByteArray(),
+        )
+
+        // Also cover a non-full middle segment created by moving a sub-segment from another buffer.
+        val head = ByteArray(7_500) { 1 }
+        val middle = ByteArray(5_000) { 2 }
+        val tail = ByteArray(10_000) { 3 }
+        val donor = bufferWith(middle)
+        val stitched =
+            bufferWith(head).apply {
+                write(donor, middle.size.toLong())
+                write(tail)
+            }
+        val expectedStitched = head + middle + tail
+        stitched.copyTo(stitched, offset = 0L, byteCount = stitched.size)
+        assertArrayEquals(expectedStitched + expectedStitched, stitched.readByteArray())
+    }
+
     // ----- Buffer read & write (IO-1..IO-4, IO-7, IO-11..IO-15, #311) -----
 
     @Test
@@ -261,6 +293,16 @@ public abstract class IoProviderContract {
         val dst = freshBuffer()
         assertThrows(IllegalArgumentException::class.java) { src.read(dst, -1) }
         assertThrows(IllegalArgumentException::class.java) { dst.write(src, -1) }
+    }
+
+    @Test
+    public fun bufferWriteToSelfThrowsIllegalArgumentExceptionEvenWhenOverLength() {
+        val b = bufferWith("ab")
+        assertThrows(IllegalArgumentException::class.java) { b.write(b, 0L) }
+        assertThrows(IllegalArgumentException::class.java) { b.write(b, 1L) }
+        assertThrows(IllegalArgumentException::class.java) { b.write(b, 5L) }
+        assertEquals(2L, b.size)
+        assertEquals("ab", b.readUtf8())
     }
 
     @Test
@@ -503,6 +545,72 @@ public abstract class IoProviderContract {
         root.close()
         assertEquals(1, closeCount.get(), "Closing root must close the delegate exactly once")
         assertThrows(IOException::class.java) { peek2.readByte() }
+    }
+
+    @Test
+    public fun failingRootCloseStillInvalidatesExistingAndNewPeeks() {
+        val closeCount = AtomicInteger(0)
+        val failing =
+            object : InputStream() {
+                private val inner = ByteArrayInputStream("hello".toByteArray(StandardCharsets.UTF_8))
+
+                override fun read(): Int = inner.read()
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int = inner.read(b, off, len)
+
+                override fun close() {
+                    closeCount.incrementAndGet()
+                    throw IOException("close boom")
+                }
+            }
+        val root = provider().source(failing)
+        val peek = root.peek()
+        assertEquals('h'.code.toByte(), peek.readByte())
+
+        val thrown = assertThrows(IOException::class.java) { root.close() }
+        assertEquals("close boom", thrown.message)
+        assertEquals(1, closeCount.get())
+
+        assertThrows(IOException::class.java) { root.readByte() }
+        assertThrows(IOException::class.java) { peek.readByte() }
+        assertThrows(IOException::class.java) { root.peek().readByte() }
+        assertThrows(IOException::class.java) { root.peek().inputStream().available() }
+
+        root.close()
+        assertEquals(1, closeCount.get(), "Second close after a failing close must be a no-op")
+    }
+
+    @Test
+    public fun growableBufferPeekAndBufferedSourceObserveBytesWrittenAfterEof() {
+        val peekable = freshBuffer()
+        val peek = peekable.peek()
+        assertTrue(peek.isExhausted())
+        peekable.writeUtf8("after")
+        assertFalse(peek.isExhausted())
+        assertEquals("after", peek.readUtf8())
+        assertTrue(peek.isExhausted())
+
+        val crossSegment = ByteArray(10_000) { (it % 251).toByte() }
+        peekable.write(crossSegment)
+        assertFalse(peek.isExhausted())
+        assertArrayEquals(crossSegment, peek.readByteArray())
+        assertEquals(5L + crossSegment.size, peekable.size, "Peek must not consume parent buffer")
+
+        val growable = freshBuffer()
+        val buffered = provider().bufferedSource(growable)
+        assertTrue(buffered.isExhausted())
+        growable.writeUtf8("after")
+        assertFalse(buffered.isExhausted())
+        assertEquals("after", buffered.readUtf8())
+        assertTrue(buffered.isExhausted())
+
+        growable.writeUtf8("more")
+        assertFalse(buffered.isExhausted())
+        assertEquals("more", buffered.readUtf8())
     }
 
     // ----- BufferedSink & writeAll (IO-4..IO-6, IO-13, IO-16, IO-17, IO-41, IO-42, #311) -----

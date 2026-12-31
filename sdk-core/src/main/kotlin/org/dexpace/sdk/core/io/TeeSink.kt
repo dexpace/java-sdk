@@ -135,7 +135,7 @@ internal class TeeSink internal constructor(
         offset: Int,
         byteCount: Int,
     ): BufferedSink {
-        checkByteArrayRange(source.size, offset, byteCount)
+        checkArrayBounds(source.size, offset, byteCount)
         if (byteCount > 0) {
             mirrorBytes(source, offset, byteCount)
         }
@@ -200,7 +200,7 @@ internal class TeeSink internal constructor(
                 off: Int,
                 len: Int,
             ) {
-                checkByteArrayRange(b.size, off, len)
+                checkArrayBounds(b.size, off, len)
                 if (len > 0) {
                     mirrorBytes(b, off, len)
                 }
@@ -314,15 +314,5 @@ internal class TeeSink internal constructor(
         override fun onOverflow(byteCount: Long) {
             // Buffer taps track only mirrored bytes; totalBytesWritten lives on TeeSink.
         }
-    }
-}
-
-private fun checkByteArrayRange(
-    arraySize: Int,
-    offset: Int,
-    byteCount: Int,
-) {
-    if (offset < 0 || byteCount < 0 || offset > arraySize - byteCount) {
-        throw IndexOutOfBoundsException("offset=$offset, byteCount=$byteCount, size=$arraySize")
     }
 }

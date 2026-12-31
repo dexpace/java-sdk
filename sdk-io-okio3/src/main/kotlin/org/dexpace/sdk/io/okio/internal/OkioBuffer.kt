@@ -84,6 +84,7 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
         source: Buffer,
         byteCount: Long,
     ) {
+        require(source !== this) { "A buffer cannot be written to itself" }
         require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
         if (byteCount > source.size) {
             throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")

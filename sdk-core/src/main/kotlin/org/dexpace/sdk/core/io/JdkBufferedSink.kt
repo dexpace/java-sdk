@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.io
 
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
@@ -49,8 +50,18 @@ internal class JdkBufferedSink(
         if (byteCount > source.size) {
             throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")
         }
-        buf.write(source, byteCount)
-        emitCompleteSegments()
+        if (source is SegmentBuffer) {
+            buf.write(source, byteCount)
+            emitCompleteSegments()
+            return
+        }
+        var left = byteCount
+        while (left > 0L) {
+            val step = minOf(left, IO_CHUNK_BYTES)
+            buf.write(source, step)
+            emitCompleteSegments()
+            left -= step
+        }
     }
 
     @Throws(IOException::class)
@@ -171,29 +182,10 @@ internal class JdkBufferedSink(
         } catch (t: Throwable) {
             thrown = t
         }
-        try {
-            downstream.close()
-        } catch (t: Throwable) {
-            thrown = mergeCloseError(thrown, t)
-        }
         if (thrown != null) {
-            throw thrown
+            throw closeSuppressing(downstream, thrown)
         }
-    }
-
-    private fun mergeCloseError(
-        primary: Throwable?,
-        secondary: Throwable,
-    ): Throwable {
-        if (primary == null) return secondary
-        if (secondary is VirtualMachineError && primary !is VirtualMachineError) {
-            secondary.addSuppressed(primary)
-            return secondary
-        }
-        if (secondary !== primary) {
-            primary.addSuppressed(secondary)
-        }
-        return primary
+        downstream.close()
     }
 }
 
@@ -221,7 +213,11 @@ internal class OutputStreamSink(
         var left = byteCount
         while (left > 0L) {
             val step = minOf(left, IO_CHUNK_BYTES)
-            output.write(source.readByteArray(step))
+            val bytes = source.readByteArray(step)
+            if (bytes.size.toLong() != step) {
+                throw EOFException("Expected $step bytes from Buffer, got ${bytes.size}")
+            }
+            output.write(bytes)
             left -= step
         }
     }
