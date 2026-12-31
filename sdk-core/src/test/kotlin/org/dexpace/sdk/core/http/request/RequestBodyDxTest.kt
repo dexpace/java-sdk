@@ -12,20 +12,13 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.Serializer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import java.io.OutputStream
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class RequestBodyDxTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val jsonPayload = """{"k":1}"""
 
     private val fakeSerde: Serde =

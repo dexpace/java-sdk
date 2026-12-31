@@ -44,7 +44,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -64,7 +63,6 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -93,11 +91,6 @@ class RetryTest {
 
     private val drivers: List<DriverMode> = listOf(DriverMode.SYNC, DriverMode.ASYNC_SCHEDULER)
     private val directExecutor = java.util.concurrent.Executor { it.run() }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `a clock that throws while dating Retry-After falls back to backoff and closes the 503 once`() {

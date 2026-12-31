@@ -28,12 +28,10 @@ import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
@@ -71,7 +69,6 @@ class SegmentFailureTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         pool = Executors.newSingleThreadExecutor()
     }
 

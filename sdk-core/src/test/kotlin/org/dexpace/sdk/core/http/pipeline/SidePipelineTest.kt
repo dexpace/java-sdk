@@ -33,13 +33,11 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -56,7 +54,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -82,11 +79,6 @@ import kotlin.test.assertTrue
 class SidePipelineTest {
     private val apiReq = Request.builder().method(Method.GET).url(URL("https://api.example/v1/items")).build()
     private val customKeyHeader = HttpHeaderName.of("X-Api-Key")
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun okTransport(): FakeHttpTransport =
         FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }

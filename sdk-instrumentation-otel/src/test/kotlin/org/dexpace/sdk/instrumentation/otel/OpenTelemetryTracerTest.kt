@@ -40,10 +40,8 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithMdc
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
@@ -84,7 +82,6 @@ class OpenTelemetryTracerTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         originalMdcAdapter = MDC.getMDCAdapter()
         installBasicMdcAdapter()
         MDC.clear()

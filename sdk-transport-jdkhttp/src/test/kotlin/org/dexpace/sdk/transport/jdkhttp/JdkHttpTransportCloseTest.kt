@@ -7,10 +7,7 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.http.HttpClient
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -31,17 +28,8 @@ import kotlin.test.assertTrue
  * post-close state. The JDK client provides no public "isShutdown" surface, and runtime
  * behaviour differs across JDK versions; reading the ownership latch directly is the
  * portable assertion.
- *
- * `Io.installProvider(OkioIoProvider)` is invoked in `@BeforeTest` to satisfy the SDK's
- * I/O contract; the close tests don't exercise the IO path but the install is cheap and
- * idempotent.
  */
 class JdkHttpTransportCloseTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `builder-built transport is marked SDK-owned`() {
         val transport = JdkHttpTransport.builder().build()

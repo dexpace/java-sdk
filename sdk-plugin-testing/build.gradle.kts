@@ -31,7 +31,6 @@ dependencies {
     api(libs.okhttp.mockwebserver)
 
     testImplementation(kotlin("test"))
-    testImplementation(project(":sdk-io-okio3"))
     // A transport that works, for the known-bad one of HttpTransportContractSelfTest to break.
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.junit.platform.testkit)

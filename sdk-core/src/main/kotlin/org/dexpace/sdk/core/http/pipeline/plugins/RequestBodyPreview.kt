@@ -71,7 +71,7 @@ internal fun prepareRequestForLogging(
         val captured = BlockingRegions.run(call) { captureReplayablePreview(call, body, maxPreviewBytes, logger) }
         return PreparedRequest(request, replayablePreview = captured, wrappedOneShot = null)
     }
-    val wrapped = ObservedRequestBody(body, Io.provider, maxPreviewBytes.toLong())
+    val wrapped = ObservedRequestBody(body, maxPreviewBytes.toLong())
     val outgoing = request.newBuilder().body(wrapped).build()
     return PreparedRequest(outgoing, replayablePreview = null, wrappedOneShot = wrapped)
 }

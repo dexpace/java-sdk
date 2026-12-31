@@ -74,10 +74,8 @@ dependencies {
     implementation(libs.okhttp.mockwebserver.junit5)
     implementation(libs.okhttp.tls)
 
-    // SLF4J is compileOnly in the SDK, so a real consumer supplies the API plus a binding at
-    // runtime. The no-op binding (which transitively brings slf4j-api) is the lightest choice and
-    // matches what every transport test runtime already uses; it must be bundled into the shrink
-    // input jar or the shrunk program fails with NoClassDefFoundError: org/slf4j/LoggerFactory.
+    // sdk-core declares api(libs.slf4j.api); a consumer supplies an SLF4J 2.0 binding at runtime.
+    // The no-op binding is the lightest choice and matches what every transport test runtime uses.
     runtimeOnly(libs.slf4j.nop)
 
     testImplementation(project(":sdk-plugin-testing"))
@@ -140,12 +138,12 @@ val buildShrinkInputJar by tasks.registering(Jar::class) {
     group = "shrink"
     description = "Bundles the consumer program and its runtime classpath into the R8 input jar."
 
-    dependsOn(tasks.named("classes"))
+    val runtimeClasspath = configurations.named("runtimeClasspath")
+    dependsOn(tasks.named("classes"), runtimeClasspath)
     destinationDirectory.set(shrinkBuildDir)
     archiveFileName.set("consumer-all.jar")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
-    val runtimeClasspath = configurations.named("runtimeClasspath")
     from(sourceSets.main.get().output)
     from(runtimeClasspath.map { cfg -> cfg.map { if (it.isDirectory) it else zipTree(it) } })
 

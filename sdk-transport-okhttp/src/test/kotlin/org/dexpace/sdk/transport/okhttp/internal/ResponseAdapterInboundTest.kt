@@ -13,10 +13,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -30,11 +27,6 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  * model-layer rejection per header and keep the rest of the response intact.
  */
 class ResponseAdapterInboundTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `adapt drops a malformed inbound response header instead of failing the response`() {
         // DEL (0x7F) is rejected by the model layer yet allowed past OkHttp's lenient

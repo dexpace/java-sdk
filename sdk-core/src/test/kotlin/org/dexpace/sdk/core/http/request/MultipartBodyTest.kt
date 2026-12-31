@@ -14,12 +14,10 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.Serializer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -30,11 +28,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class MultipartBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val tempFiles = mutableListOf<Path>()
 
     @AfterTest

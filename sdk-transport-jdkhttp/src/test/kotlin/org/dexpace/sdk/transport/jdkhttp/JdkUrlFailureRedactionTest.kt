@@ -9,12 +9,9 @@ package org.dexpace.sdk.transport.jdkhttp
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -28,11 +25,6 @@ import kotlin.test.assertTrue
  * native cause, whose message would quote the raw URL.
  */
 class JdkUrlFailureRedactionTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `a URL java net URI rejects names the reason and the index into the unredacted URL`() {
         assertRejected(

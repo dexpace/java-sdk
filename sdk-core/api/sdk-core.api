@@ -1471,9 +1471,7 @@ public abstract class org/dexpace/sdk/core/http/request/RequestBody {
 	public static final fun create ([BLorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public fun isReplayable ()Z
 	public abstract fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
-	public final fun toReplayable ()Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public fun toReplayable (Lorg/dexpace/sdk/core/io/IoProvider;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static synthetic fun toReplayable$default (Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/io/IoProvider;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public fun toReplayable ()Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public abstract fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
 }
 
@@ -2188,7 +2186,6 @@ public abstract interface class org/dexpace/sdk/core/io/Buffer : org/dexpace/sdk
 	public abstract fun clear ()V
 	public abstract fun copyTo (Lorg/dexpace/sdk/core/io/Buffer;JJ)Lorg/dexpace/sdk/core/io/Buffer;
 	public static synthetic fun copyTo$default (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/io/Buffer;JJILjava/lang/Object;)Lorg/dexpace/sdk/core/io/Buffer;
-	public fun getBuffer ()Lorg/dexpace/sdk/core/io/Buffer;
 	public abstract fun getSize ()J
 	public abstract fun snapshot ()[B
 }
@@ -2198,8 +2195,6 @@ public final class org/dexpace/sdk/core/io/Buffer$Companion {
 }
 
 public abstract interface class org/dexpace/sdk/core/io/BufferedSink : org/dexpace/sdk/core/io/Sink {
-	public abstract fun emit ()Lorg/dexpace/sdk/core/io/BufferedSink;
-	public abstract fun getBuffer ()Lorg/dexpace/sdk/core/io/Buffer;
 	public abstract fun outputStream ()Ljava/io/OutputStream;
 	public abstract fun write ([B)Lorg/dexpace/sdk/core/io/BufferedSink;
 	public abstract fun write ([BII)Lorg/dexpace/sdk/core/io/BufferedSink;
@@ -2210,7 +2205,6 @@ public abstract interface class org/dexpace/sdk/core/io/BufferedSink : org/dexpa
 }
 
 public abstract interface class org/dexpace/sdk/core/io/BufferedSource : org/dexpace/sdk/core/io/Source {
-	public abstract fun getBuffer ()Lorg/dexpace/sdk/core/io/Buffer;
 	public abstract fun inputStream ()Ljava/io/InputStream;
 	public abstract fun isExhausted ()Z
 	public abstract fun peek ()Lorg/dexpace/sdk/core/io/BufferedSource;
@@ -2220,9 +2214,7 @@ public abstract interface class org/dexpace/sdk/core/io/BufferedSource : org/dex
 	public abstract fun readString (Ljava/nio/charset/Charset;)Ljava/lang/String;
 	public abstract fun readUtf8 ()Ljava/lang/String;
 	public abstract fun readUtf8 (J)Ljava/lang/String;
-	public abstract fun readUtf8Line ()Ljava/lang/String;
 	public abstract fun skip (J)V
-	public abstract fun slice (JJ)Lorg/dexpace/sdk/core/io/BufferedSource;
 }
 
 public final class org/dexpace/sdk/core/io/Io {
@@ -2235,7 +2227,6 @@ public abstract interface class org/dexpace/sdk/core/io/IoProvider {
 	public abstract fun buffer ()Lorg/dexpace/sdk/core/io/Buffer;
 	public abstract fun bufferedSink (Lorg/dexpace/sdk/core/io/Sink;)Lorg/dexpace/sdk/core/io/BufferedSink;
 	public abstract fun bufferedSource (Lorg/dexpace/sdk/core/io/Source;)Lorg/dexpace/sdk/core/io/BufferedSource;
-	public fun getCanonicalProvider ()Lorg/dexpace/sdk/core/io/IoProvider;
 	public abstract fun sink (Ljava/io/OutputStream;)Lorg/dexpace/sdk/core/io/BufferedSink;
 	public abstract fun source (Ljava/io/InputStream;)Lorg/dexpace/sdk/core/io/BufferedSource;
 	public abstract fun source ([B)Lorg/dexpace/sdk/core/io/BufferedSource;

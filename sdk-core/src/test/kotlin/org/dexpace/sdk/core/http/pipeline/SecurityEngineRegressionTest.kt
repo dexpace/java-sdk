@@ -44,13 +44,11 @@ import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlSyntax
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.IOException
@@ -73,7 +71,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiConsumer
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -93,11 +90,6 @@ import kotlin.test.assertTrue
  */
 class SecurityEngineRegressionTest {
     private val directExecutor: Executor = Executor { it.run() }
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun getRequest(url: String): Request = Request.builder().method(Method.GET).url(URL(url)).build()
 

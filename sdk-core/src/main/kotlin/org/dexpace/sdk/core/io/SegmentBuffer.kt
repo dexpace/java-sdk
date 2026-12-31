@@ -266,22 +266,6 @@ internal class SegmentBuffer : Buffer {
     }
 
     @Throws(IOException::class)
-    override fun readUtf8Line(): String? {
-        if (size == 0L) return null
-        val bytes = ByteArray(0).let { java.io.ByteArrayOutputStream() }
-        while (size > 0L) {
-            val b = readByte()
-            if (b == LF_BYTE) {
-                val arr = bytes.toByteArray()
-                val end = if (arr.isNotEmpty() && arr[arr.size - 1] == CR_BYTE) arr.size - 1 else arr.size
-                return String(arr, 0, end, StandardCharsets.UTF_8)
-            }
-            bytes.write(b.toInt() and BYTE_MASK)
-        }
-        return String(bytes.toByteArray(), StandardCharsets.UTF_8)
-    }
-
-    @Throws(IOException::class)
     override fun readString(charset: Charset): String {
         if (size == 0L) return ""
         return String(readByteArray(size), charset)
@@ -330,13 +314,6 @@ internal class SegmentBuffer : Buffer {
         }
     }
 
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource {
-        throw UnsupportedOperationException("BufferedSource.slice is removed")
-    }
-
     override fun write(source: ByteArray): BufferedSink = write(source, 0, source.size)
 
     override fun write(
@@ -363,7 +340,7 @@ internal class SegmentBuffer : Buffer {
         require(source !== this) { "A buffer cannot writeAll from itself" }
         var total = 0L
         while (true) {
-            val read = source.readStrict(this, READ_CHUNK_BYTES)
+            val read = source.readStrict(this, IO_CHUNK_BYTES)
             if (read == -1L) break
             total += read
         }
@@ -419,8 +396,6 @@ internal class SegmentBuffer : Buffer {
 
             override fun close() {}
         }
-
-    override fun emit(): BufferedSink = this
 
     internal fun readInto(
         dest: ByteArray,
@@ -488,7 +463,7 @@ internal class SegmentBuffer : Buffer {
     ) {
         var left = byteCount
         while (left > 0L) {
-            val chunk = minOf(left, READ_CHUNK_BYTES)
+            val chunk = minOf(left, IO_CHUNK_BYTES)
             val bytes = source.readByteArray(chunk)
             appendBytes(bytes, 0, bytes.size)
             size += bytes.size
@@ -505,11 +480,9 @@ internal class SegmentBuffer : Buffer {
     }
 
     internal companion object {
-        const val SEGMENT_SIZE: Int = 8 * 1024
+        const val SEGMENT_SIZE: Int = IO_CHUNK_BYTES_INT
         const val BYTE_MASK: Int = 0xFF
         private const val ASCII_LIMIT: Int = 0x80
-        private const val LF_BYTE: Byte = '\n'.code.toByte()
-        private const val CR_BYTE: Byte = '\r'.code.toByte()
 
         private fun isAscii(
             string: String,

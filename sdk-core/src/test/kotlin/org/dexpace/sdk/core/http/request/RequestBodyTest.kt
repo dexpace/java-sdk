@@ -11,7 +11,6 @@ import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -22,7 +21,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -35,11 +33,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class RequestBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun drain(body: RequestBody): ByteArray {
         val buf = Io.provider.buffer()
         body.writeTo(buf)
@@ -86,7 +79,7 @@ class RequestBodyTest {
                 }
             }
 
-        val replayable = source.toReplayable(Io.provider)
+        val replayable = source.toReplayable()
 
         // Returned body must NOT be the source — it is a fresh BufferRequestBody.
         assertNotSame(source, replayable)
@@ -99,7 +92,7 @@ class RequestBodyTest {
     @Test
     fun `toReplayable returns same body when already replayable`() {
         val replayable = RequestBody.create("x".toByteArray())
-        assertSame(replayable, replayable.toReplayable(Io.provider))
+        assertSame(replayable, replayable.toReplayable())
     }
 
     // ---------------------------------------------------------------------
@@ -127,7 +120,7 @@ class RequestBodyTest {
     @Test
     fun `byte array body toReplayable returns self`() {
         val body = RequestBody.create("x".toByteArray())
-        assertSame(body, body.toReplayable(Io.provider))
+        assertSame(body, body.toReplayable())
     }
 
     // ---------------------------------------------------------------------
@@ -163,7 +156,7 @@ class RequestBodyTest {
         val buf = Io.provider.buffer()
         buf.write("x".toByteArray())
         val body = RequestBody.create(buf)
-        assertSame(body, body.toReplayable(Io.provider))
+        assertSame(body, body.toReplayable())
     }
 
     @Test
@@ -204,7 +197,7 @@ class RequestBodyTest {
     @Test
     fun `buffered source body toReplayable drains into a buffer`() {
         val body = RequestBody.create(Io.provider.source("ten-bytes!".toByteArray()))
-        val replayable = body.toReplayable(Io.provider)
+        val replayable = body.toReplayable()
         assertTrue(replayable.isReplayable())
         assertContentEquals("ten-bytes!".toByteArray(), drain(replayable))
         assertContentEquals("ten-bytes!".toByteArray(), drain(replayable))
@@ -244,7 +237,7 @@ class RequestBodyTest {
     @Test
     fun `one shot input stream body toReplayable drains into buffer body`() {
         val body = RequestBody.create(NoMarkInputStream(ByteArrayInputStream("payload".toByteArray())), 7L)
-        val replayable = body.toReplayable(Io.provider)
+        val replayable = body.toReplayable()
         assertTrue(replayable.isReplayable())
         assertContentEquals("payload".toByteArray(), drain(replayable))
         assertContentEquals("payload".toByteArray(), drain(replayable))
@@ -279,7 +272,7 @@ class RequestBodyTest {
     @Test
     fun `mark supported body toReplayable returns self`() {
         val body = RequestBody.create(ByteArrayInputStream("x".toByteArray()), 1L)
-        assertSame(body, body.toReplayable(Io.provider))
+        assertSame(body, body.toReplayable())
     }
 
     // ---------------------------------------------------------------------

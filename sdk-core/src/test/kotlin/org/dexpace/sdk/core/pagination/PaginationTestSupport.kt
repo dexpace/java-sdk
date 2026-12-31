@@ -14,7 +14,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 
 /** Convenience: build a 200 OK response from this request + body string + optional headers. */
 internal fun textResponse(
@@ -176,9 +175,4 @@ private fun closeFailingBody(
             throw java.io.IOException(closeMessage)
         }
     }
-}
-
-/** Install the Okio IoProvider so test response bodies are readable. */
-internal fun installIoProvider() {
-    Io.installProvider(OkioIoProvider)
 }

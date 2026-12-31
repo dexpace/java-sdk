@@ -49,7 +49,6 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Tracer
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
@@ -57,7 +56,6 @@ import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
@@ -2400,7 +2398,6 @@ class EngineTest {
 
     @Test
     fun `async cancel with HttpErrorMapping, Auth, and Logging aborts wire, closes late body, and ends spans`() {
-        Io.installProvider(OkioIoProvider)
         verifyStalledOkHttpCancelEndsSpansAndAborts()
         verifyLateAsyncResponseClosesBodyAndEndsSpans()
     }

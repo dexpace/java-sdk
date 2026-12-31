@@ -10,7 +10,6 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -21,11 +20,6 @@ import kotlin.test.assertNull
  * once per page.
  */
 class CursorSingleReadTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")

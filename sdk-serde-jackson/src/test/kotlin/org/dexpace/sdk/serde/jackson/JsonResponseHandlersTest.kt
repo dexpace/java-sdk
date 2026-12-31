@@ -22,9 +22,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -33,11 +31,6 @@ import kotlin.test.assertTrue
 
 class JsonResponseHandlersTest {
     data class Dto(val name: String, val score: Int)
-
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun jsonResponse(
         payload: String,

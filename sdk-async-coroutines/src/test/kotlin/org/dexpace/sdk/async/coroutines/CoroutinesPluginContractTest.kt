@@ -15,8 +15,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.future.future
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.CallDriver
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
 import org.dexpace.sdk.plugin.testing.PinnedThreadListener
@@ -35,7 +33,6 @@ class CoroutinesPluginContractTest : HttpPluginContract() {
 
     @BeforeEach
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 

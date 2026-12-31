@@ -30,15 +30,12 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -60,11 +57,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (post-return watchdog fire, #564 connect interruption, BYO neutralisation, and CONNECT 407 pin).
  */
 class OkHttpTransportContractTest : HttpTransportContract() {
-    @BeforeEach
-    fun installIoProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun managedTransport(readTimeout: Duration?): HttpTransport {
         val builder = OkHttpTransport.builder()
         if (readTimeout != null) {

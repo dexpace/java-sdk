@@ -14,13 +14,10 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.Futures
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.platform.engine.TestExecutionResult
@@ -36,11 +33,6 @@ import java.util.concurrent.CompletionStage
  * is broken.
  */
 class HttpTransportContractSelfTest {
-    @BeforeEach
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun contractServerLifecycleStartsAndStopsCleanly() {
         val contract =
@@ -141,11 +133,6 @@ internal class KnownBadAsyncTransport(
 @Tag("known-bad")
 internal open class KnownBadAsyncTransportContract : HttpTransportContract() {
     override val isNonBlockingTransport: Boolean = true
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun managedTransport(readTimeout: Duration?): HttpTransport =
         KnownBadAsyncTransport(OkHttpTransport.builder().build())

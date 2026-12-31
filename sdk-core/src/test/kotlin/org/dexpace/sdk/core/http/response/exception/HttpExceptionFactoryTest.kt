@@ -18,9 +18,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,12 +29,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class HttpExceptionFactoryTest {
-    @BeforeTest
-    fun installProvider() {
-        // Required because some tests read body bytes through `Io.provider.source(...)`.
-        Io.installProvider(OkioIoProvider)
-    }
-
     // ---- 1. Factory dispatch: status → expected subclass --------------------------------
     //
     // Implemented as one @Test that walks the full canonical table so we don't need to add a

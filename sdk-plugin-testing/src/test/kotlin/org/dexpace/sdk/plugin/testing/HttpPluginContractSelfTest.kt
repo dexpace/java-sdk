@@ -22,7 +22,6 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -51,11 +50,6 @@ import java.util.concurrent.Executors
  * each sample fails **exactly** its intended contract method and zero others.
  */
 class HttpPluginContractSelfTest {
-    @BeforeEach
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun knownBadStatefulPluginFailsOnlyConcurrentCallsCase() {
         assertFailsExactly(
@@ -503,11 +497,6 @@ internal class WellBehavedSamplePluginContract : HttpPluginContract() {
             Thread(runnable, "sample-custom-route").apply { isDaemon = true }
         }
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @AfterEach
     fun tearDownExecutor() {
         customExecutor.shutdownNow()
@@ -550,7 +539,6 @@ internal class OptionsRecordingPluginContract : HttpPluginContract() {
 
     @BeforeEach
     fun setUp(testInfo: TestInfo) {
-        Io.installProvider(OkioIoProvider)
         operations = operationsByCase.getOrPut(testInfo.testMethod.get().name) { ConcurrentLinkedQueue() }
     }
 

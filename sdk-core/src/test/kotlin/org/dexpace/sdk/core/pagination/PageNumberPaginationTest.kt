@@ -10,16 +10,10 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PageNumberPaginationTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/things")

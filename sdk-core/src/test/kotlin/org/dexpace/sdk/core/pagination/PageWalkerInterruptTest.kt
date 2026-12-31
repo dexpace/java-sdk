@@ -11,7 +11,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import java.io.InterruptedIOException
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,11 +18,6 @@ import kotlin.test.assertTrue
 
 /** Unit tests for [PageWalker] interruption handling (XCUT-1). */
 class PageWalkerInterruptTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun pageOf(vararg items: String): Page<String> {
         val req = Request.builder().method(Method.GET).url("https://api.example/items").build()
         return Page(textResponse(req, items.joinToString(",")), items.toList())

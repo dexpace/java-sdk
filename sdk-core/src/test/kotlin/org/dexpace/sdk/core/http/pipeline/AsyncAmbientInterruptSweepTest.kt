@@ -49,7 +49,6 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -60,7 +59,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -77,11 +75,6 @@ import kotlin.test.assertTrue
  */
 class AsyncAmbientInterruptSweepTest {
     private val directExecutor = Executor { it.run() }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun ambientInterruptExecutor(): Executor =
         Executor { task ->

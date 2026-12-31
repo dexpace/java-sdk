@@ -102,7 +102,7 @@ class JdkIoProviderTest {
         val source = JdkIoProvider.source(input)
         var readTotal = 0L
         while (true) {
-            val n = source.read(scratch, READ_CHUNK_BYTES)
+            val n = source.read(scratch, IO_CHUNK_BYTES)
             if (n == -1L) break
             scratch.clear()
             readTotal += n

@@ -17,7 +17,6 @@ import java.io.IOException
 import java.io.UncheckedIOException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,8 +28,6 @@ import kotlin.test.assertTrue
  * regression (the held page is released when a short-circuited page stream is closed).
  */
 class PaginatorCloseTest {
-    @BeforeTest fun setup() = installIoProvider()
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")

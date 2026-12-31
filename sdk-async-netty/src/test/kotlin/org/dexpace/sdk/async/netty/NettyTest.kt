@@ -19,11 +19,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.StubAsyncSender
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.LoggerFactory
@@ -43,7 +41,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -59,11 +56,6 @@ private const val RACES_PER_RUN = 1_000
 class NettyTest {
     private val promiseExecutor = DefaultEventExecutor()
     private val workerExecutor: ExecutorService = namedExecutor("netty-sdk-worker")
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @AfterTest
     fun shutdown() {

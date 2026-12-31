@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ## Thread-safety
  *
- * Not safe for concurrent use. Lazy [buffer] init uses [LazyThreadSafetyMode.NONE] to match.
+ * Not safe for concurrent use.
  * [closed] is atomic only so that a `close()` on one thread is observable elsewhere; the
  * sink itself is single-threaded.
  */
@@ -32,8 +32,6 @@ internal class OkioBufferedSink(internal val delegate: okio.BufferedSink) : Buff
      * [IOException] if it has, mirroring the `OkioBufferedSource` closed-flag pattern.
      */
     private val closed = AtomicBoolean(false)
-
-    override val buffer: Buffer by lazy(LazyThreadSafetyMode.NONE) { OkioBuffer(delegate.buffer) }
 
     /** Throws [IOException] if this sink has already been closed. */
     private fun checkOpen() {
@@ -139,11 +137,5 @@ internal class OkioBufferedSink(internal val delegate: okio.BufferedSink) : Buff
                 this@OkioBufferedSink.close()
             }
         }
-    }
-
-    override fun emit(): BufferedSink {
-        checkOpen()
-        delegate.emit()
-        return this
     }
 }

@@ -8,9 +8,6 @@
 package org.dexpace.sdk.transport.okhttp
 
 import okhttp3.OkHttpClient
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,17 +24,8 @@ import kotlin.test.assertTrue
  *
  * The tests inspect the OkHttp client's dispatcher executor (`isShutdown`) directly,
  * because OkHttp exposes those properties publicly — no spy/mocking framework needed.
- *
- * `Io.installProvider(OkioIoProvider)` is invoked in `@BeforeTest` to satisfy the SDK's
- * I/O contract; the close tests don't exercise the IO path but the install is cheap and
- * idempotent.
  */
 class OkHttpTransportCloseTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `builder-built transport shuts down its dispatcher executor on close`() {
         val transport = OkHttpTransport.builder().build()

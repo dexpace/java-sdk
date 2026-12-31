@@ -18,11 +18,8 @@ import okhttp3.tls.HeldCertificate
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.InetSocketAddress
 import java.net.Proxy
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -36,11 +33,6 @@ import kotlin.test.assertSame
  * OkHttp unchanged, as `OkHttpTransport.create` documents.
  */
 class OkHttpTunnelProxyAuthTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val proxyCredential: String = Credentials.basic("proxy-user", "proxy-password")
 
     private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {

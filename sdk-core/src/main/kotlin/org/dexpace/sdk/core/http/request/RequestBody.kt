@@ -12,8 +12,8 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES_INT
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.serde.Serde
 import java.io.EOFException
 import java.io.IOException
@@ -67,7 +67,7 @@ public abstract class RequestBody {
     /**
      * Returns a replayable equivalent of this body. If [isReplayable] is already true,
      * returns `this`. Otherwise drains [writeTo] once into an in-memory [Buffer] obtained
-     * from [provider] and returns a buffer-backed body.
+     * from [Io.provider] and returns a buffer-backed body.
      *
      * **The original body must be considered consumed after this method returns** — for
      * stream-backed bodies the underlying stream is exhausted by the buffering step.
@@ -77,10 +77,9 @@ public abstract class RequestBody {
      * partially consumed; the caller has no way to recover from this state. Callers should
      * use `toReplayable` only when they trust the body's `writeTo` not to fail mid-write.
      */
-    @JvmOverloads
-    public open fun toReplayable(provider: IoProvider = Io.provider): RequestBody {
+    public open fun toReplayable(): RequestBody {
         if (isReplayable()) return this
-        val buffer = provider.buffer()
+        val buffer = Io.provider.buffer()
         writeTo(buffer)
         return BufferRequestBody(buffer, mediaType(), buffer.size)
     }
@@ -373,10 +372,6 @@ private class BufferedSourceRequestBody(
     }
 }
 
-// Scratch buffer size for InputStream → BufferedSink copies; 8 KiB matches the historical
-// Okio segment size and keeps per-call allocation predictable on hot paths.
-private const val COPY_CHUNK_BYTES = 8 * 1024
-
 /**
  * Reads exactly [length] bytes from [input] and writes them to [sink] through a scratch array of
  * at most [chunkBytes].
@@ -390,7 +385,7 @@ internal fun copyExactly(
     input: InputStream,
     sink: BufferedSink,
     length: Long,
-    chunkBytes: Int = COPY_CHUNK_BYTES,
+    chunkBytes: Int = IO_CHUNK_BYTES_INT,
 ) {
     if (length == 0L) return // legitimate empty body — avoid the scratch allocation
     val chunk = ByteArray(minOf(chunkBytes.toLong(), length).toInt())

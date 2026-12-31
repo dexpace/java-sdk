@@ -33,7 +33,6 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.withIoProvider
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.jdkhttp.internal.JdkRequestBodyAdapter
 import java.io.ByteArrayOutputStream
@@ -84,9 +83,6 @@ import kotlin.test.assertTrue
 /**
  * MockWebServer-driven matrix exercising [JdkHttpTransport] over [org.dexpace.sdk.core.client.HttpTransport].
  *
- * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
- * idempotent for the same provider so repeated invocations across tests are a no-op.
- *
  * Streaming body coverage exercises both branches of the `JdkRequestBodyAdapter` threshold:
  *  - 1 KB / 32 KB → eager (`BodyPublishers.ofByteArray`)
  *  - 100 KB / 5 MB → piped (`BodyPublishers.ofInputStream`, re-declared through
@@ -107,7 +103,6 @@ class JdkHttpTransportTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         // HTTP/1.1 default — MockWebServer's plaintext server speaks HTTP/1.1 and the JDK
         // falls back to it when ALPN negotiation is unavailable on plaintext sockets.
         transport =
@@ -1408,10 +1403,11 @@ class JdkHttpTransportTest {
         // cause chain, not end the stream cleanly after the first chunk (for this unknown-length body,
         // a truncated chunked upload reported as complete).
         val swallowed = AtomicReference<IOException?>()
+        val base = Io.provider
         val provider =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun sink(output: OutputStream): BufferedSink =
-                    OkioIoProvider.sink(SwallowingOutputStream(output, swallowed))
+                    base.sink(SwallowingOutputStream(output, swallowed))
             }
         val first = ByteArray(16) { it.toByte() }
         val firstReaderGone = CountDownLatch(1)
@@ -1597,10 +1593,10 @@ class JdkHttpTransportTest {
         // streamed body must still be sent whole with its Content-Length, and a body that overruns its
         // declared length (every byte-wise overrun is aligned: the accepted prefix is exactly the
         // declared length) must fail promptly without the server ever receiving a complete request.
+        val base = Io.provider
         val provider =
-            object : IoProvider by OkioIoProvider {
-                override fun sink(output: OutputStream): BufferedSink =
-                    OkioIoProvider.sink(ByteWiseOutputStream(output))
+            object : IoProvider by base {
+                override fun sink(output: OutputStream): BufferedSink = base.sink(ByteWiseOutputStream(output))
             }
         val declared = 96 * 1024
         val bytes = randomBytes(declared, seed = 9601L)
@@ -1660,8 +1656,9 @@ class JdkHttpTransportTest {
         // with the transport-failure type carrying the provider's failure — not end the pipe cleanly
         // and send an empty (here: unknown-length, chunked) body as if it were whole.
         val failure = IllegalStateException("no sink for the body writer")
+        val base = Io.provider
         val provider =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun sink(output: java.io.OutputStream): BufferedSink = throw failure
             }
         for (async in listOf(false, true)) {

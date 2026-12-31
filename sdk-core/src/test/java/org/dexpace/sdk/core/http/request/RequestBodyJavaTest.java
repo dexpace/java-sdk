@@ -17,8 +17,6 @@ import org.dexpace.sdk.core.http.common.MediaType;
 import org.dexpace.sdk.core.io.Buffer;
 import org.dexpace.sdk.core.io.BufferedSource;
 import org.dexpace.sdk.core.io.Io;
-import org.dexpace.sdk.io.okio.OkioIoProvider;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,11 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the class-level static stubs reached from Java syntax.
  */
 final class RequestBodyJavaTest {
-
-    @BeforeAll
-    static void installProvider() {
-        Io.INSTANCE.installProvider(OkioIoProvider.INSTANCE);
-    }
 
     @Test
     void createFromByteArrayCallsClassLevelStatic() {

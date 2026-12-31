@@ -25,9 +25,6 @@ internal class JdkBufferedSink(
     private val buf = SegmentBuffer()
     private val closed = AtomicBoolean(false)
 
-    override val buffer: Buffer
-        get() = buf
-
     private fun checkOpen() {
         if (closed.get()) {
             throw IOException("sink closed")
@@ -89,7 +86,7 @@ internal class JdkBufferedSink(
         checkOpen()
         var total = 0L
         while (true) {
-            val read = source.readStrict(buf, READ_CHUNK_BYTES)
+            val read = source.readStrict(buf, IO_CHUNK_BYTES)
             if (read == -1L) break
             total += read
             emitCompleteSegments()
@@ -168,15 +165,6 @@ internal class JdkBufferedSink(
     }
 
     @Throws(IOException::class)
-    override fun emit(): BufferedSink {
-        checkOpen()
-        if (buf.size > 0L) {
-            downstream.write(buf, buf.size)
-        }
-        return this
-    }
-
-    @Throws(IOException::class)
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         var thrown: Throwable? = null
@@ -236,7 +224,7 @@ internal class OutputStreamSink(
         }
         var left = byteCount
         while (left > 0L) {
-            val step = minOf(left, READ_CHUNK_BYTES)
+            val step = minOf(left, IO_CHUNK_BYTES)
             output.write(source.readByteArray(step))
             left -= step
         }

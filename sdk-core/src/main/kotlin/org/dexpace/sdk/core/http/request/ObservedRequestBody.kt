@@ -12,7 +12,6 @@ import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.io.TeeSink
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -50,12 +49,10 @@ internal class ObservedRequestBody private constructor(
 ) : RequestBody() {
     internal constructor(
         delegate: RequestBody,
-        provider: IoProvider = Io.provider,
         tapLimit: Long = Long.MAX_VALUE,
-    ) : this(delegate, CaptureState(provider, tapLimit))
+    ) : this(delegate, CaptureState(tapLimit))
 
     private class CaptureState(
-        val provider: IoProvider,
         tapLimit: Long,
     ) : TeeSink.Tap {
         init {
@@ -97,7 +94,7 @@ internal class ObservedRequestBody private constructor(
                 totalBytes.addAndGet(totalByteCount)
                 return
             }
-            val scratch = copyScratch ?: provider.buffer().also { copyScratch = it }
+            val scratch = copyScratch ?: Io.provider.buffer().also { copyScratch = it }
             scratch.clear()
             source.copyTo(scratch, offset = 0L, byteCount = copyCount)
             val chunk = scratch.readByteArray()
@@ -173,19 +170,19 @@ internal class ObservedRequestBody private constructor(
 
     override fun isReplayable(): Boolean = delegate.isReplayable()
 
-    override fun toReplayable(provider: IoProvider): RequestBody =
+    override fun toReplayable(): RequestBody =
         if (delegate.isReplayable()) {
             this
         } else {
             // Share the same CaptureState so writing through the replayable rewrite still
             // updates the original wrapper's snapshot and total byte count (SD-63, #254).
-            ObservedRequestBody(delegate.toReplayable(provider), capture)
+            ObservedRequestBody(delegate.toReplayable(), capture)
         }
 
     @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         capture.reset()
-        val tee = TeeSink(sink, capture, capture.provider, capture.maxPreviewBytes.toLong())
+        val tee = TeeSink(sink, capture, capture.maxPreviewBytes.toLong())
         try {
             delegate.writeTo(tee)
         } finally {

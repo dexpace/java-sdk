@@ -10,11 +10,13 @@ package org.dexpace.sdk.core.io
 import java.io.IOException
 
 /**
- * The chunk the core reads a body in, so buffers grow with what arrives and never with a declared
- * length (#348 tracks the copies of this size that `RequestBody`, `ResponseHandler` and `TeeSink`
- * still declare).
+ * Standard 8 KiB chunk size used for streaming body reads, copies, drains, and segment sizing
+ * across `sdk-core`, so buffers grow with what arrives rather than a declared length (#348).
  */
-internal const val READ_CHUNK_BYTES: Long = 8192L
+internal const val IO_CHUNK_BYTES: Long = 8192L
+
+/** Int form of [IO_CHUNK_BYTES] for byte-array and segment allocations. */
+internal const val IO_CHUNK_BYTES_INT: Int = 8192
 
 /**
  * Reads up to [byteCount] bytes from this [Source] into [sink], treating a `0` return for a

@@ -49,9 +49,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.tls)
 
-    // SLF4J is `compileOnly` on every Kotlin module (added by the root build); the sample needs a
-    // real binding at runtime so the pipeline's instrumentation logging has somewhere to go. NOP
-    // keeps the console output limited to what the sample prints itself.
+    // sdk-core declares api(libs.slf4j.api); the sample provides a runtime binding so the
+    // pipeline's instrumentation logging has somewhere to go. NOP keeps the console output
+    // limited to what the sample prints itself.
     runtimeOnly(libs.slf4j.nop)
 
     testImplementation(kotlin("test"))

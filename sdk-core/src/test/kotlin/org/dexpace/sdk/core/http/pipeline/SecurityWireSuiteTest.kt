@@ -40,12 +40,10 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.io.File
 import java.lang.reflect.Modifier
@@ -57,7 +55,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -77,11 +74,6 @@ class SecurityWireSuiteTest {
     private val xHookSecret = HttpHeaderName.of("X-Hook-Secret")
     private val certs: Pair<HandshakeCertificates, HandshakeCertificates> = localhostCerts()
     private val pool = Executors.newFixedThreadPool(2)
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @AfterTest
     fun tearDown() {

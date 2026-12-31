@@ -32,7 +32,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -48,7 +47,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -64,11 +62,6 @@ import kotlin.test.assertTrue
  */
 @Timeout(30)
 class AuthChallengeAndHardeningTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     // ---- Non-blocking onChallengeAsync & single-threaded executor deadlock regression ---------
 
     @Test

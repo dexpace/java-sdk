@@ -11,16 +11,10 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.util.stream.Collectors
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class CursorPaginationTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")

@@ -16,11 +16,9 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,11 +29,6 @@ import kotlin.test.assertTrue
 
 class ResponseBufferedAndPeekTest {
     private val sampleRequest = Request.builder().method(Method.GET).url(URL("https://api.example/v1")).build()
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun responseWith(body: ResponseBody?): Response =
         Response.builder()

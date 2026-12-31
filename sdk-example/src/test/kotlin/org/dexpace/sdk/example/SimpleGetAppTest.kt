@@ -16,7 +16,6 @@ import kotlin.test.Test
 class SimpleGetAppTest {
     @Test
     fun minimalGetRunsWithoutThrowing() {
-        installIoProvider()
         runSimpleGet()
     }
 }

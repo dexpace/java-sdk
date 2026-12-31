@@ -18,7 +18,7 @@ import org.dexpace.sdk.transport.okhttp.OkHttpTransport
  *
  * No TLS, no auth, no serde — just Sender.of(transport) and Request.get(url).
  * A MockWebServer provides a deterministic local endpoint so the sample runs with no network.
- * sdk-io-okio3 on the classpath registers itself automatically; no explicit installProvider() call
+ * sdk-core ships a built-in standard-library IoProvider by default; no explicit installProvider() call
  * is needed.
  *
  * Run via SimpleGetAppTest or by invoking main() directly (`./gradlew :sdk-example:run` runs

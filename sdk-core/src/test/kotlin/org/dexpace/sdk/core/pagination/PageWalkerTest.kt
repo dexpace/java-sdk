@@ -11,7 +11,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -20,8 +19,6 @@ import kotlin.test.assertEquals
  * page-closing semantics (`maxPages` validation lives on `Paginator` and `PagedIterable`, #414).
  */
 class PageWalkerTest {
-    @BeforeTest fun setup() = installIoProvider()
-
     private fun request(): Request =
         Request.builder().url(URL("https://api.example.com/items")).method(Method.GET).build()
 

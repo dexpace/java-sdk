@@ -18,7 +18,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.net.URL
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -28,11 +27,6 @@ import kotlin.test.assertNull
  * `UrlResolver.resolveHttpTarget`, and transport `canSend` gating (PAGE-18, PAGE-19, PAGE-20).
  */
 class LinkHeaderPaginationTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(url: String = "https://api.example.com/repo/issues"): Request =
         Request.builder()
             .url(url)

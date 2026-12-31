@@ -16,7 +16,6 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
@@ -28,7 +27,6 @@ import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,11 +40,6 @@ import kotlin.test.assertTrue
  * classification, envelope unwrapping, and interrupt-flag handling (SD-29, SD-32).
  */
 class TransportFailuresTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `checkBeforeSend enforces cancelled, call deadline, thread interrupt, and attempt deadline in order`() {
         val clock = ManualClock()

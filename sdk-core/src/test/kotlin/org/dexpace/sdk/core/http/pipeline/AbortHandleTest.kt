@@ -21,11 +21,9 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.buffer
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.response.fireAbortHandle
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -34,7 +32,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -43,11 +40,6 @@ import kotlin.test.assertTrue
 /** What still reaches the exchange of a response once the call that sent it has ended (PIPE-43, SSE-31). */
 class AbortHandleTest {
     private val sampleReq = TestExecutors.sampleRequest("/abort-handle")
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private enum class Settle(
         val apply: (CompletableFuture<String>) -> Unit,

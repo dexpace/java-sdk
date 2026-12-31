@@ -16,15 +16,12 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class PageTest {
-    @BeforeTest fun setup() = installIoProvider()
-
     private fun request(): Request =
         Request.builder().method(
             Method.GET,

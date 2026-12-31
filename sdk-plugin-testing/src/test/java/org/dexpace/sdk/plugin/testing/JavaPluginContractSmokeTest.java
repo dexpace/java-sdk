@@ -11,9 +11,6 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName;
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline;
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin;
 import org.dexpace.sdk.core.http.pipeline.Position;
-import org.dexpace.sdk.core.io.Io;
-import org.dexpace.sdk.io.okio.OkioIoProvider;
-import org.junit.jupiter.api.BeforeEach;
 
 /**
  * Verifies that a plain Java 8 test class can subclass {@link HttpPluginContract} directly without
@@ -36,11 +33,6 @@ class JavaPluginContractSmokeTest extends HttpPluginContract {
                             (request, call) -> request.newBuilder().setHeader(HEADER, "ok").build());
                 }
             };
-
-    @BeforeEach
-    void setUpIo() {
-        Io.installProvider(OkioIoProvider.INSTANCE);
-    }
 
     @Override
     protected HttpPlugin plugin() {

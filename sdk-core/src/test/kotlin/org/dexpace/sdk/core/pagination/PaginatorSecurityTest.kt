@@ -42,7 +42,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -67,11 +66,6 @@ class PaginatorSecurityTest {
             val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
-
-    @BeforeTest
-    fun setUp() {
-        installIoProvider()
-    }
 
     @AfterTest
     fun tearDown() {

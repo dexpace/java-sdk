@@ -33,7 +33,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
-    testImplementation(project(":sdk-io-okio3"))
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.kotlinx.coroutines.jdk8)
     testImplementation(libs.kotlinx.coroutines.test)

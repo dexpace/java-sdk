@@ -45,7 +45,6 @@ import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.core.testing.StubAsyncSender
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.Closeable
 import java.io.IOException
@@ -66,7 +65,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -85,11 +83,6 @@ private const val PREVIEW_LIMIT_BYTES = 64
  * non-VM primary failures per PIPE-57 and SEAM-30) and that EOF auto-closes never swallow VM errors.
  */
 class ErrorExitCloseSweepTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `AsyncDriver runFirstSegment suppresses close IOException and promotes close VME`() {
         val scopeBoomIo = IllegalStateException("segment close boom (io)")

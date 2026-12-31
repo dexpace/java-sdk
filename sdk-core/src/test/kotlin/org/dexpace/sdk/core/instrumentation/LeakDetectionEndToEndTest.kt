@@ -31,7 +31,6 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakSystemProperties
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.IOException
@@ -39,7 +38,6 @@ import java.io.InputStream
 import java.io.SequenceInputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -59,11 +57,6 @@ import kotlin.test.assertNull
  * proving with an unclosed control body that reports were flowing meanwhile.
  */
 class LeakDetectionEndToEndTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `an unclosed ResponseBody that is dropped produces exactly one WARN`() {
         val (fake, settings) = recordingSettings()

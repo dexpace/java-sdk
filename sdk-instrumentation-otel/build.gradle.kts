@@ -23,7 +23,6 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(project(":sdk-plugin-testing"))
-    testImplementation(project(":sdk-io-okio3"))
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.slf4j.api)

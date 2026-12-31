@@ -16,7 +16,6 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -26,7 +25,6 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -44,22 +42,17 @@ import kotlin.test.assertTrue
  * source open failure, concurrent read/close races, and leak-detector deregistration.
  */
 class ObservedResponseBodyTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `reports original mediaType and contentLength regardless of preview cap`() {
         val mediaType = MediaType.parse("application/json; charset=utf-8")
-        val raw = ResponseBody.create(OkioIoProvider.source("0123456789".toByteArray()), mediaType, 10L)
+        val raw = ResponseBody.create(Io.provider.source("0123456789".toByteArray()), mediaType, 10L)
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 4) {}
 
         assertEquals(mediaType, observed.mediaType())
         assertEquals(10L, observed.contentLength())
         assertEquals("0123456789", observed.string())
 
-        val unknownLengthRaw = ResponseBody.create(OkioIoProvider.source("abc".toByteArray()), mediaType, -1L)
+        val unknownLengthRaw = ResponseBody.create(Io.provider.source("abc".toByteArray()), mediaType, -1L)
         val observedUnknown = ObservedResponseBody(unknownLengthRaw, maxPreviewBytes = 64) {}
         assertEquals(-1L, observedUnknown.contentLength())
         observedUnknown.close()
@@ -71,7 +64,7 @@ class ObservedResponseBodyTest {
         for (len in listOf(0, cap - 1, cap, cap + 1)) {
             val payload = "a".repeat(len).toByteArray()
             val observations = CopyOnWriteArrayList<BodyObservation>()
-            val raw = ResponseBody.create(OkioIoProvider.source(payload), MediaType.parse("text/plain"), len.toLong())
+            val raw = ResponseBody.create(Io.provider.source(payload), MediaType.parse("text/plain"), len.toLong())
             val observed = ObservedResponseBody(raw, maxPreviewBytes = cap) { observations.add(it) }
 
             val readBack = observed.bytes()
@@ -86,7 +79,7 @@ class ObservedResponseBodyTest {
 
         // Zero preview cap still counts totalBytes and delivers full body.
         val observations = CopyOnWriteArrayList<BodyObservation>()
-        val raw = ResponseBody.create(OkioIoProvider.source("hello".toByteArray()))
+        val raw = ResponseBody.create(Io.provider.source("hello".toByteArray()))
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 0) { observations.add(it) }
         assertEquals("hello", observed.string())
         val obs = observations.single()
@@ -106,7 +99,7 @@ class ObservedResponseBodyTest {
 
                 override fun contentLength(): Long = 3L
 
-                override fun source(): BufferedSource = OkioIoProvider.source("abc".toByteArray())
+                override fun source(): BufferedSource = Io.provider.source("abc".toByteArray())
 
                 override fun close() {
                     closeCalls.incrementAndGet()
@@ -125,7 +118,7 @@ class ObservedResponseBodyTest {
         val eofObservations = CopyOnWriteArrayList<BodyObservation>()
         val eofOriginal =
             object : ResponseBody() {
-                private val src = OkioIoProvider.source("hello".toByteArray())
+                private val src = Io.provider.source("hello".toByteArray())
 
                 override fun mediaType(): MediaType? = null
 
@@ -153,7 +146,7 @@ class ObservedResponseBodyTest {
         val observations = CopyOnWriteArrayList<BodyObservation>()
         val observed = ObservedResponseBody(original, maxPreviewBytes = 16) { observations.add(it) }
         val source = observed.source()
-        val sink = OkioIoProvider.buffer()
+        val sink = Io.provider.buffer()
 
         assertEquals("hello", source.readUtf8())
         assertEquals(1, original.closeCount, "the end releases the original")
@@ -161,7 +154,7 @@ class ObservedResponseBodyTest {
         assertEquals(-1L, source.read(sink, 1L))
         assertEquals(0L, source.read(sink, 0L))
         assertTrue(source.isExhausted())
-        assertNull(source.readUtf8Line())
+        assertEquals("", source.readUtf8())
         assertEquals(1, original.closeCount, "the original must be closed once")
         assertEquals(1, observations.size, "the body event must be emitted once")
     }
@@ -235,7 +228,7 @@ class ObservedResponseBodyTest {
             }
         val raw =
             object : ResponseBody() {
-                private val buffered = OkioIoProvider.bufferedSource(failingSource)
+                private val buffered = Io.provider.bufferedSource(failingSource)
 
                 override fun mediaType(): MediaType? = MediaType.parse("text/plain")
 
@@ -302,7 +295,7 @@ class ObservedResponseBodyTest {
     ): ResponseBody =
         object : ResponseBody() {
             private val src =
-                OkioIoProvider.bufferedSource(
+                Io.provider.bufferedSource(
                     object : Source {
                         override fun read(
                             sink: Buffer,
@@ -461,7 +454,7 @@ class ObservedResponseBodyTest {
 
                 override fun close() {}
             }
-        val raw = ResponseBody.create(OkioIoProvider.bufferedSource(chunkedSource))
+        val raw = ResponseBody.create(Io.provider.bufferedSource(chunkedSource))
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 24) { observations.add(it) }
 
         val full = observed.bytes()
@@ -514,7 +507,7 @@ class ObservedResponseBodyTest {
                 override fun close() {}
             }
         return object : ResponseBody() {
-            private val buffered = OkioIoProvider.bufferedSource(blockingSource)
+            private val buffered = Io.provider.bufferedSource(blockingSource)
 
             override fun mediaType(): MediaType? = MediaType.parse("text/plain")
 
@@ -587,7 +580,7 @@ class ObservedResponseBodyTest {
                 override fun close() {}
             }
         return object : ResponseBody() {
-            private val buffered = OkioIoProvider.bufferedSource(gateSource)
+            private val buffered = Io.provider.bufferedSource(gateSource)
 
             override fun mediaType(): MediaType? = null
 
@@ -616,14 +609,14 @@ class ObservedResponseBodyTest {
                 settings = settings,
                 sentinels = sentinels,
                 dropUnclosedControl = {
-                    WeakReference(ResponseBody.create(OkioIoProvider.source("control".toByteArray())))
+                    WeakReference(ResponseBody.create(Io.provider.source("control".toByteArray())))
                 },
             )
         }
     }
 
     private fun dropObservedReleasedByEof(): WeakReference<ResponseBody> {
-        val raw = ResponseBody.create(OkioIoProvider.source("eof-body".toByteArray()))
+        val raw = ResponseBody.create(Io.provider.source("eof-body".toByteArray()))
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) {}
         assertEquals("eof-body", observed.source().readUtf8())
         return WeakReference(raw)
@@ -639,14 +632,14 @@ class ObservedResponseBodyTest {
 
                 override fun close() {}
             }
-        val raw = ResponseBody.create(OkioIoProvider.bufferedSource(failing))
+        val raw = ResponseBody.create(Io.provider.bufferedSource(failing))
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) {}
         assertFailsWith<IOException> { observed.source().readUtf8() }
         return WeakReference(raw)
     }
 
     private fun dropObservedReleasedByCloseMidRead(): WeakReference<ResponseBody> {
-        val raw = ResponseBody.create(OkioIoProvider.source("mid-read-body".toByteArray()))
+        val raw = ResponseBody.create(Io.provider.source("mid-read-body".toByteArray()))
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) {}
         assertEquals("mid", observed.source().readUtf8(3L))
         observed.close()

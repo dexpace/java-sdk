@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.testing
 
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
-import org.dexpace.sdk.core.io.Io
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.Charset
@@ -19,8 +18,6 @@ import java.nio.charset.Charset
  * stream-copy loops can be verified to fail fast instead of spinning forever.
  */
 public class StubZeroReadBufferedSource : BufferedSource {
-    override val buffer: Buffer = Io.provider.buffer()
-
     override fun read(
         sink: Buffer,
         byteCount: Long,
@@ -45,18 +42,11 @@ public class StubZeroReadBufferedSource : BufferedSource {
 
     override fun readString(charset: Charset): String = throw IOException("zero read")
 
-    override fun readUtf8Line(): String? = throw IOException("zero read")
-
     override fun skip(byteCount: Long) {
         throw IOException("zero read")
     }
 
     override fun peek(): BufferedSource = this
-
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource = this
 
     override fun inputStream(): InputStream = throw IOException("zero read")
 

@@ -16,8 +16,8 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readStrict
 import org.dexpace.sdk.core.serde.Deserializer
@@ -63,7 +63,7 @@ public fun Response.buffer(maxBytes: Long): Response {
         var total = 0L
         val limit = maxBytes + 1L
         while (total < limit) {
-            val toRead = minOf(READ_CHUNK_BYTES, limit - total)
+            val toRead = minOf(IO_CHUNK_BYTES, limit - total)
             val n = src.readStrict(buffer, toRead)
             if (n < 0L) {
                 break
@@ -110,7 +110,7 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
             val buffer = Io.provider.buffer()
             var remaining = maxBytes
             while (remaining > 0L) {
-                val toRead = minOf(READ_CHUNK_BYTES, remaining)
+                val toRead = minOf(IO_CHUNK_BYTES, remaining)
                 val n = src.readStrict(buffer, toRead)
                 if (n < 0L) {
                     break

@@ -32,14 +32,12 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -62,7 +60,6 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -95,11 +92,6 @@ class AuthTest {
 
         /** `getTokenAsync` returning a stage another thread completes once the fetch waits on it. */
         GET_TOKEN_ASYNC_LATER,
-    }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
     }
 
     private fun runBothDrivers(block: (Driver) -> Unit) {

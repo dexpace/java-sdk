@@ -12,8 +12,6 @@ import io.netty.util.concurrent.EventExecutor
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.CallDriver
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
 import org.dexpace.sdk.plugin.testing.PinnedThreadListener
@@ -39,7 +37,6 @@ class NettyPluginContractTest : HttpPluginContract() {
 
     @BeforeEach
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         promiseExecutor = DefaultEventExecutor()
         workerExecutor =
             Executors.newCachedThreadPool { runnable ->

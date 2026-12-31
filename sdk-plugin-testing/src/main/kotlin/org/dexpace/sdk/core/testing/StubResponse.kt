@@ -77,13 +77,8 @@ public class StubResponse internal constructor(
 
         /**
          * Convenience: encode [content] as UTF-8 and use it as the response body. Sets the
-         * `Content-Type` header to [mediaType] when supplied.
-         *
-         * **Precondition: `Io.installProvider(...)` must have been called** before any test
-         * reads this body. The body source is resolved lazily via `Io.provider`; failure to
-         * install a provider causes an `IllegalStateException` on the first `body.source()`
-         * call rather than at [Builder] construction time. Tests that only inspect headers or
-         * status and never read the body may omit provider installation.
+         * `Content-Type` header to [mediaType] when supplied. The body source is resolved lazily
+         * via `Io.provider`.
          */
         @JvmOverloads
         public fun body(

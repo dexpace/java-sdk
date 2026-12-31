@@ -21,11 +21,9 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -68,7 +66,6 @@ class BearerSharedFetchTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         pool = Executors.newCachedThreadPool()
     }
 

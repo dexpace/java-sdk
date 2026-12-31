@@ -141,8 +141,7 @@ class ClientLoggerTest {
     fun `first ClientLogger construction rejects SLF4J 1_7 with actionable IllegalStateException`() {
         val error =
             assertFailsWith<IllegalStateException> {
-                val logger = ClientLogger("org.dexpace.slf4j17.test")
-                logger.atInfo().log("unreachable")
+                ClientLogger("org.dexpace.slf4j17.test")
             }
         val message = error.message.orEmpty()
         assertTrue(message.contains("2.0"), "Expected message to name SLF4J 2.0: $message")

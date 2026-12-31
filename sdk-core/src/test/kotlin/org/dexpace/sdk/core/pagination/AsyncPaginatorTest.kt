@@ -41,7 +41,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -59,11 +58,6 @@ class AsyncPaginatorTest {
             val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
-
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
 
     private fun initialRequest(): Request =
         Request.builder()

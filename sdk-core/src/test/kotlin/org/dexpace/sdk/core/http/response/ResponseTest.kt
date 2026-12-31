@@ -15,9 +15,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -29,11 +27,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ResponseTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun request(): Request =
         Request.builder()
             .url("https://api.example.test/p")
@@ -452,11 +445,6 @@ class ResponseTest {
 }
 
 class ResponseBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `create returns a body whose source emits the supplied bytes`() {
         val payload = "hello".toByteArray()

@@ -9,8 +9,9 @@ package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES_INT
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
 import java.io.InputStream
@@ -71,7 +72,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
                 return null
             }
             val buffer = readBuffer ?: Io.provider.buffer().also { readBuffer = it }
-            val bytesRead = source.readStrict(buffer, READ_CHUNK_BYTES)
+            val bytesRead = source.readStrict(buffer, IO_CHUNK_BYTES)
             if (bytesRead == -1L) {
                 eof = true
                 parser.endOfInput()
@@ -86,7 +87,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
         bytesRead: Long,
     ) {
         val stream = readStream ?: buffer.inputStream().also { readStream = it }
-        val chunk = scratch ?: ByteArray(READ_CHUNK_BYTES.toInt()).also { scratch = it }
+        val chunk = scratch ?: ByteArray(IO_CHUNK_BYTES_INT).also { scratch = it }
         var remaining = bytesRead
         while (remaining > 0L) {
             val toRead = minOf(remaining, chunk.size.toLong()).toInt()

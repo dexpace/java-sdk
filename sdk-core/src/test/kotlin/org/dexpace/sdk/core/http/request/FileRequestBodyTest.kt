@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
@@ -21,7 +20,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,11 +29,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FileRequestBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val tempFiles = mutableListOf<Path>()
 
     @AfterTest
@@ -150,7 +143,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         val body = FileRequestBody(file)
-        assertSame(body, body.toReplayable(Io.provider))
+        assertSame(body, body.toReplayable())
     }
 
     @Test

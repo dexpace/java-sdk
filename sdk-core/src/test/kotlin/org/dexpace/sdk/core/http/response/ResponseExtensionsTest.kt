@@ -19,9 +19,7 @@ import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.Serializer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,11 +29,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ResponseExtensionsTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun request(): Request =
         Request.builder()
             .url("https://api.example.test/")

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
@@ -92,17 +93,11 @@ public fun interface ResponseHandler<out T> {
                     // closed deterministically so its segments are recycled even if the drain
                     // throws mid-stream, rather than leaning on the GC.
                     Io.provider.buffer().use { scratch ->
-                        while (source.readStrict(scratch, DRAIN_CHUNK_BYTES) != -1L) {
+                        while (source.readStrict(scratch, IO_CHUNK_BYTES) != -1L) {
                             scratch.clear()
                         }
                     }
                 }
             }
-
-        /**
-         * Per-read pump size for the discarding drain — a reasonable chunk size. `read` treats it
-         * as an upper bound, so the exact value is not load-bearing for correctness.
-         */
-        private const val DRAIN_CHUNK_BYTES: Long = 8 * 1024
     }
 }

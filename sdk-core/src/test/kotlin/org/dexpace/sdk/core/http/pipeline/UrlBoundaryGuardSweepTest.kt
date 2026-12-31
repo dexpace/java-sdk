@@ -29,7 +29,6 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlResolver
 import org.dexpace.sdk.core.internal.UrlSyntax
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.pagination.LinkHeaderPaginationStrategy
 import org.dexpace.sdk.core.pagination.PageResult
 import org.dexpace.sdk.core.pagination.PaginationStrategy
@@ -38,7 +37,6 @@ import org.dexpace.sdk.core.pagination.RequestRebuilder
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.management.ManagementFactory
 import java.net.MalformedURLException
@@ -46,7 +44,6 @@ import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -64,11 +61,6 @@ import kotlin.test.assertTrue
  */
 class UrlBoundaryGuardSweepTest {
     private val defaultCanSendTransport = HttpTransport { req, _ -> okResponse(req) }
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun tryUrl(
         protocol: String,

@@ -35,19 +35,12 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
-import org.junit.jupiter.api.BeforeEach
 import java.net.URL
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Base class installing [OkioIoProvider] before every built-in plugin contract case. */
-abstract class BuiltInPluginContractBase : HttpPluginContract() {
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-}
+/** Base class installing [Io.provider] before every built-in plugin contract case. */
+abstract class BuiltInPluginContractBase : HttpPluginContract()
 
 /** Contract suite for the built-in [Redirect] plugin (§10.2). */
 class RedirectPluginContractTest : BuiltInPluginContractBase() {

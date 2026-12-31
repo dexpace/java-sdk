@@ -20,11 +20,8 @@ import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.http.response.exception.ServerErrorException
 import org.dexpace.sdk.core.http.response.exception.ServiceUnavailableException
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -41,11 +38,6 @@ import kotlin.test.assertTrue
  * and asynchronous (`sendAsync`) drivers.
  */
 class HttpErrorMappingTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun getRequest(url: String = "https://api.example.com/thing"): Request =
         Request.builder()
             .method(Method.GET)

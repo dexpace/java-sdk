@@ -33,7 +33,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
-    testImplementation(project(":sdk-io-okio3"))
     testImplementation(project(":sdk-transport-okhttp"))
     testRuntimeOnly(libs.slf4j.nop)
 }

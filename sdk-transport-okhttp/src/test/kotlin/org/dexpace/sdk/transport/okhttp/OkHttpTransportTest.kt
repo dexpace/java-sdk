@@ -38,7 +38,6 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
@@ -73,9 +72,6 @@ import kotlin.test.assertTrue
 /**
  * MockWebServer-driven matrix exercising [OkHttpTransport] over [org.dexpace.sdk.core.client.HttpTransport].
  *
- * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
- * idempotent for the same provider so repeated invocations across tests are a no-op.
- *
  * The 5 MB streaming case uses pre-allocated byte arrays; the assertion is MD5 round-trip
  * to keep test memory bounded.
  */
@@ -87,7 +83,6 @@ class OkHttpTransportTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         transport = OkHttpTransport.builder().build()
     }
 

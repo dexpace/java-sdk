@@ -22,20 +22,12 @@ import org.dexpace.sdk.core.http.request.Method;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 import org.dexpace.sdk.core.http.response.Status;
-import org.dexpace.sdk.core.io.Io;
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody;
 import org.dexpace.sdk.core.testing.FakeHttpTransport;
-import org.dexpace.sdk.io.okio.OkioIoProvider;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /** Java callers of {@link AsyncPaginator}'s constructors. */
 class AsyncPaginatorJavaTest {
-
-    @BeforeEach
-    void installIo() {
-        Io.INSTANCE.installProvider(OkioIoProvider.INSTANCE);
-    }
 
     @Test
     void executorConstructorRunsTheWalkForASenderWithNoExecutor() throws Exception {

@@ -27,14 +27,11 @@ import org.dexpace.sdk.core.http.response.PeekedResponse
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.peek
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.File
 import java.lang.reflect.Modifier
 import java.net.InetSocketAddress
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -122,11 +119,6 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.plugins.Tracing",
                 "org.dexpace.sdk.core.http.pipeline.plugins.UserAgent",
             )
-    }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
     }
 
     private fun okResponse(

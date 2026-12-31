@@ -13,7 +13,6 @@ import java.io.IOException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.Collectors
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,8 +21,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PagedIterableTest {
-    @BeforeTest fun setup() = installIoProvider()
-
     private fun request(): Request =
         Request.builder().url(URL("https://api.example.com/items")).method(Method.GET).build()
 

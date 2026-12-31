@@ -29,7 +29,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.core.testing.StalledResponseBody
 import org.dexpace.sdk.core.testing.StubAsyncSender
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.DelayedHeadersTestServer
 import org.dexpace.sdk.plugin.testing.StalledSseTestServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
@@ -56,7 +55,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -69,11 +67,6 @@ private const val RACE_RUNS = 10
 private const val RACES_PER_RUN = 1_000
 
 class ReactorTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `sendMono completes with the response on subscribe`() {
         val sender = Sender { request, _ -> mockResponse(request, 200) }

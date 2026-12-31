@@ -40,7 +40,6 @@ import java.nio.charset.Charset
 internal class TeeSink internal constructor(
     private val primary: BufferedSink,
     private val tap: Tap,
-    private val provider: IoProvider,
     tapLimit: Long = Long.MAX_VALUE,
 ) : BufferedSink {
     /**
@@ -50,9 +49,8 @@ internal class TeeSink internal constructor(
     internal constructor(
         primary: BufferedSink,
         tap: Buffer,
-        provider: IoProvider,
         tapLimit: Long = Long.MAX_VALUE,
-    ) : this(primary, BufferTap(tap), provider, tapLimit)
+    ) : this(primary, BufferTap(tap), tapLimit)
 
     /**
      * Consumer receiving mirrored slices and skipped byte counts from a [TeeSink].
@@ -103,17 +101,6 @@ internal class TeeSink internal constructor(
     internal var totalBytesWritten: Long = 0L
         private set
 
-    /**
-     * Direct buffer access is unsupported on a `TeeSink`: writes into the buffer would bypass
-     * mirroring or the primary sink, silently corrupting the wire body (`IO-28`).
-     */
-    override val buffer: Buffer
-        get() =
-            throw UnsupportedOperationException(
-                "TeeSink does not expose a backing buffer; use the typed write methods so " +
-                    "bytes reach both the primary sink and the tap.",
-            )
-
     @Throws(IOException::class)
     override fun write(
         source: Buffer,
@@ -162,7 +149,7 @@ internal class TeeSink internal constructor(
         var total = 0L
         try {
             while (true) {
-                val read = source.readStrict(stage, SCRATCH_BYTES)
+                val read = source.readStrict(stage, IO_CHUNK_BYTES)
                 if (read == -1L) {
                     break
                 }
@@ -230,13 +217,7 @@ internal class TeeSink internal constructor(
         }
     }
 
-    @Throws(IOException::class)
-    override fun emit(): BufferedSink {
-        primary.emit()
-        return this
-    }
-
-    private fun ensureScratch(): Buffer = scratch ?: provider.buffer().also { scratch = it }
+    private fun ensureScratch(): Buffer = scratch ?: Io.provider.buffer().also { scratch = it }
 
     private inline fun staged(encode: (Buffer) -> Unit): BufferedSink {
         val stage = ensureScratch()
@@ -333,11 +314,6 @@ internal class TeeSink internal constructor(
         override fun onOverflow(byteCount: Long) {
             // Buffer taps track only mirrored bytes; totalBytesWritten lives on TeeSink.
         }
-    }
-
-    private companion object {
-        /** Per-chunk pump size for [writeAll] — matches Okio's segment size to favor the fast path. */
-        const val SCRATCH_BYTES: Long = 8 * 1024
     }
 }
 

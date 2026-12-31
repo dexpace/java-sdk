@@ -32,9 +32,6 @@ internal class JdkBufferedSource private constructor(
 
     internal constructor(upstream: Source) : this(upstream, AtomicBoolean(false), isRoot = true)
 
-    override val buffer: Buffer
-        get() = buf
-
     internal fun isClosed(): Boolean = closed.get() || rootClosed.get()
 
     private fun checkOpen() {
@@ -46,7 +43,7 @@ internal class JdkBufferedSource private constructor(
     @Throws(IOException::class)
     internal fun fillOnce(): Boolean {
         if (upstreamExhausted) return false
-        val read = upstream.readStrict(buf, READ_CHUNK_BYTES)
+        val read = upstream.readStrict(buf, IO_CHUNK_BYTES)
         if (read == -1L) {
             upstreamExhausted = true
             return false
@@ -115,26 +112,6 @@ internal class JdkBufferedSource private constructor(
     }
 
     @Throws(IOException::class)
-    override fun readUtf8Line(): String? {
-        checkOpen()
-        val out = java.io.ByteArrayOutputStream()
-        var anyRead = false
-        while (true) {
-            if (buf.size == 0L && !fillOnce()) {
-                return if (!anyRead) null else String(out.toByteArray(), StandardCharsets.UTF_8)
-            }
-            anyRead = true
-            val b = buf.readByte()
-            if (b == LF_BYTE) {
-                val arr = out.toByteArray()
-                val end = if (arr.isNotEmpty() && arr[arr.size - 1] == CR_BYTE) arr.size - 1 else arr.size
-                return String(arr, 0, end, StandardCharsets.UTF_8)
-            }
-            out.write(b.toInt() and SegmentBuffer.BYTE_MASK)
-        }
-    }
-
-    @Throws(IOException::class)
     override fun readString(charset: Charset): String {
         val bytes = readByteArray()
         return if (bytes.isEmpty()) "" else String(bytes, charset)
@@ -189,13 +166,6 @@ internal class JdkBufferedSource private constructor(
         }
     }
 
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource {
-        throw UnsupportedOperationException("BufferedSource.slice is removed")
-    }
-
     @Throws(IOException::class)
     override fun close() {
         if (closed.compareAndSet(false, true)) {
@@ -207,9 +177,6 @@ internal class JdkBufferedSource private constructor(
     }
 
     internal companion object {
-        private const val LF_BYTE: Byte = '\n'.code.toByte()
-        private const val CR_BYTE: Byte = '\r'.code.toByte()
-
         fun peekOf(
             upstreamSource: JdkBufferedSource?,
             parentBuf: SegmentBuffer,

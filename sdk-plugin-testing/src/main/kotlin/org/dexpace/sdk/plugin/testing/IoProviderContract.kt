@@ -832,8 +832,6 @@ public abstract class IoProviderContract {
 
         override fun readUtf8(byteCount: Long): String = String(readByteArray(byteCount), StandardCharsets.UTF_8)
 
-        override fun readUtf8Line(): String? = throw UnsupportedOperationException("unused")
-
         override fun readString(charset: Charset): String = String(readByteArray(), charset)
 
         override fun peek(): BufferedSource = throw UnsupportedOperationException("unused")
@@ -844,11 +842,6 @@ public abstract class IoProviderContract {
             if (byteCount > size) throw EOFException()
             readPos += byteCount.toInt()
         }
-
-        override fun slice(
-            offset: Long,
-            byteCount: Long,
-        ): BufferedSource = throw UnsupportedOperationException("unused")
 
         override fun read(
             sink: Buffer,
@@ -904,8 +897,6 @@ public abstract class IoProviderContract {
         ): BufferedSink = write(string.toByteArray(charset))
 
         override fun outputStream(): OutputStream = throw UnsupportedOperationException("unused")
-
-        override fun emit(): BufferedSink = this
 
         override fun write(
             source: Buffer,

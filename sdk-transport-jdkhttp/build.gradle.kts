@@ -53,7 +53,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(project(":sdk-plugin-testing"))
-    testImplementation(project(":sdk-io-okio3"))
     // MockWebServer ships in the OkHttp project but is a generic HTTP test server — it works
     // with any HTTP client, including `java.net.http.HttpClient`. The transport module under
     // test does NOT depend on OkHttp itself; only the test harness does.

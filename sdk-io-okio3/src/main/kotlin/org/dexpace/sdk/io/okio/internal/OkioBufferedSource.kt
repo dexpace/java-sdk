@@ -62,8 +62,6 @@ internal class OkioBufferedSource private constructor(
     private constructor(delegate: okio.BufferedSource, rootClosed: AtomicBoolean) :
         this(delegate, rootClosed, isRoot = false)
 
-    override val buffer: Buffer by lazy(LazyThreadSafetyMode.NONE) { OkioBuffer(delegate.buffer) }
-
     private fun checkOpen() {
         if (closed.get() || rootClosed.get()) throw IOException("source closed")
     }
@@ -98,7 +96,7 @@ internal class OkioBufferedSource private constructor(
         if (closed.compareAndSet(false, true)) {
             delegate.close()
         }
-        // The root also signals all outstanding slices that the parent is gone.
+        // The root also signals all outstanding peeks that the parent is gone.
         if (isRoot) {
             rootClosed.set(true)
         }
@@ -138,12 +136,6 @@ internal class OkioBufferedSource private constructor(
     override fun readUtf8(byteCount: Long): String {
         checkOpen()
         return delegate.readUtf8(byteCount)
-    }
-
-    @Throws(IOException::class)
-    override fun readUtf8Line(): String? {
-        checkOpen()
-        return delegate.readUtf8Line()
     }
 
     @Throws(IOException::class)
@@ -190,22 +182,5 @@ internal class OkioBufferedSource private constructor(
     override fun skip(byteCount: Long) {
         checkOpen()
         delegate.skip(byteCount)
-    }
-
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource {
-        require(offset >= 0) { "offset must be non-negative (got $offset)" }
-        require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
-        // peek() shares segments with the parent — no copy. The offset skip is deferred
-        // until first read so that `offset > source.size` surfaces as EOF on read, not at
-        // construction (per the BufferedSource.slice contract).
-        return SlicedOkioBufferedSource(
-            peeked = delegate.peek(),
-            maxBytes = byteCount,
-            pendingSkip = offset,
-            rootClosed = rootClosed,
-        )
     }
 }

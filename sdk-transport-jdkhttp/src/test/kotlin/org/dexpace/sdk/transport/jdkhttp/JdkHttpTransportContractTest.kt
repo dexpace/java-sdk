@@ -34,7 +34,6 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.awaitCondition
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.dexpace.sdk.transport.jdkhttp.internal.DrainOnCloseBodySubscriber
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,7 +44,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
@@ -98,11 +96,6 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * by the 407 proxy-auth tests in `JdkHttpTransportTest`.
  */
 class JdkHttpTransportContractTest : HttpTransportContract() {
-    @BeforeEach
-    fun installIoProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override val isNonBlockingTransport: Boolean = true
 
     override val rejectsNonUriUrls: Boolean = true

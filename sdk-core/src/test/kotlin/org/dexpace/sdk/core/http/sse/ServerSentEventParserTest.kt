@@ -11,12 +11,10 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,11 +23,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServerSentEventParserTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun parseChunks(chunks: List<ByteArray>): List<ServerSentEvent> {
         val parser = ServerSentEventParser()
         val events = mutableListOf<ServerSentEvent>()
