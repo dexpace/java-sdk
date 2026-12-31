@@ -253,11 +253,6 @@ class CollectionAccessorsTest {
                 assertUnmodifiableList(headers.values(HttpHeaderName.USER_AGENT), "injected")
                 assertUnmodifiableList(headers.values(HttpHeaderName.ETAG), "injected")
             },
-            "org/dexpace/sdk/core/http/common/MediaType.component3()" to {
-                val mt = MediaType.of("text", "plain", mapOf("charset" to "utf-8", "q" to "0.9"))
-                assertUnmodifiableMap(mt.component3(), "evil", "1")
-                assertUnmodifiableMap(MediaType.APPLICATION_JSON.component3(), "evil", "1")
-            },
             "org/dexpace/sdk/core/http/common/MediaType.getParameters()" to {
                 val src = linkedMapOf("charset" to "utf-8", "q" to "0.9")
                 val multi = MediaType.of("text", "plain", src)

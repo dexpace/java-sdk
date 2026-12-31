@@ -21,6 +21,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -57,7 +58,8 @@ class ResponseTest {
         assertEquals(original.reasonPhrase, copy.reasonPhrase)
         assertEquals(original.headers, copy.headers)
         assertEquals(original.body, copy.body)
-        assertEquals(original, copy)
+        assertNotSame(original, copy)
+        assertNotEquals(original, copy)
     }
 
     @Test

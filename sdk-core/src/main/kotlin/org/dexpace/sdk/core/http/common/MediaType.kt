@@ -10,15 +10,16 @@ package org.dexpace.sdk.core.http.common
 import org.dexpace.sdk.core.internal.immutableMap
 import java.nio.charset.Charset
 import java.util.Locale
+import java.util.Objects
 
-// Public API surface — not every accessor/factory on this class is referenced within this module; SDK consumers may use any.
+// Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
 
 /**
- * Represents a media type, as defined in the HTTP specification (RFC 7231 §3.1.1.1).
+ * Represents a media type, as defined in the HTTP specification (RFC 9110 §8.3.1).
  *
  * Instances are immutable and constructed exclusively through [of] and [parse]; both
  * factories normalise the type, subtype, and parameter keys to lower case so that
- * equality (via `data class`) is case-insensitive in practice. Parameter values are
+ * value equality is case-insensitive in practice. Parameter values are
  * case-preserved — boundaries, base64 tokens, and other values must not be folded.
  *
  * Wildcards: a wildcard type is only allowed when the subtype is also a wildcard
@@ -35,14 +36,13 @@ import java.util.Locale
  *
  * @property type The primary type (e.g., "application", "text").
  * @property subtype The subtype (e.g., "json", "plain").
- * @property parameters The map of parameters associated with the media type (e.g., charset).
+ * @property parameters The unmodifiable map of parameters associated with the media type (e.g., charset).
  */
 @Suppress("unused")
-@ConsistentCopyVisibility
-public data class MediaType private constructor(
-    val type: String,
-    val subtype: String,
-    val parameters: Map<String, String> = emptyMap(),
+public class MediaType private constructor(
+    public val type: String,
+    public val subtype: String,
+    public val parameters: Map<String, String> = emptyMap(),
 ) {
     init {
         // A media type is routinely rendered into a header (its own Content-Type, or a multipart
@@ -50,7 +50,7 @@ public data class MediaType private constructor(
         // subtype, and every parameter key/value so none of them can smuggle a CR/LF — and thus an
         // extra header line — into that output, and so the rendered form always satisfies the strict
         // outbound header-value grammar (see isHeaderUnsafe). Validating in the constructor covers
-        // every construction path (of, parse, and copy).
+        // every construction path (of and parse).
         require(type.none(::isHeaderUnsafe) && subtype.none(::isHeaderUnsafe)) {
             "Media type must not contain control characters or non-ASCII bytes: \"$type/$subtype\""
         }
@@ -76,7 +76,7 @@ public data class MediaType private constructor(
      * but a canonical lower-case form normalises the cache key and keeps comparison and logging
      * consistent.
      */
-    val charset: Charset?
+    public val charset: Charset?
         get() =
             parameters["charset"]?.let { charsetValue ->
                 try {
@@ -100,13 +100,26 @@ public data class MediaType private constructor(
         return typeMatches && subtypeMatches
     }
 
+    /** Value equality over normalized [type], [subtype], and [parameters]. */
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is MediaType &&
+                    type == other.type &&
+                    subtype == other.subtype &&
+                    parameters == other.parameters
+            )
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(type, subtype, parameters)
+
     /**
      * Returns the wire form: type/subtype followed by `;key=value` for each parameter.
      * Parameters are joined without spaces around the `;` separator.
      *
-     * A parameter value that is a valid RFC 7230 token is emitted bare; any value that is
+     * A parameter value that is a valid RFC 9110 token is emitted bare; any value that is
      * empty or contains a non-token character (whitespace, a `;`, a `=`, a `"`, etc.) is
-     * emitted as a `quoted-string` with `\` and `"` backslash-escaped (RFC 7230 §3.2.6).
+     * emitted as a `quoted-string` with `\` and `"` backslash-escaped (RFC 9110 §5.6.4).
      * This guarantees `parse(toString(x)) == x` for every constructible [MediaType] — e.g.
      * a multipart `boundary` value such as `a;b` round-trips without corruption.
      */

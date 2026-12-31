@@ -26,11 +26,11 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.LogLevel
 import org.dexpace.sdk.core.instrumentation.LoggingEvent
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
-import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.closeSuppressing
@@ -525,19 +525,18 @@ private fun appendRedactedHeaders(
     val allowedQuery = plugin.allowedQueryParameterLowerNames
     val secretQuery = ctx.secretQueryParams
     for ((nameLower, values) in headers.entries()) {
-        val allowed = nameLower in allowedHeaders && !ctx.call.isSecretHeader(nameLower)
-        when {
-            !allowed -> {
+        when (HeaderRedactor.disposition(nameLower, allowedHeaders, ctx.call.isSecretHeader(nameLower))) {
+            HeaderRedactor.Disposition.HIDE -> {
                 if (plugin.logRedactedHeaderNames) {
                     ev.field(prefix + nameLower, EventRedactor.REDACTED_VALUE)
                 }
             }
-            nameLower in UrlHeaderRedactor.urlValuedLowerNames -> {
+            HeaderRedactor.Disposition.REDACT_URL -> {
                 val rendered =
-                    UrlHeaderRedactor.redactUrlValuesPreNormalized(values, allowedQuery, secretQuery)
+                    HeaderRedactor.redactUrlValuesPreNormalized(values, allowedQuery, secretQuery)
                 ev.field(prefix + nameLower, rendered)
             }
-            else -> {
+            HeaderRedactor.Disposition.SHOW -> {
                 val rendered = if (values.size == 1) values[0] else values.joinToString(", ")
                 ev.field(prefix + nameLower, rendered)
             }

@@ -12,8 +12,7 @@ import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
-import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.net.URL
 
@@ -54,7 +53,7 @@ internal object EventRedactor {
             return Headers.EMPTY
         }
         val plan = call.plan
-        val allowedHeaderNames = plan?.allowedHeaderNames ?: Logging.defaultAllowedHeaderLowerNames
+        val allowedHeaderNames = plan?.allowedHeaderNames ?: HeaderRedactor.defaultAllowedHeaderLowerNames
         val allowedQueryParameterNames = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
         val secretQueryParamNames = call.effectiveSecretQueryParamNames()
         val builder = Headers.builder()
@@ -63,7 +62,7 @@ internal object EventRedactor {
                 builder = builder,
                 name = name,
                 values = values,
-                allowed = name in allowedHeaderNames && !call.isSecretHeader(name),
+                disposition = HeaderRedactor.disposition(name, allowedHeaderNames, call.isSecretHeader(name)),
                 allowedQueryParameterNames = allowedQueryParameterNames,
                 secretQueryParamNames = secretQueryParamNames,
             )
@@ -75,24 +74,28 @@ internal object EventRedactor {
         builder: Headers.Builder,
         name: String,
         values: List<String>,
-        allowed: Boolean,
+        disposition: HeaderRedactor.Disposition,
         allowedQueryParameterNames: Set<String>,
         secretQueryParamNames: Set<String>,
     ) {
-        if (!allowed) {
-            repeat(values.size) {
-                builder.addInbound(name, REDACTED_VALUE)
+        when (disposition) {
+            HeaderRedactor.Disposition.HIDE -> {
+                repeat(values.size) {
+                    builder.addInbound(name, REDACTED_VALUE)
+                }
             }
-        } else if (name in UrlHeaderRedactor.urlValuedLowerNames) {
-            for (i in values.indices) {
-                builder.addInbound(
-                    name,
-                    UrlRedactor.redactPreNormalized(values[i], allowedQueryParameterNames, secretQueryParamNames),
-                )
+            HeaderRedactor.Disposition.REDACT_URL -> {
+                for (i in values.indices) {
+                    builder.addInbound(
+                        name,
+                        UrlRedactor.redactPreNormalized(values[i], allowedQueryParameterNames, secretQueryParamNames),
+                    )
+                }
             }
-        } else {
-            for (i in values.indices) {
-                builder.addInbound(name, values[i])
+            HeaderRedactor.Disposition.SHOW -> {
+                for (i in values.indices) {
+                    builder.addInbound(name, values[i])
+                }
             }
         }
     }

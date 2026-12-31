@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.internal.immutableList
 import org.dexpace.sdk.core.internal.immutableMapValues
 import java.util.Locale
@@ -26,14 +27,17 @@ import java.util.Locale
  * the entire list. This matches the HTTP requirement that some headers (`Set-Cookie`,
  * `WWW-Authenticate`, `Via`) may legitimately repeat.
  *
+ * [toString] renders only allow-listed diagnostic header values (with URL-valued headers
+ * redacted via [org.dexpace.sdk.core.instrumentation.UrlRedactor]); every other header name
+ * prints `***` so credentials never leak into logs or diagnostics.
+ *
  * ## Thread-safety
  *
  * [Headers] itself is immutable and therefore freely shareable. [Builder] is **not**
  * thread-safe — confine each builder instance to a single thread or guard externally.
  */
 @Suppress("unused")
-@ConsistentCopyVisibility
-public data class Headers private constructor(
+public class Headers private constructor(
     private val headersMap: Map<String, List<String>>,
 ) {
     /**
@@ -88,7 +92,17 @@ public data class Headers private constructor(
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
 
-    override fun toString(): String = headersMap.toString()
+    /** Value equality over normalized header names and ordered per-name value lists. */
+    override fun equals(other: Any?): Boolean = this === other || (other is Headers && headersMap == other.headersMap)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = headersMap.hashCode()
+
+    /**
+     * Renders headers with non-allow-listed values hidden as `***` and URL-valued headers
+     * redacted (e.g. `{accept=[application/json], authorization=***}`).
+     */
+    override fun toString(): String = HeaderRedactor.formatHeaders(this)
 
     /**
      * Builder for constructing [Headers] instances.

@@ -21,10 +21,11 @@ import java.util.Objects
 /**
  * Immutable HTTP request the SDK hands to a transport.
  *
- * Constructed exclusively through [Builder] (the private constructor is enforced by
- * `@ConsistentCopyVisibility`, so even `data class` `copy` is gated through the builder).
- * Use [newBuilder] for non-destructive mutation — it returns a builder pre-filled with this
- * request's fields.
+ * Constructed exclusively through [Builder]. Use [newBuilder] for non-destructive mutation — it
+ * returns a builder pre-filled with this request's fields.
+ *
+ * [toString] redacts the URL via [UrlRedactor.redact] and renders [headers] through its redacted
+ * form so credentials never appear in diagnostic output.
  *
  * ## Thread-safety
  *
@@ -45,16 +46,15 @@ import java.util.Objects
  *   only valid on a method that permits one ([Method.permitsRequestBody]); building a `GET`,
  *   `HEAD`, `TRACE`, or `CONNECT` request with a body throws `IllegalArgumentException`.
  */
-@ConsistentCopyVisibility
-public data class Request private constructor(
-    val method: Method,
-    val url: URL,
-    val headers: Headers,
-    val body: RequestBody?,
+public class Request private constructor(
+    public val method: Method,
+    public val url: URL,
+    public val headers: Headers,
+    public val body: RequestBody?,
 ) {
     /**
      * Compares by value. [url] is compared by its external form (a pure string, no DNS lookup);
-     * [method], [headers], and [body] compare structurally as the generated equality would.
+     * [method], [headers], and [body] compare structurally.
      */
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -70,6 +70,28 @@ public data class Request private constructor(
      * by value.
      */
     override fun hashCode(): Int = Objects.hash(method, url.toExternalForm(), headers, body)
+
+    /**
+     * Renders a diagnostic summary with redacted URL and headers (e.g.
+     * `Request(GET https://h/x?token=***, headers={…}, body=application/json, 12 bytes)`).
+     */
+    override fun toString(): String =
+        buildString {
+            append("Request(")
+            append(method.name).append(' ').append(UrlRedactor.redact(url))
+            append(", headers=").append(headers)
+            val reqBody = body
+            if (reqBody != null) {
+                append(", body=").append(reqBody.mediaType()?.toString() ?: "unknown").append(", ")
+                val len = reqBody.contentLength()
+                if (len >= 0L) {
+                    append(len).append(" bytes")
+                } else {
+                    append("unknown length")
+                }
+            }
+            append(')')
+        }
 
     /** Returns a new [Builder] initialized with this request's data. */
     public fun newBuilder(): Builder = Builder(this)

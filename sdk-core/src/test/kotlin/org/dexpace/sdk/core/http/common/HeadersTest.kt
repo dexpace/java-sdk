@@ -601,14 +601,17 @@ class HeadersTest {
     }
 
     @Test
-    fun `toString delegates to the underlying map`() {
-        val headers = Headers.builder().set("X-Foo", "bar").build()
-        // Just verify the toString contains the header's representation; we don't
-        // pin the exact format so a downstream change to LinkedHashMap.toString is
-        // not a behavioural regression.
+    fun `toString redacts unlisted headers and shows allow-listed values`() {
+        val headers =
+            Headers.builder()
+                .set("Accept", "*/*")
+                .set("X-Foo", "bar")
+                .set("Authorization", "Bearer secret-token")
+                .build()
         val s = headers.toString()
-        assertTrue(s.contains("x-foo"))
-        assertTrue(s.contains("bar"))
+        assertEquals("{accept=[*/*], x-foo=***, authorization=***}", s)
+        assertFalse(s.contains("bar"))
+        assertFalse(s.contains("secret-token"))
     }
 
     @Test

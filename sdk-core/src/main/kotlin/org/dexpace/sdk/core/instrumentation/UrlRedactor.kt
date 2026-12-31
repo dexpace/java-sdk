@@ -256,6 +256,23 @@ public object UrlRedactor {
         return if (normalized == DEFAULT_ALLOWED) DEFAULT_ALLOWED else normalized
     }
 
+    /**
+     * Redacts a decoded query-parameter [value] for [name] under [allowedNormalized]: returns
+     * [value] only when the lower-cased name is allow-listed and [value] carries no `;`, matching
+     * [appendRedactedPair]; returns `***` otherwise.
+     */
+    @JvmSynthetic
+    internal fun redactQueryValue(
+        name: String,
+        value: String,
+        allowedNormalized: Set<String> = DEFAULT_ALLOWED,
+    ): String =
+        if (UrlSyntax.normalizeLiteralQueryParamName(name) in allowedNormalized && !value.contains(';')) {
+            value
+        } else {
+            REDACTED
+        }
+
     private fun redactTrimmedValue(
         value: String,
         allowedLower: Set<String>,

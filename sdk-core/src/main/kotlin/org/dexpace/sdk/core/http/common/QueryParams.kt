@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.immutableList
 import org.dexpace.sdk.core.internal.immutableMap
 
@@ -127,7 +128,27 @@ public class QueryParams private constructor(
      */
     public fun newBuilder(): Builder = Builder(this)
 
-    override fun toString(): String = paramsMap.toString()
+    /**
+     * Renders parameters with values shown only for names allow-listed by [UrlRedactor] (and
+     * carrying no `;`); every other value prints `***` (e.g. `{page=***, api-version=2}`).
+     */
+    override fun toString(): String {
+        if (paramsMap.isEmpty()) return "{}"
+        return buildString {
+            append('{')
+            var first = true
+            paramsMap.forEach { (name, values) ->
+                for (value in values) {
+                    if (!first) {
+                        append(", ")
+                    }
+                    first = false
+                    append(name).append('=').append(UrlRedactor.redactQueryValue(name, value))
+                }
+            }
+            append('}')
+        }
+    }
 
     /**
      * Value equality over names and values **in order** (see the class note). Two instances

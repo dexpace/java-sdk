@@ -91,6 +91,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -576,10 +577,9 @@ class EngineTest {
             assertEquals(2, seenCalls.size)
             assertSame(seenCalls[0], seenCalls[1], "every handler in one call must see the same Call (CALL-1)")
             assertSame(seenCalls[0], response.abortHandle, "delivered response must carry its Call abortHandle")
-            // abortHandle stays outside equals/hashCode/toString
+            // Response compares by identity (CD-7); abortHandle stays outside toString.
             val plainCopy = response.newBuilder().build()
-            assertEquals(plainCopy, response)
-            assertEquals(plainCopy.hashCode(), response.hashCode())
+            assertNotEquals(plainCopy, response)
             assertEquals(plainCopy.toString(), response.toString())
             response.close()
             assertNull(response.abortHandle, "Response.close must clear abortHandle")

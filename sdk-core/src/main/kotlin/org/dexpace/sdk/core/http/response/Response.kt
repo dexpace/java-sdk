@@ -13,16 +13,21 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.checkRequired
 import java.io.Closeable
 import java.io.IOException
+import java.util.Locale
 
 /**
  * Immutable HTTP response produced by a transport.
  *
- * Constructed exclusively through [Builder]; the private constructor combined with
- * `@ConsistentCopyVisibility` gates the data-class `copy` too. Use [newBuilder] for
- * non-destructive mutation.
+ * Constructed exclusively through [Builder]. Use [newBuilder] for non-destructive mutation.
+ * Responses compare by reference identity (`equals`/`hashCode` are inherited from [Any]) because
+ * a response owns a live stream/connection handle.
+ *
+ * [toString] redacts the request URL via [UrlRedactor.redact] and renders [headers] through its
+ * redacted form so credentials never appear in diagnostic output.
  *
  * Implements [Closeable] so callers can release the response body in a `use {}` /
  * try-with-resources block. [close] is idempotent and forwards to the body.
@@ -39,20 +44,19 @@ import java.io.IOException
  * @property headers Response headers; may be empty but never `null`.
  * @property body Response body, or `null` for status codes without a payload (e.g. 204).
  */
-@ConsistentCopyVisibility
-public data class Response private constructor(
-    val request: Request,
-    val protocol: Protocol,
-    val status: Status,
-    val reasonPhrase: String?,
-    val headers: Headers,
-    val body: ResponseBody?,
+public class Response private constructor(
+    public val request: Request,
+    public val protocol: Protocol,
+    public val status: Status,
+    public val reasonPhrase: String?,
+    public val headers: Headers,
+    public val body: ResponseBody?,
 ) : Closeable {
     /**
      * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
      * [CompositeAbortHandle] when that call got the response elsewhere, or a transport's [Runnable] on
-     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Declared in the class
-     * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
+     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Stays outside
+     * [toString] (SD-27).
      */
     @Volatile
     @get:JvmSynthetic
@@ -83,6 +87,23 @@ public data class Response private constructor(
 
     /** Returns a new [Builder] initialized with this response's data. */
     public fun newBuilder(): Builder = Builder(this)
+
+    /**
+     * Renders a diagnostic summary with redacted URL and headers (e.g.
+     * `Response(HTTP/1.1 200 OK, GET https://h/x, headers={…})`).
+     */
+    override fun toString(): String =
+        buildString {
+            append("Response(")
+            append(protocol.toString().uppercase(Locale.US)).append(' ').append(status.code)
+            val reason = reasonPhrase?.takeIf { it.isNotEmpty() } ?: status.name
+            if (reason != null) {
+                append(' ').append(reason)
+            }
+            append(", ").append(request.method.name).append(' ').append(UrlRedactor.redact(request.url))
+            append(", headers=").append(headers)
+            append(')')
+        }
 
     /**
      * Closes the response body and releases any transport resources. Idempotent — the
