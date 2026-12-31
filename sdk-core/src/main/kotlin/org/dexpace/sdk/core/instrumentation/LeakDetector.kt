@@ -138,7 +138,7 @@ internal object LeakDetector {
     /**
      * Resolves the detector settings from [config]: `null` unless [Configuration.DEXPACE_LEAK_DETECTION]
      * is `true` (strict boolean). Never throws. Any failure, whether a `SecurityException` from the
-     * environment seam, a `LinkageError` because `slf4j-api` is absent at runtime, or a
+     * environment seam, a `LinkageError` from a broken or incompatible logging classpath, or a
      * [VirtualMachineError] such as a `StackOverflowError`, leaves detection disabled.
      *
      * Containing even a [VirtualMachineError] departs from the SDK's usual rethrow-fatal rule on

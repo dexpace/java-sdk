@@ -290,8 +290,8 @@ class LeakDetectorTest {
 
     @Test
     fun `resolve stays disabled when the configuration lookup throws`() {
-        // A SecurityException from the environment, or a LinkageError because slf4j-api is absent at
-        // runtime: either way detection stays off instead of failing class initialisation.
+        // A SecurityException from the environment, or a LinkageError from a broken or
+        // incompatible classpath: either way detection stays off instead of failing class initialisation.
         for (failure in listOf(SecurityException("env access denied"), NoClassDefFoundError("org/slf4j/Logger"))) {
             val throwing =
                 Configuration(

@@ -125,8 +125,8 @@ public fun interface Sender {
      * Executes [request] asynchronously on [executor], applies [handler] to the response, closes
      * the response on every exit (normal return, handler failure, or arrival after cancellation),
      * and completes with the handler's result. The handler runs as a task on [executor] with the
-     * caller's SLF4J MDC (when SLF4J is on the classpath) restored around it, so never inside this
-     * call on the calling thread unless [executor] runs its tasks there.
+     * caller's SLF4J MDC restored around it, so never inside this call on the calling thread unless
+     * [executor] runs its tasks there.
      *
      * External completion of the returned future cancels the underlying call directly.
      */

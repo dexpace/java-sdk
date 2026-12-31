@@ -26,7 +26,9 @@ import kotlin.concurrent.withLock
  * `-Djdk.tracePinnedThreads` is set (JDK 21 `testOnJdk21` tasks) and fails the session if any
  * virtual thread pins inside SDK or plugin code (SD-76, SD-78, §10.2).
  *
- * Registered via `META-INF/services/org.junit.platform.launcher.LauncherSessionListener`.
+ * Opt-in: `sdk-plugin-testing` does not auto-register this listener. Test suites that enable
+ * virtual-thread pinning detection register it via their own test resource
+ * `META-INF/services/org.junit.platform.launcher.LauncherSessionListener`.
  * When `jdk.tracePinnedThreads` is unset (e.g., on JDK 8 test tasks), this listener is a no-op
  * and leaves `System.out` untouched. JDK 24 removed the property with JEP 491, so a later JDK
  * ignores it and prints no trace for this listener to fail on: the tasks that rely on it must keep

@@ -11,18 +11,18 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * Single seam between [sdk-core] and a concrete I/O implementation (Okio 3.x, Okio 2.x,
- * plain `java.io`, or any custom streams library).
+ * Single seam between `sdk-core` and a concrete I/O implementation — the built-in JDK
+ * provider used by default, Okio 3.x (`sdk-io-okio3`), or any custom streams library.
  *
- * A consuming library installs one implementation at startup:
+ * No setup is required: [Io.provider] returns the built-in JDK provider out of the box.
+ * A consumer that wants a different implementation can install one once at startup:
  *
  * ```
  * Io.installProvider(OkioIoProvider)
  * ```
  *
- * After installation, every part of the SDK that needs to create a stream calls
- * [Io.provider] and obtains the right factory method here — without ever importing the
- * concrete implementation.
+ * Every part of the SDK that needs a buffer or stream calls [Io.provider] and uses the
+ * factory methods here — without ever importing a concrete implementation.
  *
  * ## Thread-safety
  *

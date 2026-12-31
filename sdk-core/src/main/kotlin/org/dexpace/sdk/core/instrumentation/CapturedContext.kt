@@ -12,7 +12,7 @@ package org.dexpace.sdk.core.instrumentation
  * CALL-11).
  *
  * Restore order is fixed:
- * 1. The built-in SLF4J MDC propagator (when SLF4J is loadable on the classpath).
+ * 1. The built-in SLF4J MDC propagator.
  * 2. Application propagators registered via `HttpPipeline.Builder.addContextPropagator(...)`, in registration
  *    order.
  * 3. The call's tracing span (`Span.makeCurrentWithMdc()`), last so `trace.id` and
@@ -69,7 +69,7 @@ public class CapturedContext private constructor(
 
         /**
          * Shared empty context with zero restorers, used for blocking `send`, `Call.NONE`, and
-         * async calls when SLF4J is absent and no application propagators are registered.
+         * captures with no propagators registered.
          */
         @get:JvmSynthetic
         internal val empty: CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = false)
