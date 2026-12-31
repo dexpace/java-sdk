@@ -37,18 +37,18 @@ class JdkUrlFailureRedactionTest {
     fun `an http URL java net URI reads no host from names the missing host`() {
         assertRejected(
             "https://\u0131bm.example/x?api_key=planted",
-            "Unsupported request URI (missing host): https://\u0131bm.example/x?api_key=***",
+            "Unsupported request URI (missing host): https://\u0131bm.example",
         )
     }
 
     @Test
     fun `a URL with an empty host is named by the malformed-url sentinel`() {
         // An http/https URL with no authority uses UrlRedactor's malformed-url sentinel; a two-'@'
-        // authority is masked by UrlRedactor directly without leaking any userinfo.
+        // authority strips userinfo to origin only without leaking any userinfo or path.
         assertRejected("http:/u:S3CR3T@localhost:1/p", "Unsupported request URI (missing host): [malformed url]")
         assertRejected(
             "https://bob@corp.com:S3CR3T@api.example/x",
-            "Unsupported request URI (missing host): https://***:***@api.example/x",
+            "Unsupported request URI (missing host): https://api.example",
         )
     }
 
@@ -56,11 +56,11 @@ class JdkUrlFailureRedactionTest {
     fun `a scheme other than http or https is named before a missing host`() {
         assertRejected(
             "ftp://u:S3CR3T@localhost/p?api_key=planted",
-            "Unsupported request URI (scheme 'ftp' is not http or https): ftp://***:***@localhost/p?api_key=***",
+            "Unsupported request URI (scheme 'ftp' is not http or https): ftp://localhost",
         )
         assertRejected(
             "file:/etc/passwd?api_key=planted",
-            "Unsupported request URI (scheme 'file' is not http or https): file:/etc/passwd?api_key=***",
+            "Unsupported request URI (scheme 'file' is not http or https): [malformed url]",
         )
     }
 

@@ -1237,7 +1237,12 @@ class OkHttpTransportTest {
             assertNull(ex.cause, "URL adaptation failure must carry no native cause")
             val msg = ex.message.orEmpty()
             assertFalse(msg.contains("TOP_SECRET"), "rejection message leaked secret: $msg")
-            assertTrue(msg.contains("api_key=***"), "expected redacted query in rejection message: $msg")
+            assertFalse(msg.contains("ws-probe"), "rejection message leaked path: $msg")
+            assertFalse(msg.contains("api_key"), "rejection message leaked query: $msg")
+            assertTrue(
+                msg.contains("${wsUrl.protocol}://127.0.0.1:${server.port}"),
+                "expected origin in rejection message: $msg",
+            )
         }
         assertEquals(0, server.requestCount, "rejected ws/wss URLs must never reach MockWebServer")
     }

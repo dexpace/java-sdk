@@ -43,7 +43,7 @@ internal class RequestAdapter(
      *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, pairs an
      *         authority with a non-slash path, carries an embedded delimiter (`'?'`, `'#'`, `'/'`,
      *         or `'\\'`) in its authority, or has a port above 65535. The message names the reason
-     *         and the URL only through [UrlRedactor.redact], with no native cause (SD-29, XCUT-19).
+     *         and the URL only through [UrlRedactor.origin], with no native cause (SD-29, XCUT-19).
      */
     fun adapt(
         request: SdkRequest,
@@ -56,7 +56,7 @@ internal class RequestAdapter(
             } catch (_: IllegalArgumentException) {
                 // Intentionally omit the native cause: its message can quote the raw URI (XCUT-19).
                 throw IllegalArgumentException(
-                    "Unsupported request URI (${refusalReason(uri)}): ${UrlRedactor.redact(request.url)}",
+                    "Unsupported request URI (${refusalReason(uri)}): ${UrlRedactor.origin(request.url)}",
                 )
             }
         attachMethod(builder, request)
@@ -76,7 +76,7 @@ internal class RequestAdapter(
 
     private fun adaptUri(url: URL): URI {
         require(UrlSyntax.isHttpScheme(url.protocol)) {
-            "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
+            "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.origin(url)}"
         }
         // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host,
         // an authority paired with a non-slash path fuses into a different authority on `toURI()`,
@@ -90,14 +90,14 @@ internal class RequestAdapter(
                 val indexPart = if (e.index >= 0) " at index ${e.index} of the unredacted URL" else ""
                 // Intentionally omit the native cause: URISyntaxException.message quotes the raw URL (XCUT-19).
                 throw IllegalArgumentException(
-                    "Invalid request URI (${e.reason}$indexPart): ${UrlRedactor.redact(url)}",
+                    "Invalid request URI (${e.reason}$indexPart): ${UrlRedactor.origin(url)}",
                 )
             }
         // `HttpRequest.Builder.uri` also rejects a URI with no host, with the same message once
         // caught, but `canSend` refuses by this predicate, and TRANSPORT-38 has the two agree.
-        require(uri.host != null) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
+        require(uri.host != null) { "Unsupported request URI (missing host): ${UrlRedactor.origin(url)}" }
         require(uri.port <= MAX_PORT) {
-            "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.redact(url)}"
+            "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.origin(url)}"
         }
         return uri
     }

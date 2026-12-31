@@ -368,6 +368,162 @@ class BearerSharedFetchTest {
         }
     }
 
+    @Test
+    fun `a certificate failure shared by two calls ends both after one attempt with flags preserved`() {
+        val fetches = AtomicInteger(0)
+        val firstFetch = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val answer = CompletableFuture<BearerToken>()
+        val credential =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = error("getTokenAsync answers")
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> {
+                    fetches.incrementAndGet()
+                    firstFetch.countDown()
+                    return answer
+                }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline =
+            pipeline(bearer)
+                .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ZERO).build())
+                .executor(pool)
+                .build()
+
+        val c1 = pool.submit { pipeline.send(sampleReq) }
+        val c2 = pool.submit { pipeline.send(sampleReq) }
+        assertTrue(firstFetch.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        await { bearer.activeWaiterCount(emptyList()) == 2 }
+
+        val certFailure =
+            TransportFailures.classify(
+                SSLHandshakeException("PKIX path building failed").apply {
+                    initCause(java.security.cert.CertificateException("untrusted"))
+                },
+                Call.NONE,
+            ) as NetworkException
+        assertFalse(certFailure.isRetryable)
+        assertFalse(certFailure.mayHaveReachedServer)
+        answer.completeExceptionally(certFailure)
+
+        for (fut in listOf(c1, c2)) {
+            val err =
+                Futures.unwrap(
+                    assertFailsWith<ExecutionException> { fut.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) },
+                )
+            val transportEx = assertIs<org.dexpace.sdk.core.errors.TransportException>(err)
+            assertFalse(transportEx.isRetryable, "rebuildFailure must preserve isRetryable=false for every waiter")
+            assertFalse(transportEx.mayHaveReachedServer, "rebuildFailure must preserve mayHaveReachedServer=false")
+        }
+        assertEquals(
+            1,
+            fetches.get(),
+            "non-retryable shared certificate failure must not trigger retries on any waiter",
+        )
+        release.countDown()
+    }
+
+    @Test
+    fun `a second waiter fetches again after the shared fetch failed on its runner's attempt timeout in sender send`() {
+        // Covers getToken (sync), getTokenAsync (sync throw), and getTokenAsync (failed stage) —
+        // proves callUserCode / wireFailure strips TransportException back into NetworkException
+        // so the shared-fetch runner-abort rule recognizes it.
+        for (mode in listOf("getToken", "getTokenAsync-throw", "getTokenAsync-stage")) {
+            val firstFetch = CountDownLatch(1)
+            val fetches = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport(nonBlocking = true)
+                    .enqueueHandler { _, call ->
+                        CompletableFuture<Response>().also { stage ->
+                            call.onAbort {
+                                stage.completeExceptionally(
+                                    TransportFailures.classifyAsync(IOException("aborted"), call),
+                                )
+                            }
+                            firstFetch.countDown()
+                        }
+                    }
+                    .respond { req, _ -> TestExecutors.okResponse(req) }
+            val credential =
+                object : TokenCredential {
+                    override fun getToken(
+                        request: TokenRequest,
+                        sender: Sender,
+                    ): BearerToken {
+                        if (fetches.incrementAndGet() == 1) {
+                            sender.send(sampleReq).close()
+                        }
+                        return BearerToken("tok-$mode", null)
+                    }
+
+                    override fun getTokenAsync(
+                        request: TokenRequest,
+                        sender: Sender,
+                    ): CompletionStage<BearerToken>? =
+                        when (mode) {
+                            "getToken" -> null
+                            "getTokenAsync-throw" -> {
+                                if (fetches.incrementAndGet() == 1) {
+                                    sender.send(sampleReq).close()
+                                }
+                                CompletableFuture.completedFuture(BearerToken("tok-$mode", null))
+                            }
+                            else -> {
+                                if (fetches.incrementAndGet() == 1) {
+                                    sender.sendAsync(sampleReq)
+                                        .thenApply { resp ->
+                                            resp.close()
+                                            BearerToken("tok-$mode", null)
+                                        }
+                                } else {
+                                    CompletableFuture.completedFuture(BearerToken("tok-$mode", null))
+                                }
+                            }
+                        }
+                }
+            val bearer = HttpBearerAuthenticator("oauth", credential)
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .build()
+            val shortAttempt = RequestOptions.builder().attemptTimeout(Duration.ofMillis(300)).maxRetries(0).build()
+            val runner = pool.submit<Response> { pipeline.send(sampleReq, shortAttempt) }
+            assertTrue(firstFetch.await(FAILSAFE_SECONDS, TimeUnit.SECONDS), "mode=$mode")
+            val waiter =
+                pool.submit<Response> {
+                    pipeline.send(sampleReq, RequestOptions.builder().maxRetries(0).build())
+                }
+            await { bearer.activeWaiterCount(emptyList()) == 2 || runner.isDone }
+
+            val runnerErr =
+                Futures.unwrap(
+                    assertFailsWith<ExecutionException>(
+                        "mode=$mode",
+                    ) { runner.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) },
+                )
+            assertIs<org.dexpace.sdk.core.errors.TransportException>(runnerErr, "mode=$mode")
+            waiter.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).use { resp ->
+                assertEquals(
+                    "Bearer tok-$mode",
+                    resp.request.headers.get(HttpHeaderName.AUTHORIZATION),
+                    "second waiter must recover with its own fetch in mode=$mode",
+                )
+            }
+        }
+    }
+
     /** Fails one fetch with [shared] once [calls] calls wait on it, and returns what each call got. */
     private fun failShared(
         shared: IOException,

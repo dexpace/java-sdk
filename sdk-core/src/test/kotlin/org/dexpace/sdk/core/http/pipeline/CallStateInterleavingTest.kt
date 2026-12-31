@@ -560,8 +560,8 @@ class CallStateInterleavingTest {
             )
             val err = innerError.get()
             if (err != null) {
-                assertIs<DeadlineExceededException>(
-                    err,
+                assertTrue(
+                    err is DeadlineExceededException,
                     "bound call aborted by grandparent deadline must throw DeadlineExceededException, got $err",
                 )
             }
@@ -811,7 +811,7 @@ class CallStateInterleavingTest {
         clock.advance(Duration.ofSeconds(9))
         scheduler.runDue()
         val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        assertIs<DeadlineExceededException>(ex.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
         assertEquals(1, attempt2Abort.get(), "call deadline must fire attempt 2 hook once")
     }
 
@@ -831,7 +831,7 @@ class CallStateInterleavingTest {
                 }
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
-        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
         assertFalse(interceptorFlagOnDeadline.get(), "call deadline must never interrupt thread running cancel")
         assertFalse(Thread.currentThread().isInterrupted)
 
@@ -867,7 +867,7 @@ class CallStateInterleavingTest {
             assertTrue(parked.await(5, TimeUnit.SECONDS))
             threadRef.get().interrupt()
             f.get(5, TimeUnit.SECONDS)
-            assertIs<InterruptedIOException>(errRef.get())
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(errRef.get()!!)
             assertTrue(flagSet.get())
         } finally {
             pool.shutdownNow()

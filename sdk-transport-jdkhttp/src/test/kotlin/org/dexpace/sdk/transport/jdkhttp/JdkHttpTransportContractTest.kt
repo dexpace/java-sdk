@@ -1068,9 +1068,13 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 val stopped = sends.map { it(stalled, once) }
                 val expired = sends.map { it(steady, short) }
                 stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body?.string()) } }
-                stopped.forEach { assertInstanceOf(NetworkException::class.java, expectFailure { it.get() }.cause) }
+                stopped.forEach {
+                    org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(expectFailure { it.get() }.cause!!)
+                }
                 expired.forEach {
-                    assertInstanceOf(DeadlineExceededException::class.java, expectFailure { it.get() }.cause)
+                    org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(
+                        expectFailure { it.get() }.cause!!,
+                    )
                 }
             }
         } finally {

@@ -27,7 +27,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  *     `?`/`#`/`/`/`\`, whitespace, or control characters), then parsed via
  *     `url.toExternalForm().toHttpUrl()` so `ws:`/`wss:` are rejected identically to
  *     [org.dexpace.sdk.transport.okhttp.OkHttpTransport.canSend]. Any [IllegalArgumentException]
- *     from OkHttp is rethrown with only [UrlRedactor.redact] and no native cause (TRANSPORT-38,
+ *     from OkHttp is rethrown with only [UrlRedactor.origin] and no native cause (TRANSPORT-38,
  *     XCUT-19).
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [RESTRICTED_HEADERS] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
@@ -58,7 +58,7 @@ internal class RequestAdapter(
                 Request.Builder().url(httpUrl)
             } catch (_: IllegalArgumentException) {
                 // Intentionally omit the native cause: its message can quote unredacted URL parts (XCUT-19).
-                throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.redact(url)}")
+                throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.origin(url)}")
             }
         headerPolicy.copyHeaders(
             headers = request.headers,
