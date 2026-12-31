@@ -238,16 +238,14 @@ public class org/dexpace/sdk/core/client/NetworkException : java/io/IOException,
 
 public final class org/dexpace/sdk/core/client/ProxyOptions {
 	public static final field Companion Lorg/dexpace/sdk/core/client/ProxyOptions$Companion;
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/client/ProxyOptions$Type;Ljava/net/InetSocketAddress;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Lorg/dexpace/sdk/core/auth/ChallengeHandler;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/net/InetSocketAddress;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun bypassesProxy (Ljava/lang/String;)Z
 	public static final fun fromConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public static final fun fromEnvironment ()Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun getAddress ()Ljava/net/InetSocketAddress;
-	public final fun getChallengeHandler ()Lorg/dexpace/sdk/core/auth/ChallengeHandler;
 	public final fun getNonProxyHosts ()Ljava/util/List;
 	public final fun getPassword ()Ljava/lang/String;
-	public final fun getType ()Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
 	public final fun getUsername ()Ljava/lang/String;
 	public final fun isBypassAllHosts ()Z
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
@@ -261,10 +259,8 @@ public final class org/dexpace/sdk/core/client/ProxyOptions$Builder : org/dexpac
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun bypassAllHosts (Z)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
-	public final fun challengeHandler (Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun nonProxyHosts (Ljava/util/List;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun password (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
-	public final fun type (Lorg/dexpace/sdk/core/client/ProxyOptions$Type;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun username (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 }
 
@@ -272,15 +268,6 @@ public final class org/dexpace/sdk/core/client/ProxyOptions$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun fromConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun fromEnvironment ()Lorg/dexpace/sdk/core/client/ProxyOptions;
-}
-
-public final class org/dexpace/sdk/core/client/ProxyOptions$Type : java/lang/Enum {
-	public static final field HTTP Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static final field SOCKS4 Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static final field SOCKS5 Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static fun values ()[Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
 }
 
 public abstract interface class org/dexpace/sdk/core/client/RetryClassifiable {

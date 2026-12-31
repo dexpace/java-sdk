@@ -745,17 +745,10 @@ public class JdkHttpTransport private constructor(
         }
 
         /**
-         * Wires the SDK's [ProxyOptions] into the JDK client builder. Three concerns:
-         *  1. The proxy type maps onto [java.net.Proxy.Type]. The JDK client supports HTTP
-         *     proxies natively; SOCKS proxies route through `java.net.Socket` for the
-         *     low-level connect, but the JDK client cannot accept a SOCKS proxy on its own
-         *     builder. For SOCKS, configure a [java.net.ProxySelector] system-wide and
-         *     leave [ProxyOptions.type] as HTTP from the SDK builder. This adapter silently
-         *     returns without applying SOCKS — it does not throw, so callers who pass SOCKS
-         *     via this builder see direct connections, not failures.
-         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] subclass that returns
-         *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
-         *  3. Credentials (when present) are wired through a per-client
+         * Wires the SDK's HTTP [ProxyOptions] into the JDK client builder:
+         *  1. Non-proxy hosts are honoured via a [java.net.ProxySelector] subclass that returns
+         *     `Proxy.NO_PROXY` for matching hosts and the configured HTTP proxy otherwise.
+         *  2. Credentials (when present) are wired through a per-client
          *     [ProxyAuthenticator]. The JDK client picks up this authenticator at request
          *     time; it answers **only** proxy (407) challenges whose host/port match the
          *     configured proxy, returning `null` for origin-server (401) challenges so the
@@ -775,35 +768,13 @@ public class JdkHttpTransport private constructor(
          * — set it as an early startup property, since the JDK reads it once. Credentials are
          * deliberately never logged.
          *
-         * A configured [ProxyOptions.challengeHandler] is **not** honoured by this transport:
-         * `java.net.http.HttpClient` exposes no per-407 hook through which a custom
-         * `ChallengeHandler` (e.g. Digest) could be invoked, so the handler is dropped with a
-         * loud warning rather than silently ignored. Proxy authentication falls back to Basic
-         * auth derived from [ProxyOptions.username] / [ProxyOptions.password] via
-         * [ProxyAuthenticator]. To authenticate against a Digest-only proxy, pass a
-         * pre-configured `java.net.http.HttpClient` carrying your own `Authenticator` to
-         * [create]; the SDK uses that client as-is.
+         * For SOCKS or Digest proxy authentication, pass a pre-configured `java.net.http.HttpClient`
+         * carrying your own proxy/authenticator setup to [create]; the SDK uses that client as-is.
          */
         private fun applyProxy(
             clientBuilder: java.net.http.HttpClient.Builder,
             options: ProxyOptions,
         ) {
-            if (options.challengeHandler != null) {
-                log.atWarn()
-                    .event("proxy.auth.challenge_handler.unsupported")
-                    .log(
-                        "ProxyOptions.challengeHandler is set but the JDK transport cannot invoke a " +
-                            "custom ChallengeHandler: java.net.http.HttpClient exposes no per-407 hook. " +
-                            "The handler is ignored; proxy auth falls back to Basic auth derived from " +
-                            "ProxyOptions.username / ProxyOptions.password. For Digest proxy auth, pass a " +
-                            "pre-configured java.net.http.HttpClient with your own Authenticator to create().",
-                    )
-            }
-            if (options.type != ProxyOptions.Type.HTTP) {
-                // SOCKS via the JDK client builder is not supported; silently return without
-                // applying. See KDoc above for the system-wide workaround.
-                return
-            }
             clientBuilder.proxy(options.toProxySelector())
             val user = options.username
             val pass = options.password

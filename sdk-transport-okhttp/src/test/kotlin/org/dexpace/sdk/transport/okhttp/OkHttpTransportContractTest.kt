@@ -332,7 +332,6 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             )
             val proxyOptions =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxy.hostName, proxy.port))
                     .build()
             managedTransportWithProxy(proxyOptions).use { transport ->

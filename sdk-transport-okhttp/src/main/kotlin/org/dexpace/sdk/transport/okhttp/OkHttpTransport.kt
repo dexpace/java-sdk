@@ -457,39 +457,20 @@ public class OkHttpTransport private constructor(
         }
 
         /**
-         * Wires the SDK's [ProxyOptions] into OkHttp's builder. Three concerns:
-         *  1. The proxy type maps onto [java.net.Proxy.Type] (HTTP / SOCKS).
-         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] that returns
-         *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
-         *  3. Credentials (when present) are wired through [Authenticator] —
+         * Wires the SDK's HTTP [ProxyOptions] into OkHttp's builder:
+         *  1. Non-proxy hosts are honoured via a [java.net.ProxySelector] that returns
+         *     `Proxy.NO_PROXY` for matching hosts and the configured HTTP proxy otherwise.
+         *  2. Credentials (when present) are wired through [Authenticator] —
          *     a `Proxy-Authorization: Basic …` is added on a proxy's 407 challenge (to the
          *     tunnel's `CONNECT`, or on a non-tunnelling proxy route), never on an origin's.
          *
-         * This transport does **not** honour [ProxyOptions.challengeHandler]: a custom proxy
-         * challenge handler (e.g. Digest) is not wired into OkHttp's `proxyAuthenticator`, which
-         * only ever emits Basic auth from [ProxyOptions.username] / [ProxyOptions.password]. A
-         * caller who configured a `challengeHandler` gets a loud WARNING here so the limitation is
-         * discoverable rather than surfacing as unexplained `407 Proxy Authentication Required`
-         * responses.
-         *
-         * Credentials are deliberately never logged; only the proxy host/port appears in
-         * the DEBUG log.
+         * For SOCKS proxies or custom non-Basic proxy authentication, pass a pre-configured
+         * `OkHttpClient` to [create]. Credentials are deliberately never logged.
          */
         private fun applyProxy(
             okBuilder: OkHttpClient.Builder,
             options: ProxyOptions,
         ) {
-            if (options.challengeHandler != null) {
-                log.atWarn()
-                    .event("proxy.auth.challenge_handler.unsupported")
-                    .log(
-                        "The OkHttp transport does not honour ProxyOptions.challengeHandler; it is " +
-                            "ignored. Proxy authentication falls back to Basic auth derived from " +
-                            "ProxyOptions.username / ProxyOptions.password. Supply those credentials, " +
-                            "or for Digest proxy auth pass a pre-configured OkHttpClient with your own " +
-                            "proxyAuthenticator to create().",
-                    )
-            }
             okBuilder.proxySelector(options.toProxySelector())
             val user = options.username
             val pass = options.password

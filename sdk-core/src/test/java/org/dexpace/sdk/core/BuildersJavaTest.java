@@ -52,7 +52,6 @@ final class BuildersJavaTest {
         assertEquals("5s", copiedConfigBuilder.build().get("DEXPACE_TIMEOUT"));
 
         ProxyOptions.Builder proxyBuilder = ProxyOptions.builder()
-            .type(ProxyOptions.Type.HTTP)
             .address(InetSocketAddress.createUnresolved("proxy.example.com", 8080))
             .nonProxyHosts(Collections.singletonList("*.internal.example.com"))
             .bypassAllHosts(false);

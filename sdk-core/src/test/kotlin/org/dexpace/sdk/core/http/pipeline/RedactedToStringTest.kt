@@ -223,7 +223,6 @@ class RedactedToStringTest {
         val security = SecurityRequirement.of("apiKey", "items:read")
         val proxy =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                 .username(PLANTED_USERINFO_USER)
                 .password(PLANTED_USERINFO_PASS)

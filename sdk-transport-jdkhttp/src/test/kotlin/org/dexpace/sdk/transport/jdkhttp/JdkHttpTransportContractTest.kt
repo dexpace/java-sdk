@@ -412,7 +412,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build())
         val proxyOpts =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress.createUnresolved("unused-proxy.invalid", 8080))
                 .username("pu")
                 .password("pp")
@@ -479,7 +478,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     "managed without credentials" to {
                         managedTransportWithProxy(
                             ProxyOptions.builder()
-                                .type(ProxyOptions.Type.HTTP)
                                 .address(proxyAddr)
                                 .build(),
                         )
@@ -487,7 +485,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     "managed with credentials under default disabled Basic tunneling" to {
                         managedTransportWithProxy(
                             ProxyOptions.builder()
-                                .type(ProxyOptions.Type.HTTP)
                                 .address(proxyAddr)
                                 .username("proxy-user")
                                 .password("proxy-pass")
@@ -1187,7 +1184,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
 
             val opts =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxy.hostName, proxy.port))
                     .username("proxy-user")
                     .password("proxy-password")
@@ -1285,7 +1281,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         MockWebServer().use { proxy ->
             proxy.start()
             val proxyAddr = InetSocketAddress(proxy.hostName, proxy.port)
-            val proxyOpts = ProxyOptions.builder().type(ProxyOptions.Type.HTTP).address(proxyAddr).build()
+            val proxyOpts = ProxyOptions.builder().address(proxyAddr).build()
             val transports =
                 listOf(
                     "managed-plain-proxy" to { JdkHttpTransport.builder().proxy(proxyOpts).build() },
@@ -1329,7 +1325,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 "managed-tunnel" to { proxy ->
                     val opts =
                         ProxyOptions.builder()
-                            .type(ProxyOptions.Type.HTTP)
                             .address(InetSocketAddress(proxy.hostName, proxy.port))
                             .build()
                     JdkHttpTransport.builder()

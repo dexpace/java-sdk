@@ -1148,7 +1148,6 @@ public abstract class HttpTransportContract {
             proxyServer.enqueue(MockResponse.Builder().code(200).body("proxied").build())
             val proxyOptions =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxyServer.hostName, proxyServer.port))
                     .nonProxyHosts(listOf(server.hostName))
                     .build()

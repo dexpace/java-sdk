@@ -7,11 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
-import org.dexpace.sdk.core.auth.AuthChallenge
-import org.dexpace.sdk.core.auth.AuthorizationHeader
-import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
-import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.slf4j.event.Level
@@ -26,30 +22,19 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ProxyOptionsTest {
     // ----- Builder construction -----
 
     @Test
-    fun `builder with type and address only`() {
-        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
-        assertEquals(ProxyOptions.Type.HTTP, po.type)
+    fun `builder with address only`() {
+        val po = proxyOptions(InetSocketAddress("proxy", 8080))
         assertEquals("proxy", po.address.hostString)
         assertEquals(8080, po.address.port)
         assertTrue(po.nonProxyHosts.isEmpty())
         assertNull(po.username)
         assertNull(po.password)
-        assertNull(po.challengeHandler)
-    }
-
-    @Test
-    fun `builder accepts SOCKS4 and SOCKS5 types`() {
-        val s4 = proxyOptions(ProxyOptions.Type.SOCKS4, InetSocketAddress("p", 1080))
-        val s5 = proxyOptions(ProxyOptions.Type.SOCKS5, InetSocketAddress("p", 1080))
-        assertEquals(ProxyOptions.Type.SOCKS4, s4.type)
-        assertEquals(ProxyOptions.Type.SOCKS5, s5.type)
     }
 
     // ----- bypassesProxy: glob patterns -----
@@ -58,7 +43,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy matches subdomain wildcard`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
             )
@@ -70,7 +54,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy does not match unrelated hosts`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
             )
@@ -84,7 +67,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy matches prefix wildcard like 127 dot star`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("127.*"),
             )
@@ -97,7 +79,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy matches exact literal host`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("localhost"),
             )
@@ -109,7 +90,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy handles multiple wildcards`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.internal.*"),
             )
@@ -122,7 +102,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy is case-insensitive`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
             )
@@ -132,7 +111,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `bypassesProxy with empty list never bypasses`() {
-        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(InetSocketAddress("proxy", 8080))
         assertFalse(po.bypassesProxy("anywhere.com"))
         assertFalse(po.bypassesProxy("localhost"))
     }
@@ -141,7 +120,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy escapes regex metacharacters in glob literal`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 // Literal `.` should not match `a` or `?` — without escaping it would.
                 nonProxyHosts = listOf("api.example.com"),
@@ -154,7 +132,6 @@ class ProxyOptionsTest {
     fun `bypassesProxy multiple patterns linear scan`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com", "localhost", "127.*"),
             )
@@ -181,7 +158,6 @@ class ProxyOptionsTest {
                 .build()
         val po = ProxyOptions.fromConfiguration(cfg)
         assertNotNull(po)
-        assertEquals(ProxyOptions.Type.HTTP, po.type)
         assertEquals("proxy.example.com", po.address.hostString)
         assertEquals(8443, po.address.port)
     }
@@ -608,6 +584,43 @@ class ProxyOptionsTest {
         return fake.records.single()
     }
 
+    @Test
+    fun `fromConfiguration ignores non-http proxy scheme with one warning quoting none of it`() {
+        val urls =
+            listOf(
+                "socks5://alice:hunter2@proxy.corp:1080",
+                "socks4://proxy.corp:1080",
+                "ftp://alice:hunter2@proxy.corp:21",
+            )
+        for (url in urls) {
+            val record = proxyWarningFor(url)
+            val causes = generateSequence(record.cause) { it.cause }.toList()
+            val logged = "${record.message} ${record.keyValues} $causes"
+            assertTrue(
+                record.message?.contains("direct") == true,
+                "expected warning to mention going direct: $logged",
+            )
+            for (part in listOf("socks5", "socks4", "ftp", "alice", "hunter2", "proxy.corp", "1080", ":21")) {
+                assertFalse(part in logged, "$part of $url leaked into warning: $logged")
+            }
+        }
+    }
+
+    @Test
+    fun `fromConfiguration accepts https proxy URL scheme case-insensitively`() {
+        for (url in listOf("https://proxy.example.com:8443", "HTTPS://proxy.example.com:8443")) {
+            val cfg =
+                Configuration.Builder()
+                    .environmentSource { name -> if (name == "HTTPS_PROXY") url else null }
+                    .propertySource { null }
+                    .build()
+            val po = ProxyOptions.fromConfiguration(cfg)
+            assertNotNull(po, url)
+            assertEquals("proxy.example.com", po.address.hostString)
+            assertEquals(8443, po.address.port)
+        }
+    }
+
     // ----- fromConfiguration: nonProxyHosts -----
 
     @Test
@@ -746,11 +759,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `direct constructor accepts IPv6 address`() {
-        val po =
-            proxyOptions(
-                ProxyOptions.Type.HTTP,
-                InetSocketAddress("::1", 8080),
-            )
+        val po = proxyOptions(InetSocketAddress("::1", 8080))
         assertEquals(8080, po.address.port)
         // InetSocketAddress canonicalises to the resolved (or unresolved) form. We assert
         // that the address is non-null and the port stuck — that's all that matters.
@@ -775,53 +784,18 @@ class ProxyOptionsTest {
         )
     }
 
-    // ----- Credentials & ChallengeHandler interaction -----
+    // ----- Credentials -----
 
     @Test
-    fun `username and password without challengeHandler implies Basic auth`() {
+    fun `username and password configure Basic proxy auth`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "u",
                 password = "p",
             )
         assertEquals("u", po.username)
         assertEquals("p", po.password)
-        assertNull(po.challengeHandler)
-    }
-
-    @Test
-    fun `challengeHandler can be supplied directly`() {
-        val handler = StubChallengeHandler()
-        val po =
-            proxyOptions(
-                ProxyOptions.Type.HTTP,
-                InetSocketAddress("proxy", 8080),
-                challengeHandler = handler,
-            )
-        assertSame(handler, po.challengeHandler)
-    }
-
-    @Test
-    fun `challengeHandler is retained alongside username and password`() {
-        // When both are present we keep both verbatim. challengeHandler is a reserved slot:
-        // no shipped transport reads it today (the OkHttp transport applies Basic auth from
-        // username/password, the JDK transport delegates Basic/Digest negotiation to the JDK
-        // stack from the same credentials). ProxyOptions itself stores the handler without
-        // enforcing any precedence; this test pins that both fields survive construction.
-        val handler = StubChallengeHandler()
-        val po =
-            proxyOptions(
-                ProxyOptions.Type.HTTP,
-                InetSocketAddress("proxy", 8080),
-                username = "u",
-                password = "p",
-                challengeHandler = handler,
-            )
-        assertEquals("u", po.username)
-        assertEquals("p", po.password)
-        assertSame(handler, po.challengeHandler)
     }
 
     // ----- compileGlob direct -----
@@ -971,7 +945,6 @@ class ProxyOptionsTest {
     fun `toString masks both username and password when present`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "alice",
                 password = "wonderland",
@@ -986,7 +959,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `toString renders null credentials as the literal null token`() {
-        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(InetSocketAddress("proxy", 8080))
         val s = po.toString()
         // Both fields are absent → JVM `null` representation in the rendered output.
         assertTrue(s.contains("username=null"), "expected username=null, got: $s")
@@ -994,15 +967,14 @@ class ProxyOptionsTest {
     }
 
     @Test
-    fun `toString includes type, address, and nonProxyHosts`() {
+    fun `toString includes address and nonProxyHosts`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.SOCKS5,
-                InetSocketAddress("p.example", 1080),
+                InetSocketAddress("p.example", 8080),
                 nonProxyHosts = listOf("*.internal"),
             )
         val s = po.toString()
-        assertTrue(s.contains("type=SOCKS5"), s)
+        assertTrue(s.contains("address="), s)
         assertTrue(s.contains("nonProxyHosts=[*.internal]"), s)
     }
 
@@ -1010,7 +982,6 @@ class ProxyOptionsTest {
     fun `toString masks username when only username present`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "u",
             )
@@ -1026,7 +997,6 @@ class ProxyOptionsTest {
     fun `isBypassAllHosts=true makes bypassesProxy return true for any host`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 isBypassAllHosts = true,
             )
@@ -1040,7 +1010,6 @@ class ProxyOptionsTest {
     fun `isBypassAllHosts=false defers to nonProxyHosts list`() {
         val po =
             proxyOptions(
-                ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.internal.com"),
                 isBypassAllHosts = false,
@@ -1051,7 +1020,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `isBypassAllHosts defaults to false`() {
-        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(InetSocketAddress("proxy", 8080))
         assertFalse(po.isBypassAllHosts)
         assertFalse(po.bypassesProxy("any.host"))
     }
@@ -1090,17 +1059,6 @@ class ProxyOptionsTest {
         assertNotNull(po)
         assertFalse(po.isBypassAllHosts)
         assertEquals(listOf("*.internal.com", "localhost"), po.nonProxyHosts)
-    }
-
-    // ----- Type enum values -----
-
-    @Test
-    fun `Type enum exposes HTTP SOCKS4 SOCKS5 values`() {
-        val values = ProxyOptions.Type.values().toSet()
-        assertEquals(setOf(ProxyOptions.Type.HTTP, ProxyOptions.Type.SOCKS4, ProxyOptions.Type.SOCKS5), values)
-        assertEquals(ProxyOptions.Type.HTTP, ProxyOptions.Type.valueOf("HTTP"))
-        assertEquals(ProxyOptions.Type.SOCKS4, ProxyOptions.Type.valueOf("SOCKS4"))
-        assertEquals(ProxyOptions.Type.SOCKS5, ProxyOptions.Type.valueOf("SOCKS5"))
     }
 
     // ----- @JvmStatic bridge methods (static side of ProxyOptions) -----
@@ -1202,12 +1160,10 @@ class ProxyOptionsTest {
                 assertNull(actual)
             } else {
                 assertNotNull(actual)
-                assertEquals(expected.type, actual.type)
                 assertEquals(expected.address, actual.address)
                 assertEquals(expected.nonProxyHosts, actual.nonProxyHosts)
                 assertEquals(expected.username, actual.username)
                 assertEquals(expected.password, actual.password)
-                assertEquals(expected.challengeHandler, actual.challengeHandler)
                 assertEquals(expected.isBypassAllHosts, actual.isBypassAllHosts)
             }
         }
@@ -1228,52 +1184,35 @@ class ProxyOptionsTest {
     // ----- Builder validation, newBuilder, and defensive copy -----
 
     @Test
-    fun `builder requires type and address`() {
-        val typeEx =
-            assertFailsWith<IllegalStateException> {
-                ProxyOptions.builder()
-                    .address(InetSocketAddress("proxy", 8080))
-                    .build()
-            }
-        assertEquals("type is required", typeEx.message)
-
+    fun `builder requires address`() {
         val addressEx =
             assertFailsWith<IllegalStateException> {
-                ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
-                    .build()
+                ProxyOptions.builder().build()
             }
         assertEquals("address is required", addressEx.message)
     }
 
     @Test
     fun `newBuilder copies all fields and leaves original unchanged`() {
-        val handler = StubChallengeHandler()
         val original =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.SOCKS5)
-                .address(InetSocketAddress("proxy", 1080))
+                .address(InetSocketAddress("proxy", 8080))
                 .nonProxyHosts(listOf("*.internal.example.com"))
                 .username("alice")
                 .password("secret")
-                .challengeHandler(handler)
                 .bypassAllHosts(false)
                 .build()
 
         val derived =
             original.newBuilder()
-                .type(ProxyOptions.Type.HTTP)
                 .bypassAllHosts(true)
                 .build()
 
-        assertEquals(ProxyOptions.Type.SOCKS5, original.type)
         assertFalse(original.isBypassAllHosts)
-        assertEquals(ProxyOptions.Type.HTTP, derived.type)
         assertEquals(original.address, derived.address)
         assertEquals(original.nonProxyHosts, derived.nonProxyHosts)
         assertEquals("alice", derived.username)
         assertEquals("secret", derived.password)
-        assertSame(handler, derived.challengeHandler)
         assertTrue(derived.isBypassAllHosts)
     }
 
@@ -1281,26 +1220,21 @@ class ProxyOptionsTest {
     fun `newBuilder round trip keeps every field the original set`() {
         // Every setter takes a non-default value, so a field the copy drops falls back to its
         // default and differs (HTTP-3).
-        val handler = StubChallengeHandler()
         val original =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.SOCKS5)
-                .address(InetSocketAddress("proxy", 1080))
+                .address(InetSocketAddress("proxy", 8080))
                 .nonProxyHosts(listOf("*.internal.example.com"))
                 .username("alice")
                 .password("secret")
-                .challengeHandler(handler)
                 .bypassAllHosts(true)
                 .build()
 
         val derived = original.newBuilder().build()
 
-        assertEquals(ProxyOptions.Type.SOCKS5, derived.type)
-        assertEquals(InetSocketAddress("proxy", 1080), derived.address)
+        assertEquals(InetSocketAddress("proxy", 8080), derived.address)
         assertEquals(listOf("*.internal.example.com"), derived.nonProxyHosts)
         assertEquals("alice", derived.username)
         assertEquals("secret", derived.password)
-        assertSame(handler, derived.challengeHandler)
         assertTrue(derived.isBypassAllHosts)
     }
 
@@ -1309,7 +1243,6 @@ class ProxyOptionsTest {
         val input = mutableListOf("*.internal.example.com")
         val po =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress("proxy", 8080))
                 .nonProxyHosts(input)
                 .build()
@@ -1327,7 +1260,6 @@ class ProxyOptionsTest {
         val addr = InetSocketAddress.createUnresolved("proxy.example", 8080)
         val po =
             proxyOptions(
-                type = ProxyOptions.Type.HTTP,
                 address = addr,
                 nonProxyHosts = listOf("localhost", "*.internal.example"),
             )
@@ -1346,16 +1278,10 @@ class ProxyOptionsTest {
     }
 
     @Test
-    fun `toProxySelector honours isBypassAllHosts and maps SOCKS proxy types`() {
-        val addr = InetSocketAddress.createUnresolved("socks.example", 1080)
-        val socks4 = proxyOptions(type = ProxyOptions.Type.SOCKS4, address = addr).toProxySelector()
-        val socks5 = proxyOptions(type = ProxyOptions.Type.SOCKS5, address = addr).toProxySelector()
-        assertEquals(listOf(Proxy(Proxy.Type.SOCKS, addr)), socks4.select(URI.create("https://public.example/")))
-        assertEquals(listOf(Proxy(Proxy.Type.SOCKS, addr)), socks5.select(URI.create("https://public.example/")))
-
+    fun `toProxySelector honours isBypassAllHosts`() {
+        val addr = InetSocketAddress.createUnresolved("proxy.example", 8080)
         val bypassed =
             proxyOptions(
-                type = ProxyOptions.Type.HTTP,
                 address = addr,
                 isBypassAllHosts = true,
             ).toProxySelector()
@@ -1363,36 +1289,19 @@ class ProxyOptionsTest {
     }
 
     private fun proxyOptions(
-        type: ProxyOptions.Type,
         address: InetSocketAddress,
         nonProxyHosts: List<String> = emptyList(),
         username: String? = null,
         password: String? = null,
-        challengeHandler: ChallengeHandler? = null,
         isBypassAllHosts: Boolean = false,
     ): ProxyOptions =
         ProxyOptions.builder()
-            .type(type)
             .address(address)
             .nonProxyHosts(nonProxyHosts)
             .username(username)
             .password(password)
-            .challengeHandler(challengeHandler)
             .bypassAllHosts(isBypassAllHosts)
             .build()
-
-    // ----- Stub ChallengeHandler for tests -----
-
-    private class StubChallengeHandler : ChallengeHandler {
-        override fun handleChallenges(
-            method: Method,
-            uri: URI,
-            challenges: List<AuthChallenge>,
-            isProxy: Boolean,
-        ): AuthorizationHeader? = if (isProxy) AuthorizationHeader("Proxy-Authorization", "stub") else null
-
-        override fun canHandle(challenges: List<AuthChallenge>): Boolean = true
-    }
 
     @Test
     fun `a Basic proxy username containing a colon fails build`() {
@@ -1400,26 +1309,10 @@ class ProxyOptionsTest {
         // be read as user `al` with password `ice:pw`.
         val builder =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                 .username("al:ice")
                 .password("pw")
         val failure = assertFailsWith<IllegalArgumentException> { builder.build() }
         assertEquals("username must not contain ':' (RFC 7617 section 2)", failure.message)
-    }
-
-    @Test
-    fun `a SOCKS proxy username may contain a colon`() {
-        // RFC 1929 section 2 lets a SOCKS5 username hold any octet; only Basic splits at a colon.
-        for (type in listOf(ProxyOptions.Type.SOCKS4, ProxyOptions.Type.SOCKS5)) {
-            val options =
-                ProxyOptions.builder()
-                    .type(type)
-                    .address(InetSocketAddress.createUnresolved("proxy.example", 1080))
-                    .username("al:ice")
-                    .password("pw")
-                    .build()
-            assertEquals("al:ice", options.username, "type=$type")
-        }
     }
 }
