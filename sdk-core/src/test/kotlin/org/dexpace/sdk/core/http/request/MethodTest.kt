@@ -12,30 +12,23 @@ import kotlin.test.assertEquals
 
 class MethodTest {
     @Test
-    fun `all methods carry the canonical uppercase token`() {
-        assertEquals("GET", Method.GET.token)
-        assertEquals("POST", Method.POST.token)
-        assertEquals("PUT", Method.PUT.token)
-        assertEquals("DELETE", Method.DELETE.token)
-        assertEquals("PATCH", Method.PATCH.token)
-        assertEquals("HEAD", Method.HEAD.token)
-        assertEquals("OPTIONS", Method.OPTIONS.token)
-        assertEquals("TRACE", Method.TRACE.token)
-        assertEquals("CONNECT", Method.CONNECT.token)
+    fun `all methods carry the canonical uppercase enum name`() {
+        assertEquals("GET", Method.GET.name)
+        assertEquals("POST", Method.POST.name)
+        assertEquals("PUT", Method.PUT.name)
+        assertEquals("DELETE", Method.DELETE.name)
+        assertEquals("PATCH", Method.PATCH.name)
+        assertEquals("HEAD", Method.HEAD.name)
+        assertEquals("OPTIONS", Method.OPTIONS.name)
+        assertEquals("TRACE", Method.TRACE.name)
+        assertEquals("CONNECT", Method.CONNECT.name)
     }
 
     @Test
     fun `toString returns the wire token for every method`() {
         for (m in Method.entries) {
-            assertEquals(m.token, m.toString(), "toString mismatch for $m")
+            assertEquals(m.name, m.toString(), "toString mismatch for $m")
         }
-    }
-
-    @Test
-    fun `name returns the Kotlin enum name`() {
-        assertEquals("GET", Method.GET.name)
-        assertEquals("POST", Method.POST.name)
-        assertEquals("CONNECT", Method.CONNECT.name)
     }
 
     @Test

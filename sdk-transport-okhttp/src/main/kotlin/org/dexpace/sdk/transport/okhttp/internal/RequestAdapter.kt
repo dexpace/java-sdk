@@ -69,7 +69,7 @@ internal class RequestAdapter(
         ) { name, value ->
             builder.addHeader(name, value)
         }
-        val methodToken = request.method.token
+        val methodToken = request.method.name
         val body = request.body
         val explicitContentType = request.headers.get("Content-Type")
         val okhttpBody =

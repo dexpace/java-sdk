@@ -155,7 +155,7 @@ public class DigestChallengeHandler
             val charset = resolveCharset(challenge.parameters["charset"])
 
             val ha1 = computeHa1(algorithm, realm, nonce, cnonce, charset)
-            val ha2 = computeHa2(algorithm, method.token, uriValue, charset)
+            val ha2 = computeHa2(algorithm, method.name, uriValue, charset)
             val response =
                 if (qop != null) {
                     // RFC 7616 §3.4.1 — qop variant

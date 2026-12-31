@@ -35,10 +35,6 @@ public enum class Method(public val permitsRequestBody: Boolean) {
     OPTIONS(permitsRequestBody = true),
     TRACE(permitsRequestBody = false),
     CONNECT(permitsRequestBody = false),
-    ;
-
-    /** Canonical uppercase method token sent in the request line; identical to the enum [name]. */
-    public val token: String get() = name
 }
 
 /**
