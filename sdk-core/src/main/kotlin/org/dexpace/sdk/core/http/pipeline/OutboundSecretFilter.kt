@@ -136,7 +136,7 @@ internal object OutboundSecretFilter {
             return request
         }
         val cleanedUrl = UrlSyntax.withoutAuthority(url.protocol, url.path, url.query, url.ref)
-        return request.newBuilder().url(cleanedUrl).build()
+        return request.newBuilder().rewrittenUrl(cleanedUrl).build()
     }
 
     private fun formatSecretDescriptions(
@@ -240,7 +240,7 @@ internal object OutboundSecretFilter {
             request.newBuilder()
                 .apply {
                     if (cleanedUrl !== url) {
-                        url(cleanedUrl)
+                        rewrittenUrl(cleanedUrl)
                     }
                     if (removedHeaderNames != null) {
                         for (header in removedHeaderNames) {

@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.util.Objects
 
@@ -150,49 +151,84 @@ public class Request private constructor(
         /**
          * Sets the URL from a string.
          *
+         * Requires the parsed URL to round-trip through [URL.toURI] so unencoded spaces or other
+         * illegal URI characters fail fast at construction rather than diverging across transports.
+         *
          * @param url The URL as a string.
-         * @throws IllegalArgumentException If [url] is not a valid URL.
+         * @throws IllegalArgumentException If [url] is not a valid URL or fails [URL.toURI].
          */
         public fun url(url: String): Builder =
             apply {
-                try {
-                    this.url = URL(url)
-                } catch (_: MalformedURLException) {
-                    // No cause: its message quotes the URL unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(url)}")
-                }
+                val parsed =
+                    try {
+                        URL(url)
+                    } catch (_: MalformedURLException) {
+                        // No cause: its message quotes the URL unredacted (XCUT-19, CD-11).
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(url)}")
+                    }
+                this.url = requireValidUri(parsed)
             }
 
         /**
-         * Sets the URL from a [URI]. Converts via [URI.toURL].
+         * Sets the URL from a [URI]. Converts via [URI.toURL] and verifies [URL.toURI].
          *
          * @param uri The URI to convert and set.
-         * @throws IllegalArgumentException If [uri] cannot be converted to a URL.
+         * @throws IllegalArgumentException If [uri] cannot be converted to a valid URL.
          */
         public fun url(uri: URI): Builder =
             apply {
-                try {
-                    this.url = uri.toURL()
-                } catch (_: MalformedURLException) {
-                    // A missing protocol handler surfaces as MalformedURLException...
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
-                } catch (_: IllegalArgumentException) {
-                    // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
-                    // are re-thrown with the same message and no cause, whose message may quote the
-                    // URI unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
-                }
+                val converted =
+                    try {
+                        uri.toURL()
+                    } catch (_: MalformedURLException) {
+                        // A missing protocol handler surfaces as MalformedURLException...
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
+                    } catch (_: IllegalArgumentException) {
+                        // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
+                        // are re-thrown with only the origin and no cause (XCUT-19, CD-11).
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
+                    }
+                this.url = requireValidUri(converted)
             }
 
         /**
          * Sets the URL.
          *
+         * Requires [url] to round-trip through [URL.toURI] so unencoded spaces or other illegal
+         * URI characters fail fast at construction rather than diverging across transports.
+         *
          * @param url The URL as a [URL] object.
+         * @throws IllegalArgumentException If [url] fails [URL.toURI].
          */
         public fun url(url: URL): Builder =
             apply {
+                this.url = requireValidUri(url)
+            }
+
+        /**
+         * Internal URL setter for pipeline stages ([OutboundSecretFilter],
+         * [org.dexpace.sdk.core.auth.ApiKeyAuthenticator]) rewriting a URL that was already on a
+         * built [Request], bypassing the [URL.toURI] check so crafted inputs never turn stripping
+         * into a throw.
+         */
+        @JvmSynthetic
+        internal fun rewrittenUrl(url: URL): Builder =
+            apply {
                 this.url = url
             }
+
+        private fun requireValidUri(url: URL): URL {
+            try {
+                url.toURI()
+            } catch (e: URISyntaxException) {
+                // No cause: URISyntaxException.getMessage() quotes the raw URL unredacted (XCUT-19, CD-11).
+                val indexPart = if (e.index >= 0) " at index ${e.index}" else ""
+                throw IllegalArgumentException(
+                    "Invalid URL (${e.reason}$indexPart): ${UrlRedactor.origin(url)}",
+                )
+            }
+            return url
+        }
 
         /** Adds a header with the specified name and value. */
         public fun addHeader(

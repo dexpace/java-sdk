@@ -409,12 +409,12 @@ public object UrlSyntax {
         url: URL,
         kind: String = "URL",
     ) {
-        require(!hasNoAuthority(url)) { "Unsupported request $kind (missing host): ${UrlRedactor.redact(url)}" }
+        require(!hasNoAuthority(url)) { "Unsupported request $kind (missing host): ${UrlRedactor.origin(url)}" }
         require(!hasFusedAuthorityPath(url)) {
-            "Unsupported request $kind (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
+            "Unsupported request $kind (authority-bearing path must start with '/'): ${UrlRedactor.origin(url)}"
         }
         require(!hasAuthorityDelimiter(url.authority)) {
-            "Unsupported request $kind (invalid delimiter or control char in authority): ${UrlRedactor.redact(url)}"
+            "Unsupported request $kind (invalid delimiter or control char in authority): ${UrlRedactor.origin(url)}"
         }
     }
 

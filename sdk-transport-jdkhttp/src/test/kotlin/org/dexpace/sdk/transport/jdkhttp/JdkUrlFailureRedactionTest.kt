@@ -26,11 +26,10 @@ import kotlin.test.assertTrue
  */
 class JdkUrlFailureRedactionTest {
     @Test
-    fun `a URL java net URI rejects names the reason and the index into the unredacted URL`() {
-        assertRejected(
+    fun `a URL java net URI rejects names the reason, position, and origin only at Request construction`() {
+        assertRejectedAtRequestBuild(
             "https://u:S3CR3T@localhost:1/search?q=a b&api_key=planted",
-            "Invalid request URI (Illegal character in query at index 39 of the unredacted URL): " +
-                "https://***:***@localhost:1/search?q=***&api_key=***",
+            "Invalid URL (Illegal character in query at index 39): https://localhost:1",
         )
     }
 
@@ -66,12 +65,22 @@ class JdkUrlFailureRedactionTest {
     }
 
     @Test
-    fun `a semicolon pair after an allow-listed parameter is redacted in the message`() {
-        assertRejected(
+    fun `a semicolon pair after an allow-listed parameter is never echoed when Request rejects non-URI query`() {
+        assertRejectedAtRequestBuild(
             "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
-            "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
-                "https://localhost:1/p?api-version=***&q=***",
+            "Invalid URL (Illegal character in query at index 50): https://localhost:1",
         )
+    }
+
+    private fun assertRejectedAtRequestBuild(
+        url: String,
+        expectedMessage: String,
+        secrets: List<String> = listOf("S3CR3T", "planted"),
+    ) {
+        val fromUrl = assertFailsWith<IllegalArgumentException>("url(URL($url))") { Request.builder().url(URL(url)) }
+        assertRedacted(fromUrl, expectedMessage, secrets, "url(URL($url))")
+        val fromString = assertFailsWith<IllegalArgumentException>("url($url)") { Request.builder().url(url) }
+        assertRedacted(fromString, expectedMessage, secrets, "url($url)")
     }
 
     private fun assertRejected(

@@ -469,4 +469,44 @@ class RequestTest {
         assertEquals("ok", request.headers.get("X-Ascii"))
         assertNull(request.headers.get("X-Obs"))
     }
+
+    @Test
+    fun `Request Builder url rejects unencoded spaces and non-URI characters with origin-only message and no cause`() {
+        val raw = "https://alice:S3CR3T_PW@api.example:8443/secret/path?q=a b&api_key=S3CR3T_KEY#frag"
+        val fromString = assertFailsWith<IllegalArgumentException> { Request.builder().url(raw) }
+        val fromUrl = assertFailsWith<IllegalArgumentException> { Request.builder().url(URL(raw)) }
+
+        for (ex in listOf(fromString, fromUrl)) {
+            assertNull(ex.cause, "URL validation error must carry no native cause")
+            assertEquals("Invalid URL (Illegal character in query at index 56): https://api.example:8443", ex.message)
+            val trace = ex.stackTraceToString()
+            for (leaked in listOf("S3CR3T_PW", "S3CR3T_KEY", "alice", "/secret/path", "api_key", "frag")) {
+                assertFalse(trace.contains(leaked), "leaked '$leaked' in $trace")
+            }
+        }
+
+        // Unencoded space in path and fragment are rejected too.
+        val badPath = assertFailsWith<IllegalArgumentException> { Request.builder().url("https://h.example/a b") }
+        assertNull(badPath.cause)
+        assertTrue(badPath.message.orEmpty().endsWith(": https://h.example"), badPath.message)
+        assertFalse(badPath.message.orEmpty().contains("/a b"), badPath.message)
+
+        val badFrag = assertFailsWith<IllegalArgumentException> { Request.builder().url("https://h.example/x#a b") }
+        assertNull(badFrag.cause)
+        assertTrue(badFrag.message.orEmpty().endsWith(": https://h.example"), badFrag.message)
+
+        // Malformed URI string / URI object errors also name only the origin or [malformed url].
+        val malformed =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url("htp://u:S3CR3T@h.example/secret?token=S3CR3T")
+            }
+        assertNull(malformed.cause)
+        assertEquals("Invalid URL: htp://h.example", malformed.message)
+
+        // Valid encoded URI round-trips cleanly on all three overloads.
+        val encoded = "https://api.example:8443/path?q=a%20b"
+        assertEquals(encoded, Request.builder().get().url(encoded).build().url.toExternalForm())
+        assertEquals(encoded, Request.builder().get().url(URL(encoded)).build().url.toExternalForm())
+        assertEquals(encoded, Request.builder().get().url(java.net.URI(encoded)).build().url.toExternalForm())
+    }
 }

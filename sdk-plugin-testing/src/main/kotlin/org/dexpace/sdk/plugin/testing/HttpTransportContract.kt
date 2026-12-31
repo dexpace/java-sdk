@@ -629,11 +629,15 @@ public abstract class HttpTransportContract {
                     transport.canSend(url),
                     "canSend must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
-                val req = Request.builder().method(Method.GET).url(url).build()
+                val failure =
+                    expectFailure {
+                        val req = Request.builder().method(Method.GET).url(url).build()
+                        transport.execute(req, Call.NONE).close()
+                    }
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
-                    expectFailure { transport.execute(req, Call.NONE).close() },
-                    "execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
+                    failure,
+                    "request construction or execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
             }
             assertEquals(sentBefore, server.requestCount, "a refused boundary URL must never reach the server")
@@ -1172,12 +1176,22 @@ public abstract class HttpTransportContract {
         managedTransport().use { transport ->
             var sent = 0
             for (url in nonUriUrls + alwaysRefused) {
+                val builtReq =
+                    try {
+                        Request.builder().method(Method.GET).url(url).build()
+                    } catch (failure: IllegalArgumentException) {
+                        assertNoPlantedSecretInCauseChain(failure, "planted")
+                        assertNull(failure.cause, "Request.Builder.url failure must carry no native cause")
+                        null
+                    }
+                if (builtReq == null) {
+                    continue
+                }
                 if (rejectsNonUriUrls || alwaysRefused.any { it === url }) {
-                    assertRefusedWithoutSecret(transport, url, secret = "planted")
+                    assertRefusedWithoutSecret(transport, builtReq, url, secret = "planted")
                 } else {
                     server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-                    val req = Request.builder().method(Method.GET).url(url).build()
-                    transport.execute(req, Call.NONE).use { resp ->
+                    transport.execute(builtReq, Call.NONE).use { resp ->
                         assertEquals(200, resp.status.code)
                     }
                     val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -1209,23 +1223,32 @@ public abstract class HttpTransportContract {
             "expected at least one constructible bracketed host case on this JDK",
         )
         managedTransport().use { transport ->
+            val buildableCases = mutableListOf<Pair<String, Request>>()
             for ((label, malformedUrl) in cases) {
                 assertFalse(transport.canSend(malformedUrl), "$label: canSend must reject malformed URL")
                 val request =
-                    Request.builder()
-                        .method(Method.GET)
-                        .url(malformedUrl)
-                        .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
-                        .build()
-                val syncFailure = expectFailure { transport.execute(request, Call.NONE).close() }
-                assertMalformedBoundaryFailure(label, "execute", syncFailure)
-                if (isNonBlockingTransport) {
-                    val stage =
-                        requireNotNull(transport.executeAsync(request, Call.NONE)) {
-                            "$label: executeAsync must return a failed stage, not null"
-                        }
-                    val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
-                    assertMalformedBoundaryFailure(label, "executeAsync", asyncFailure)
+                    try {
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(malformedUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    } catch (buildFailure: IllegalArgumentException) {
+                        assertMalformedBoundaryFailure(label, "Request.Builder.url", buildFailure)
+                        null
+                    }
+                if (request != null) {
+                    buildableCases.add(label to request)
+                    val syncFailure = expectFailure { transport.execute(request, Call.NONE).close() }
+                    assertMalformedBoundaryFailure(label, "execute", syncFailure)
+                    if (isNonBlockingTransport) {
+                        val stage =
+                            requireNotNull(transport.executeAsync(request, Call.NONE)) {
+                                "$label: executeAsync must return a failed stage, not null"
+                            }
+                        val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
+                        assertMalformedBoundaryFailure(label, "executeAsync", asyncFailure)
+                    }
                 }
             }
 
@@ -1237,13 +1260,7 @@ public abstract class HttpTransportContract {
                         .addSecretQueryParameter("api_key")
                         .executor(asyncPool)
                         .build()
-                for ((label, malformedUrl) in cases) {
-                    val request =
-                        Request.builder()
-                            .method(Method.GET)
-                            .url(malformedUrl)
-                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
-                            .build()
+                for ((label, request) in buildableCases) {
                     val syncFailure = expectFailure { pipeline.send(request).close() }
                     assertMalformedBoundaryFailure(label, "pipeline.send", syncFailure)
                     if (isNonBlockingTransport) {
@@ -1260,10 +1277,10 @@ public abstract class HttpTransportContract {
 
     private fun assertRefusedWithoutSecret(
         transport: HttpTransport,
+        req: Request,
         url: URL,
         secret: String,
     ) {
-        val req = Request.builder().method(Method.GET).url(url).build()
         val failure = expectFailure { transport.execute(req, Call.NONE).close() }
         assertInstanceOf(
             IllegalArgumentException::class.java,

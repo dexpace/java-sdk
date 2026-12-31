@@ -360,7 +360,7 @@ class LinkHeaderPaginationTest {
         val baseWithSpace =
             Request.builder()
                 .method(Method.GET)
-                .url("https://api.example.com/repo/my issues")
+                .rewrittenUrl(URL("https://api.example.com/repo/my issues"))
                 .build()
         val response = textResponse(baseWithSpace, "i1", mapOf("Link" to "<?page=2>; rel=\"next\""))
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)

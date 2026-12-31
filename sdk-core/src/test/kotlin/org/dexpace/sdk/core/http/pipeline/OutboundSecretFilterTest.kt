@@ -150,7 +150,7 @@ class OutboundSecretFilterTest {
             HttpPipeline.builder(transport)
                 .addSecretQueryParameter("api_key")
                 .onRequest(Position.ATTEMPT) { req, _ ->
-                    req.newBuilder().url("http://u:pw@x@[bad/p?api_key=SECRET&k=v").build()
+                    req.newBuilder().rewrittenUrl(URL("http://u:pw@x@[bad/p?api_key=SECRET&k=v")).build()
                 }
                 .build()
 
@@ -176,7 +176,7 @@ class OutboundSecretFilterTest {
             HttpPipeline.builder(transport)
                 .addSecretQueryParameter("api_key")
                 .onRequest(Position.ATTEMPT) { req, _ ->
-                    req.newBuilder().url("http://u:pw@x@[bad]:8443/p?api_key=SECRET&k=v").build()
+                    req.newBuilder().rewrittenUrl(URL("http://u:pw@x@[bad]:8443/p?api_key=SECRET&k=v")).build()
                 }
                 .build()
 
@@ -206,7 +206,8 @@ class OutboundSecretFilterTest {
                     HttpPipeline.builder(transport)
                         .addSecretQueryParameter("api_key")
                         .onRequest(Position.ATTEMPT) { req, _ ->
-                            req.newBuilder().url("http://u:pw@x@$hostAndPort/p?api_key=SECRET&k=v").build()
+                            val target = URL("http://u:pw@x@$hostAndPort/p?api_key=SECRET&k=v")
+                            req.newBuilder().rewrittenUrl(target).build()
                         }
                         .build()
                 pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
@@ -255,7 +256,7 @@ class OutboundSecretFilterTest {
                     HttpPipeline.builder(transport)
                         .addSecretQueryParameter("api_key")
                         .onRequest(Position.ATTEMPT) { req, _ ->
-                            req.newBuilder().url("http://u:pw@x@$authority/p?api_key=SECRET&k=v").build()
+                            req.newBuilder().rewrittenUrl(URL("http://u:pw@x@$authority/p?api_key=SECRET&k=v")).build()
                         }
                         .build()
                 pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()

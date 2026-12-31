@@ -9,7 +9,9 @@ package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.immutableSet
+import java.net.MalformedURLException
 import java.net.URL
+import java.util.Locale
 
 /**
  * Redacts sensitive parts of a URL for safe logging.
@@ -212,6 +214,115 @@ public object UrlRedactor {
         value: String,
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
     ): String = redact(value, allowedQueryParams, emptySet())
+
+    /**
+     * Returns only the `scheme://host[:port]` origin of [url], or `"[malformed url]"` when [url]
+     * carries no valid authority or has a malformed authority/path boundary, with no userinfo,
+     * path, query, or fragment.
+     *
+     * Intended for error messages that only need to name the server (CD-11); use [redact] for logs
+     * and tracing spans where path and allow-listed query parameters are wanted.
+     */
+    @JvmStatic
+    public fun origin(url: URL): String =
+        try {
+            val authority = url.authority
+            if (authority.isNullOrEmpty() || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
+                MALFORMED
+            } else {
+                val at = UrlSyntax.userinfoEndIndex(authority)
+                val hostStart = at + 1
+                if (
+                    hostStart >= authority.length ||
+                    authority[hostStart] == ':' ||
+                    UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length, allowLeadingPlus = true)
+                ) {
+                    MALFORMED
+                } else {
+                    val hostPort = if (at >= 0) authority.substring(hostStart) else authority
+                    "${url.protocol.lowercase(Locale.US)}$SCHEME_SEPARATOR$hostPort"
+                }
+            }
+        } catch (vm: VirtualMachineError) {
+            throw vm
+        } catch (_: Throwable) {
+            MALFORMED
+        }
+
+    /**
+     * Returns only the `scheme://host[:port]` origin of [value], or `"[malformed url]"` when
+     * [value] carries no valid scheme and host, with no userinfo, path, query, or fragment.
+     *
+     * Intended for error messages that only need to name the server (CD-11); use [redact] for logs
+     * and tracing spans where path and allow-listed query parameters are wanted.
+     */
+    @JvmStatic
+    public fun origin(value: String): String =
+        try {
+            val trimmed = value.trimStart { it <= ' ' }
+            if (trimmed.isEmpty() || trimmed.startsWith("//")) {
+                MALFORMED
+            } else {
+                originFromTrimmed(trimmed)
+            }
+        } catch (vm: VirtualMachineError) {
+            throw vm
+        } catch (_: Throwable) {
+            MALFORMED
+        }
+
+    private fun originFromTrimmed(trimmed: String): String {
+        val parsed =
+            try {
+                URL(trimmed)
+            } catch (_: MalformedURLException) {
+                null
+            }
+        if (parsed != null) {
+            return origin(parsed)
+        }
+        val schemeSep = trimmed.indexOf(SCHEME_SEPARATOR)
+        if (schemeSep <= 0 || !UrlSyntax.isValidScheme(trimmed, schemeSep)) {
+            return MALFORMED
+        }
+        val authStart = schemeSep + SCHEME_SEPARATOR.length
+        val authEnd = scanOriginAuthorityEnd(trimmed, authStart)
+        if (authEnd <= authStart) {
+            return MALFORMED
+        }
+        val authority = trimmed.substring(authStart, authEnd)
+        val at = UrlSyntax.userinfoEndIndex(authority)
+        val hostStart = at + 1
+        return if (
+            hostStart >= authority.length ||
+            authority[hostStart] == ':' ||
+            UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length, allowLeadingPlus = false)
+        ) {
+            MALFORMED
+        } else {
+            val scheme = trimmed.substring(0, schemeSep).lowercase(Locale.US)
+            val hostPort = if (at >= 0) authority.substring(hostStart) else authority
+            "$scheme$SCHEME_SEPARATOR$hostPort"
+        }
+    }
+
+    private fun scanOriginAuthorityEnd(
+        trimmed: String,
+        authStart: Int,
+    ): Int {
+        var i = authStart
+        while (i < trimmed.length) {
+            val ch = trimmed[i]
+            if (ch == '/' || ch == '?' || ch == '#') {
+                return i
+            }
+            if (ch == '\\' || ch <= ' ' || ch == '\u007F') {
+                return -1
+            }
+            i++
+        }
+        return i
+    }
 
     @JvmSynthetic
     internal fun redact(

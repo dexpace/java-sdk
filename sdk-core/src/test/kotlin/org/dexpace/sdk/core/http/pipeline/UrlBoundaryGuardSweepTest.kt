@@ -197,7 +197,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(fusedUrl)
+                            .rewrittenUrl(fusedUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -282,7 +282,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(url)
+                            .rewrittenUrl(url)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -703,7 +703,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(delimiterUrl)
+                            .rewrittenUrl(delimiterUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -726,7 +726,7 @@ class UrlBoundaryGuardSweepTest {
         val noSecretEvents = mutableListOf<SecretStripped>()
         val noSecretTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         HttpPipeline.builder(noSecretTransport)
-            .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(cleanDelimiterUrl).build() }
+            .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().rewrittenUrl(cleanDelimiterUrl).build() }
             .addEventSink(secretStrippedSink(noSecretEvents))
             .build()
             .send(Request.builder().get().url(goodRoot).build())
@@ -752,7 +752,7 @@ class UrlBoundaryGuardSweepTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .onRequest(Position.CALL) { req, call ->
-                        call.detachedSideSender.send(Request.builder().get().url(badUrl).build()).close()
+                        call.detachedSideSender.send(Request.builder().get().rewrittenUrl(badUrl).build()).close()
                         req
                     }
                     .addEventSink(secretStrippedSink(sideEvents))
@@ -790,7 +790,7 @@ class UrlBoundaryGuardSweepTest {
                     val sideReq =
                         Request.builder()
                             .get()
-                            .url(badUrl)
+                            .rewrittenUrl(badUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     val err =
@@ -922,7 +922,7 @@ class UrlBoundaryGuardSweepTest {
                         .build()
                 }
             val redirectPipeline = HttpPipeline.builder(redirectTransport).build()
-            redirectPipeline.send(Request.builder().get().url(base).build()).use { resp ->
+            redirectPipeline.send(Request.builder().get().rewrittenUrl(base).build()).use { resp ->
                 assertEquals(302, resp.status.code, "$label: Redirect must not follow relative Location")
             }
             assertEquals(1, redirectTransport.requestCount, "$label: Redirect must issue only 1 request")
@@ -938,7 +938,7 @@ class UrlBoundaryGuardSweepTest {
                 }
             val pagePipeline = HttpPipeline.builder(pageTransport).build()
             val strategy = LinkHeaderPaginationStrategy<String>(itemsExtractor = { listOf("page-1") })
-            val pageReq = Request.builder().get().url(base).build()
+            val pageReq = Request.builder().get().rewrittenUrl(base).build()
             val items = Paginator(pagePipeline, pageReq, strategy).items().toList()
             assertEquals(listOf("page-1"), items, "$label: Paginator must stop at page 1")
             assertEquals(1, pageTransport.requestCount, "$label: Paginator must issue only 1 request")
@@ -1107,7 +1107,7 @@ class UrlBoundaryGuardSweepTest {
                 HttpPipeline.builder(transport)
                     .install(Tracing.create(tracer))
                     .build()
-            pipeline.send(Request.builder().get().url(badUrl).build()).close()
+            pipeline.send(Request.builder().get().rewrittenUrl(badUrl).build()).close()
 
             val attemptSpan = tracer.spans[1]
             assertEquals(UrlRedactor.MALFORMED, attemptSpan.initialAttributes["url.full"], "$badUrl")
@@ -1172,7 +1172,7 @@ class UrlBoundaryGuardSweepTest {
         return PaginationStrategy { _, initial ->
             page++
             if (page == 1) {
-                PageResult(listOf("page-1"), initial.newBuilder().url(nextUrl).build())
+                PageResult(listOf("page-1"), initial.newBuilder().rewrittenUrl(nextUrl).build())
             } else {
                 PageResult(listOf("page-$page"), null)
             }

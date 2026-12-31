@@ -225,7 +225,7 @@ class SecurityNonPluginTest {
                 .addSecretHeader(xApiKey)
                 .onRequest(Position.ATTEMPT) { req, _ ->
                     req.newBuilder()
-                        .url(backslashTarget)
+                        .rewrittenUrl(backslashTarget)
                         .setHeader(xApiKey, "PLANTED_KEY")
                         .build()
                 }

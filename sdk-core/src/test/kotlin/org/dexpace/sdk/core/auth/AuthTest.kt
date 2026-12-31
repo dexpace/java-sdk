@@ -522,7 +522,8 @@ class AuthTest {
                     "?q=api_key" to "?q=api_key&api_key=new",
                 )
             for ((before, after) in stamped) {
-                execute(driver, pipeline, getRequest("https://api.example/items$before"), RequestOptions.EMPTY).close()
+                val req = Request.builder().get().rewrittenUrl(URL("https://api.example/items$before")).build()
+                execute(driver, pipeline, req, RequestOptions.EMPTY).close()
                 assertEquals("https://api.example/items$after", transport.requests.last().url.toExternalForm())
             }
         }
@@ -799,7 +800,7 @@ class AuthTest {
                 val pipeline =
                     HttpPipeline.builder(transport)
                         .onRequest(Position.ATTEMPT) { req, _ ->
-                            req.newBuilder().url(parsed).build()
+                            req.newBuilder().rewrittenUrl(parsed).build()
                         }
                         .install(
                             Auth.builder().addAuthenticator(

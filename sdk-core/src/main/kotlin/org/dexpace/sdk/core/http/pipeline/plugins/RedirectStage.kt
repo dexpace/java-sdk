@@ -225,7 +225,7 @@ internal class RedirectStage(
             val nextReq =
                 Request.builder()
                     .method(Method.GET)
-                    .url(targetUrl)
+                    .rewrittenUrl(targetUrl)
                     .headers(headers)
                     .build()
             return HopDecision(
@@ -243,7 +243,7 @@ internal class RedirectStage(
         val (headers, removed) = stripAuthorizationHeader(hopRequest.headers)
         val nextReq =
             hopRequest.newBuilder()
-                .url(targetUrl)
+                .rewrittenUrl(targetUrl)
                 .headers(headers)
                 .build()
         return HopDecision(
