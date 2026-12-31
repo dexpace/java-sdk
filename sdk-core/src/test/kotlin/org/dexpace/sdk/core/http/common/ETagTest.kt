@@ -112,18 +112,22 @@ class ETagTest {
     }
 
     @Test
-    fun `strong with empty opaque is rejected`() {
-        val ex = assertFailsWith<IllegalArgumentException> { ETag.strong("") }
-        assertEquals(true, ex.message!!.contains("empty"))
+    fun `strong with empty opaque is allowed per RFC 9110`() {
+        val tag = ETag.strong("")
+        assertEquals("\"\"", tag.toHeaderValue())
+        assertEquals("", tag.opaqueTag)
+        assertTrue(tag.isStrong)
+        assertFalse(tag.isWeak)
+        assertEquals(tag, ETag.parse("\"\""))
     }
 
     @Test
-    fun `weak with empty opaque is allowed per RFC 7232`() {
-        // W/"" is a valid (if unusual) weak validator. RFC 7232 §2.3 permits zero-length
-        // opaque-tag values; we accept them rather than impose a stricter rule.
+    fun `weak with empty opaque is allowed per RFC 9110`() {
         val tag = ETag.weak("")
         assertEquals("W/\"\"", tag.toHeaderValue())
+        assertEquals("", tag.opaqueTag)
         assertTrue(tag.isWeak)
+        assertEquals(tag, ETag.parse("W/\"\""))
     }
 
     @Test
@@ -196,5 +200,62 @@ class ETagTest {
     @Test
     fun `parse rejects W slash quote with no closing quote`() {
         assertFailsWith<IllegalArgumentException> { ETag.parse("W/\"") }
+    }
+
+    @Test
+    fun `parse, strong, and weak reject characters outside ASCII etagc`() {
+        val illegalOpaques =
+            listOf(
+                "a\"b",
+                "a b",
+                "a\tb",
+                "a\r\nX-Injected: 1",
+                "a\nb",
+                "a\u0000b",
+                "a\u001Fb",
+                "a\u007Fb",
+                "a\u0080b",
+                "caf\u00E9",
+                "a\u00FFb",
+                "a\u20ACb",
+            )
+        for (opaque in illegalOpaques) {
+            assertFailsWith<IllegalArgumentException>("strong should reject [$opaque]") {
+                ETag.strong(opaque)
+            }
+            assertFailsWith<IllegalArgumentException>("weak should reject [$opaque]") {
+                ETag.weak(opaque)
+            }
+            assertFailsWith<IllegalArgumentException>("parse strong should reject [$opaque]") {
+                ETag.parse("\"$opaque\"")
+            }
+            assertFailsWith<IllegalArgumentException>("parse weak should reject [$opaque]") {
+                ETag.parse("W/\"$opaque\"")
+            }
+        }
+    }
+
+    @Test
+    fun `all ASCII etagc characters are accepted by strong, weak, parse, and Headers`() {
+        val allValid =
+            buildString {
+                append('!')
+                for (code in 0x23..0x7E) {
+                    append(code.toChar())
+                }
+            }
+        val strong = ETag.strong(allValid)
+        val weak = ETag.weak(allValid)
+        assertEquals(strong, ETag.parse(strong.toHeaderValue()))
+        assertEquals(weak, ETag.parse(weak.toHeaderValue()))
+        val headers =
+            RequestConditions.builder()
+                .ifMatch(strong)
+                .ifNoneMatch(weak)
+                .build()
+                .applyTo(Headers.builder())
+                .build()
+        assertEquals(strong.toHeaderValue(), headers.get(HttpHeaderName.IF_MATCH))
+        assertEquals(weak.toHeaderValue(), headers.get(HttpHeaderName.IF_NONE_MATCH))
     }
 }

@@ -58,25 +58,23 @@ public class ETag private constructor(private val raw: String) {
         public val ANY: ETag = ETag("*")
 
         /**
-         * Strong validator: `"opaque"`. The supplied [opaque] value is quote-wrapped.
+         * Strong validator: `"opaque"`. The supplied [opaque] value is quote-wrapped. An empty
+         * [opaque] (producing `""`) is permitted per RFC 9110 §8.8.3.
          *
-         * @throws IllegalArgumentException if [opaque] is empty (use [ANY] for `*`), or contains a
-         *   character outside the RFC 7232 §2.3 `etagc` set (`%x21 / %x23-7E / obs-text`) — a
-         *   literal double-quote, a control character, or `DEL`.
+         * @throws IllegalArgumentException if [opaque] contains a character outside ASCII `etagc`
+         *   (`%x21 / %x23-7E`) — a literal double-quote, space, control character, `DEL`, or
+         *   non-ASCII character.
          */
         @JvmStatic
-        public fun strong(opaque: String): ETag {
-            require(opaque.isNotEmpty()) { "opaque must not be empty (use ETag.ANY for `*`)" }
-            return fromOpaque(opaque, weak = false)
-        }
+        public fun strong(opaque: String): ETag = fromOpaque(opaque, weak = false)
 
         /**
-         * Weak validator: `W/"opaque"`. Empty [opaque] (producing `W/""`) is permitted
-         * — it is technically valid per RFC 7232 §2.3.
+         * Weak validator: `W/"opaque"`. Empty [opaque] (producing `W/""`) is permitted per
+         * RFC 9110 §8.8.3.
          *
-         * @throws IllegalArgumentException if [opaque] contains a character outside the RFC 7232
-         *   §2.3 `etagc` set (`%x21 / %x23-7E / obs-text`) — a literal double-quote, a control
-         *   character, or `DEL`.
+         * @throws IllegalArgumentException if [opaque] contains a character outside ASCII `etagc`
+         *   (`%x21 / %x23-7E`) — a literal double-quote, space, control character, `DEL`, or
+         *   non-ASCII character.
          */
         @JvmStatic
         public fun weak(opaque: String): ETag = fromOpaque(opaque, weak = true)
@@ -85,66 +83,67 @@ public class ETag private constructor(private val raw: String) {
          * Parses a raw header form. Returns [ANY] for `*`, `null` for blank or missing
          * input.
          *
-         * Tightened beyond a naive `^(W/)?".*"$` regex: unterminated forms such as `"foo`
-         * (opening quote only) or `W/"foo` (weak prefix without closing quote) are
-         * rejected outright. The minimum-length checks guard against `"` and `W/"` —
-         * which would otherwise pass a "starts and ends with quote" test trivially.
+         * Validates the opaque tag against the same ASCII `etagc` rule as [strong] and [weak] so
+         * no parsed tag can carry control characters, double-quotes, whitespace, or non-ASCII
+         * characters into an `If-Match` / `If-None-Match` header.
          *
          * @throws IllegalArgumentException if [raw] is non-blank and does not match a
-         *   recognised ETag form.
+         *   recognised ETag form or contains a character outside ASCII `etagc`.
          */
         @JvmStatic
         public fun parse(raw: String?): ETag? {
             val trimmed = raw?.trim() ?: return null
             if (trimmed.isEmpty()) return null
             if (trimmed == "*") return ANY
-            val isWeakForm =
+            return when {
                 trimmed.length >= WEAK_FORM_MIN_LEN &&
                     trimmed.startsWith("W/\"") &&
-                    trimmed.endsWith("\"")
-            // A strong-form value must open with `"`, which a `W/`-prefixed weak form never
-            // does, so no explicit weak-prefix exclusion is needed here.
-            val isStrongForm =
+                    trimmed.endsWith("\"") ->
+                    fromOpaque(trimmed.substring(WEAK_PREFIX_LEN, trimmed.length - 1), weak = true)
                 trimmed.length >= 2 &&
-                    trimmed.startsWith("\"") && trimmed.endsWith("\"")
-            require(isWeakForm || isStrongForm) { "malformed ETag: $raw" }
-            return ETag(trimmed)
+                    trimmed.startsWith("\"") &&
+                    trimmed.endsWith("\"") ->
+                    fromOpaque(trimmed.substring(1, trimmed.length - 1), weak = false)
+                else -> throw IllegalArgumentException("malformed ETag: $raw")
+            }
         }
 
         /**
-         * Shared construction path for [strong] and [weak]: validates that [opaque] contains only
-         * RFC 7232 §2.3 `etagc` characters, then quote-wraps it (prefixed with `W/` when [weak]).
-         * Rejecting the illegal characters here keeps a raw double-quote, control character, or
-         * `DEL` from breaking out of the quoted entity-tag on the wire.
+         * Shared construction path for [strong], [weak], and [parse]: validates that [opaque]
+         * contains only ASCII `etagc` characters (`%x21 / %x23-7E`), then quote-wraps it (prefixed
+         * with `W/` when [weak]). Rejecting illegal characters here keeps a raw double-quote,
+         * whitespace, control character, `DEL`, or non-ASCII byte from breaking out of the quoted
+         * entity-tag or failing outbound header validation.
          */
         private fun fromOpaque(
             opaque: String,
             weak: Boolean,
         ): ETag {
             require(opaque.all(::isEtagChar)) {
-                "opaque must contain only RFC 7232 etagc characters " +
-                    "(no double-quote, control characters, or DEL): \"$opaque\""
+                "opaque must contain only ASCII RFC 9110 etagc characters " +
+                    "(no double-quote, whitespace, control characters, DEL, or non-ASCII)"
             }
             val quoted = "\"$opaque\""
             return ETag(if (weak) "W/$quoted" else quoted)
         }
 
         /**
-         * True when [ch] is an RFC 7232 §2.3 `etagc` character: `%x21 / %x23-7E / obs-text
-         * (%x80-FF)`. Excludes the double-quote (`%x22`), the C0 controls and space (below
-         * `%x21`), and `DEL` (`%x7F`).
+         * True when [ch] is an ASCII RFC 9110 §8.8.3 `etagc` character: `%x21 / %x23-7E`.
+         * Excludes the double-quote (`%x22`), controls and space (below `%x21`), `DEL` (`%x7F`),
+         * and non-ASCII characters (`>= %x80`) so every ETag is legal in outbound headers.
          */
         private fun isEtagChar(ch: Char): Boolean {
             val code = ch.code
-            return (code in ETAGC_PRINTABLE_LOW..ETAGC_PRINTABLE_HIGH && code != DOUBLE_QUOTE) ||
-                code in OBS_TEXT_LOW..OBS_TEXT_HIGH
+            return code in ETAGC_PRINTABLE_LOW..ETAGC_PRINTABLE_HIGH && code != DOUBLE_QUOTE
         }
 
-        // Minimum length for a weak-form ETag: `W/"x"` is 4 chars (`W/"` prefix + `"`
-        // suffix + at least 1 opaque char between).
+        // Length of `W/"` prefix before the opaque tag of a weak ETag.
+        private const val WEAK_PREFIX_LEN = 3
+
+        // Minimum length for a weak-form ETag: `W/""` is 4 chars (`W/"` + closing `"`).
         private const val WEAK_FORM_MIN_LEN = 4
 
-        /** First printable ASCII byte allowed in RFC 7232 §2.3 `etagc` (`!`). */
+        /** First printable ASCII byte allowed in RFC 9110 §8.8.3 `etagc` (`!`). */
         private const val ETAGC_PRINTABLE_LOW: Int = 0x21
 
         /** The double-quote (`"`) — excluded from `etagc` so it cannot close the entity-tag. */
@@ -152,11 +151,5 @@ public class ETag private constructor(private val raw: String) {
 
         /** Last printable ASCII byte allowed in `etagc` (`~`); `DEL` (`0x7F`) sits just above it. */
         private const val ETAGC_PRINTABLE_HIGH: Int = 0x7E
-
-        /** Lower bound of the obs-text range allowed in `etagc`. */
-        private const val OBS_TEXT_LOW: Int = 0x80
-
-        /** Upper bound of the obs-text range allowed in `etagc`. */
-        private const val OBS_TEXT_HIGH: Int = 0xFF
     }
 }
