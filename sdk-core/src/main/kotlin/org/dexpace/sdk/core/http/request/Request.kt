@@ -38,7 +38,9 @@ import java.util.Objects
  * [url] participates in equality by its external form ([URL.toExternalForm]) — a pure string
  * comparison that performs **no** network I/O. `java.net.URL.equals`/`hashCode` resolve the host
  * via DNS (blocking, and wrong for virtual hosts that share an address), so this type compares
- * URLs textually instead. The remaining fields ([method], [headers], [body]) compare by value.
+ * URLs textually instead. The remaining wire fields ([method], [headers], [body]) compare by
+ * value. [options] is operational metadata (not part of the wire request), so it is excluded from
+ * [equals], [hashCode], and [toString].
  *
  * @property method HTTP method on the wire.
  * @property url Fully-resolved target URL.
@@ -46,16 +48,27 @@ import java.util.Objects
  * @property body Request body, or `null` for methods without a payload. A non-`null` body is
  *   only valid on a method that permits one ([Method.permitsRequestBody]); building a `GET`,
  *   `HEAD`, `TRACE`, or `CONNECT` request with a body throws `IllegalArgumentException`.
+ * @property options Operational call options carried by this request ([RequestOptions.EMPTY]
+ *   unless set). Read once when a pipeline send starts — a hook that mutates them on a rebuilt
+ *   request changes nothing in that call. They win over any pipeline default (a derived pipeline's
+ *   included), while per-call options or `remove(Retry.ID)` overrule them. A decorator that fills
+ *   in a default should inspect [Request.options] first. A request sent through another pipeline
+ *   carries these options along (`security` included), so a backup whose `Auth` uses different
+ *   schemes needs `newBuilder().options(...)` or it fails with `"No security alternative"`. A
+ *   [org.dexpace.sdk.core.client.Sender] that is not a pipeline may ignore them. Excluded from
+ *   [equals], [hashCode], and [toString].
  */
 public class Request private constructor(
     public val method: Method,
     public val url: URL,
     public val headers: Headers,
     public val body: RequestBody?,
+    public val options: RequestOptions,
 ) {
     /**
-     * Compares by value. [url] is compared by its external form (a pure string, no DNS lookup);
-     * [method], [headers], and [body] compare structurally.
+     * Compares by value over the wire fields. [url] is compared by its external form (a pure
+     * string, no DNS lookup); [method], [headers], and [body] compare structurally; [options] is
+     * excluded.
      */
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -68,13 +81,14 @@ public class Request private constructor(
 
     /**
      * Hash consistent with [equals]: [url] hashes by its external form (no DNS lookup), the rest
-     * by value.
+     * of the wire fields by value; [options] is excluded.
      */
     override fun hashCode(): Int = Objects.hash(method, url.toExternalForm(), headers, body)
 
     /**
      * Renders a diagnostic summary with redacted URL and headers (e.g.
      * `Request(GET https://h/x?token=***, headers={…}, body=application/json, 12 bytes)`).
+     * Does not print [options].
      */
     override fun toString(): String =
         buildString {
@@ -94,8 +108,20 @@ public class Request private constructor(
             append(')')
         }
 
-    /** Returns a new [Builder] initialized with this request's data. */
+    /** Returns a new [Builder] initialized with this request's data, including [options]. */
     public fun newBuilder(): Builder = Builder(this)
+
+    /**
+     * Returns this request unchanged when [options] is already identical, otherwise a shallow copy
+     * sharing [headers] and carrying [options] without allocating a builder.
+     */
+    @JvmSynthetic
+    internal fun withOptions(options: RequestOptions): Request =
+        if (options === this.options) {
+            this
+        } else {
+            Request(method, url, headers, body, options)
+        }
 
     /**
      * Mutable builder for [Request]. Implements the generic [SdkBuilder] contract so it can be
@@ -106,6 +132,7 @@ public class Request private constructor(
         private var url: URL? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: RequestBody? = null
+        private var options: RequestOptions = RequestOptions.EMPTY
 
         /**
          * Creates a new builder.
@@ -113,7 +140,7 @@ public class Request private constructor(
         public constructor()
 
         /**
-         * Creates a builder initialized with the data from [request].
+         * Creates a builder initialized with the data from [request], including its [Request.options].
          *
          * @param request The request to copy data from.
          */
@@ -122,7 +149,20 @@ public class Request private constructor(
             url = request.url
             headersBuilder = request.headers.newBuilder()
             body = request.body
+            options = request.options
         }
+
+        /**
+         * Sets the operational [options] carried by the built [Request] (defaults to
+         * [RequestOptions.EMPTY]).
+         *
+         * These options are read once when a pipeline send starts (winning over pipeline defaults
+         * and overridden by per-call options) and are not part of wire equality or [toString].
+         */
+        public fun options(options: RequestOptions): Builder =
+            apply {
+                this.options = options
+            }
 
         /**
          * Sets the HTTP method.
@@ -432,6 +472,7 @@ public class Request private constructor(
                 url = resolvedUrl,
                 headers = headersBuilder.build(),
                 body = body,
+                options = options,
             )
         }
     }

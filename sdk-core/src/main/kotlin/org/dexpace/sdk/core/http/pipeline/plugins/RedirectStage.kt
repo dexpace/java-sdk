@@ -227,6 +227,7 @@ internal class RedirectStage(
                     .method(Method.GET)
                     .rewrittenUrl(targetUrl)
                     .headers(headers)
+                    .options(hopRequest.options)
                     .build()
             return HopDecision(
                 targetUrl = targetUrl,

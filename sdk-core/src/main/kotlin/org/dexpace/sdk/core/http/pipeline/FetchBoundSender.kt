@@ -56,8 +56,10 @@ internal class FetchBoundSender private constructor(
         options: RequestOptions,
     ): Response {
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
-        val call = createSideCall(effectivePlan, merged, request, captured = null, callExecutor = null)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        val call = createSideCall(effectivePlan, merged, effectiveRequest, captured = null, callExecutor = null)
         registerCallOrThrow(call)
         return try {
             SyncDriver(call).runCall()
@@ -75,9 +77,12 @@ internal class FetchBoundSender private constructor(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
         return AsyncDriver.capturing(effectivePlan, forCaller = true) { captured ->
-            val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
+            val call =
+                createSideCall(effectivePlan, merged, effectiveRequest, captured = captured, callExecutor = executor)
             if (!registerCallIfActive(call)) {
                 return Futures.failed(tokenFetchCancelled())
             }

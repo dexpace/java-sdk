@@ -35,8 +35,8 @@ import java.util.Objects
  *  - [attribute] — typed per-call attributes keyed by identity-compared [AttributeKey]s.
  *
  * Options merge per field in order: pipeline defaults, derived pipeline defaults in derivation
- * order, then per-call options. For each scalar field the last non-null value wins; attributes
- * merge per key with the last write winning.
+ * order, [Request.options] carried by the request, then per-call options. For each scalar field
+ * the last non-null value wins; attributes merge per key with the last write winning.
  *
  * [EMPTY] is the canonical "override nothing" instance.
  *
@@ -284,8 +284,17 @@ public class RequestOptions private constructor(
             }
         }
 
+        private fun isUnset(): Boolean {
+            val noScalar = timeout == null && attemptTimeout == null && maxRetries == null
+            val noMeta = security == null && operationName == null && trustAnchor == null
+            return noScalar && noMeta && attributes.isNullOrEmpty()
+        }
+
         /** Builds an immutable [RequestOptions] with a defensive copy of attributes. */
         override fun build(): RequestOptions {
+            if (isUnset()) {
+                return EMPTY
+            }
             val attrSnapshot =
                 attributes.let { map ->
                     if (map.isNullOrEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(map))
@@ -312,6 +321,15 @@ public class RequestOptions private constructor(
          * are supplied, so the no-options path keeps the pipeline defaults without allocating.
          */
         @JvmField
-        public val EMPTY: RequestOptions = Builder().build()
+        public val EMPTY: RequestOptions =
+            RequestOptions(
+                timeout = null,
+                attemptTimeout = null,
+                maxRetries = null,
+                security = null,
+                operationName = null,
+                attributes = emptyMap(),
+                trustAnchor = null,
+            )
     }
 }

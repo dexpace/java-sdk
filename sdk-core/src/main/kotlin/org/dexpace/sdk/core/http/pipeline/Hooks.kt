@@ -85,7 +85,10 @@ public fun interface FailureHook {
  * prefer `backup.asTransport().execute(request, chain.call)` so the call's server-reach accounting
  * (`mayHaveReachedServer`) tracks the backup automatically; if using another client or pipeline's
  * `send` and rethrowing an earlier failure, attach the hidden send's failure as a suppressed
- * throwable so the call never falsely reports `mayHaveReachedServer == false`.
+ * throwable so the call never falsely reports `mayHaveReachedServer == false`. Because [Request.options]
+ * is read once when a send starts and travels with the request (`security` included), a backup
+ * pipeline whose `Auth` uses different schemes needs `request.newBuilder().options(...)` or it
+ * fails with `"No security alternative"`.
  *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
  * through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].

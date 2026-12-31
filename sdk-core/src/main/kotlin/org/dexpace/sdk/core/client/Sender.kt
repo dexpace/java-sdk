@@ -45,7 +45,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Forwarding contract (SD-44)
  * A decorator or forwarding `Sender` implementation MUST pass [RequestOptions] through unchanged or
  * derive from it via [RequestOptions.newBuilder] so internal trust-anchor metadata (such as a
- * paginator's seed-origin anchor) is preserved.
+ * paginator's seed-origin anchor) is preserved. When filling in a default option, inspect
+ * [Request.options] before supplying a fallback so options carried on the request are not
+ * overwritten. Note that an [HttpPipeline] merges [Request.options] above its defaults and below
+ * per-call [RequestOptions], whereas a custom `Sender` that is not a pipeline may ignore
+ * [Request.options].
  */
 public fun interface Sender {
     /**

@@ -107,17 +107,19 @@ public class HttpPipeline private constructor(
         forCaller: Boolean,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
-        val merged = plan.mergedDefaults.merge(options)
+        val callLayer = request.options.merge(options)
+        val merged = plan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
         return AsyncDriver.capturing(plan, forCaller = forCaller) { captured ->
             val call =
                 Call(
                     id = Call.nextId(),
                     options = merged,
                     clock = plan.clock,
-                    trustRoot = merged.trustAnchor ?: request.url,
+                    trustRoot = merged.trustAnchor ?: effectiveRequest.url,
                     parent = null,
                     plan = plan,
-                    initialRequest = request,
+                    initialRequest = effectiveRequest,
                     context = captured,
                     callExecutor = executor,
                     hasCapturedContext = true,
@@ -186,14 +188,16 @@ public class HttpPipeline private constructor(
         parent: Call?,
         forCaller: Boolean,
     ): Response {
-        val merged = plan.mergedDefaults.merge(options)
-        if (canTakeFastPath(request, merged, parent)) {
+        val callLayer = request.options.merge(options)
+        val merged = plan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        if (canTakeFastPath(effectiveRequest, merged, parent)) {
             if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
-                return sendDirectPassthrough(plan.transport, request, forCaller)
+                return sendDirectPassthrough(plan.transport, effectiveRequest, forCaller)
             }
-            return sendDirectWithCall(plan, request, merged, parent = null, forCaller = forCaller)
+            return sendDirectWithCall(plan, effectiveRequest, merged, parent = null, forCaller = forCaller)
         }
-        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
+        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: effectiveRequest.url
         val call =
             Call(
                 id = Call.nextId(),
@@ -202,7 +206,7 @@ public class HttpPipeline private constructor(
                 trustRoot = trustRoot,
                 parent = parent,
                 plan = plan,
-                initialRequest = request,
+                initialRequest = effectiveRequest,
                 context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                 callExecutor = parent?.callExecutor ?: plan.executor,
             )
@@ -415,6 +419,10 @@ public class HttpPipeline private constructor(
         /**
          * Merges [options] per field on top of any defaults already configured on this builder
          * (SD-16, PIPE-48).
+         *
+         * Options carried on [Request.options] win over any pipeline default (a derived pipeline's
+         * included), while per-call options passed to `send`/`sendAsync` or `remove(Retry.ID)`
+         * overrule them.
          *
          * Application-only: throws [IllegalStateException] if called on a plugin install scope.
          */
@@ -706,7 +714,7 @@ private open class BlockingPipelineTransport(
         val nestedCall =
             Call(
                 id = Call.nextId(),
-                options = pipeline.plan.mergedDefaults,
+                options = pipeline.plan.mergedDefaults.merge(request.options),
                 clock = pipeline.plan.clock,
                 trustRoot = call.trustRoot,
                 parent = call,
@@ -753,7 +761,7 @@ private class AsyncPipelineTransport(
             val nestedCall =
                 Call(
                     id = Call.nextId(),
-                    options = plan.mergedDefaults,
+                    options = plan.mergedDefaults.merge(request.options),
                     clock = plan.clock,
                     trustRoot = call.trustRoot,
                     parent = call,

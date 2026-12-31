@@ -1528,7 +1528,7 @@ public final class org/dexpace/sdk/core/http/request/MultipartBody$Part$Companio
 
 public final class org/dexpace/sdk/core/http/request/Request {
 	public static final field Companion Lorg/dexpace/sdk/core/http/request/Request$Companion;
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URL;Lorg/dexpace/sdk/core/http/common/Headers;Lorg/dexpace/sdk/core/http/request/RequestBody;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URL;Lorg/dexpace/sdk/core/http/common/Headers;Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public static final fun delete (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1536,6 +1536,7 @@ public final class org/dexpace/sdk/core/http/request/Request {
 	public final fun getBody ()Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public final fun getHeaders ()Lorg/dexpace/sdk/core/http/common/Headers;
 	public final fun getMethod ()Lorg/dexpace/sdk/core/http/request/Method;
+	public final fun getOptions ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
 	public final fun getUrl ()Ljava/net/URL;
 	public fun hashCode ()I
 	public static final fun head (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
@@ -1562,6 +1563,7 @@ public final class org/dexpace/sdk/core/http/request/Request$Builder : org/dexpa
 	public final fun head ()Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public final fun headers (Lorg/dexpace/sdk/core/http/common/Headers;)Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public final fun method (Lorg/dexpace/sdk/core/http/request/Method;)Lorg/dexpace/sdk/core/http/request/Request$Builder;
+	public final fun options (Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public final fun patch (Lorg/dexpace/sdk/core/http/request/RequestBody;)Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public final fun post (Lorg/dexpace/sdk/core/http/request/RequestBody;)Lorg/dexpace/sdk/core/http/request/Request$Builder;
 	public final fun put (Lorg/dexpace/sdk/core/http/request/RequestBody;)Lorg/dexpace/sdk/core/http/request/Request$Builder;

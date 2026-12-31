@@ -113,7 +113,7 @@ internal object SidePipeline {
         val sideCall =
             newSideCall(
                 effectivePlan = sidePlan,
-                mergedOptions = sidePlan.mergedDefaults,
+                mergedOptions = sidePlan.mergedDefaults.merge(request.options),
                 request = request,
                 trustRoot = parent.trustRoot,
                 parent = parent,
@@ -302,12 +302,14 @@ private class SideSender(
         options: RequestOptions,
     ): Response {
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
         val call =
             SidePipeline.newSideCall(
                 effectivePlan = effectivePlan,
                 mergedOptions = merged,
-                request = request,
+                request = effectiveRequest,
                 trustRoot = trustRoot,
                 parent = null,
                 captured = null,
@@ -327,13 +329,15 @@ private class SideSender(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
         return AsyncDriver.capturing(effectivePlan, forCaller = true) { captured ->
             val call =
                 SidePipeline.newSideCall(
                     effectivePlan = effectivePlan,
                     mergedOptions = merged,
-                    request = request,
+                    request = effectiveRequest,
                     trustRoot = trustRoot,
                     parent = null,
                     captured = captured,
