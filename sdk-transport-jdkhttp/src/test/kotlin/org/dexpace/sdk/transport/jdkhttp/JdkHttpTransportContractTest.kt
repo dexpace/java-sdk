@@ -641,12 +641,8 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             closedTransport.close()
             openResponse.use { resp ->
                 val failure = expectFailure { resp.body?.string() }
-                assertInstanceOf(
-                    NetworkException::class.java,
-                    failure,
-                    "post-close read timeout must fail with NetworkException, got $failure",
-                )
-                assertInstanceOf(SocketTimeoutException::class.java, failure.cause)
+                val net = org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(failure)
+                assertInstanceOf(SocketTimeoutException::class.java, net.cause)
             }
         } finally {
             release.countDown()

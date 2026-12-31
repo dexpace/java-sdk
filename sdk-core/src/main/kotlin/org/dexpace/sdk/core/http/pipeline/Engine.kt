@@ -11,14 +11,21 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.CALL_INTERRUPTED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.RegionTable
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.applyReachedServer
+import org.dexpace.sdk.core.client.callUserCode
 import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.client.isCancellationIo
+import org.dexpace.sdk.core.client.isProvenNotReached
 import org.dexpace.sdk.core.client.onForkOwnerReturn
 import org.dexpace.sdk.core.client.registerBoundCall
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.client.unregisterBoundCall
+import org.dexpace.sdk.core.client.wireFailure
+import org.dexpace.sdk.core.errors.CallCancelledException
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -208,7 +215,10 @@ internal suspend fun Call.runPositionWithPostHooks(
         val responseHooks = stage.onResponse
         for (i in responseHooks.indices) {
             // Throwing before `response` moves on leaves it holding `current`, which the catch closes.
-            val next = requireNonNullResult(responseHooks[i].onResponse(current, this), "ResponseHook.onResponse")
+            val next =
+                callUserCode {
+                    requireNonNullResult(responseHooks[i].onResponse(current, this), "ResponseHook.onResponse")
+                }
             current = next
             response = next
         }
@@ -241,7 +251,10 @@ private fun runRequestHooks(
 ): Request {
     var req = initial
     for (i in hooks.indices) {
-        req = requireNonNullResult(hooks[i].onRequest(req, call), "RequestHook.onRequest")
+        req =
+            callUserCode {
+                requireNonNullResult(hooks[i].onRequest(req, call), "RequestHook.onRequest")
+            }
     }
     return req
 }
@@ -253,25 +266,30 @@ private fun foldFailureHooks(
     initialError: IOException,
 ): IOException {
     var current = initialError
+    applyReachedServer(call, current)
     for (i in hooks.indices) {
         try {
-            val replaced = asNullable(hooks[i].onFailure(current, call))
+            val replaced = callUserCode { asNullable(hooks[i].onFailure(current, call)) }
             if (replaced == null) {
                 // Keep the failure the hook was given rather than throw an unnamed NPE in its place.
                 current.addSuppressed(IllegalStateException("FailureHook.onFailure returned null"))
             } else {
                 current = replaced
+                applyReachedServer(call, current)
             }
         } catch (replacement: IOException) {
             if (replacement !== current) {
                 replacement.addSuppressed(current)
             }
             current = replacement
+            applyReachedServer(call, current)
         }
     }
     // Once a call is cancelled, FailureHooks still observe the failure but cannot replace the
     // cancellation outcome (SD-22, PIPE-59).
-    return mapCancelledIo(call, current)
+    val mapped = mapCancelledIo(call, current)
+    applyReachedServer(call, mapped)
+    return mapped
 }
 
 @Throws(IOException::class)
@@ -299,9 +317,9 @@ private fun invokeInterceptorAt(
     try {
         returned =
             BlockingRegions.run(call, checkSyncInterrupt = !call.isAsync) {
-                // A null fails here, and finishAbnormally closes the response it proceeded to.
-                requireNonNullResult(interceptor.intercept(request, chain), "Interceptor.intercept")
+                runInterceptorBody(call, invocation, interceptor, request, chain)
             }
+        call.markSentElsewhere()
         invocation.finishNormally()
     } catch (t: Throwable) {
         throw invocation.finishAbnormally(t)
@@ -316,6 +334,24 @@ private fun invokeInterceptorAt(
     }
     return returned
 }
+
+@Throws(IOException::class)
+private fun runInterceptorBody(
+    call: Call,
+    invocation: ChainInvocation,
+    interceptor: Interceptor,
+    request: Request,
+    chain: Chain,
+): Response =
+    try {
+        // A null fails here, and finishAbnormally closes the response it proceeded to.
+        requireNonNullResult(interceptor.intercept(request, chain), "Interceptor.intercept")
+    } catch (t: Throwable) {
+        if (!invocation.isUnmodifiedProceedFailure(t) && !isProvenNotReached(t)) {
+            call.markSentElsewhere()
+        }
+        throw t.wireFailure() ?: t
+    }
 
 /**
  * Shared transport execution invoked by [Call.descend] (SD-29, SD-33, §6.2.3).
@@ -339,6 +375,7 @@ internal suspend fun executeTransportStage(
         TransportFailures.checkBeforeSend(call)
     }
     call.totalAttempts += 1
+    call.incrementOpenAttempts()
     emitAttemptStarted(call, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
     val attemptStartNanos = if (measureAttempt) call.clock.nanoTime() else 0L
@@ -403,6 +440,7 @@ internal fun executeBlockingTransport(
 ): Response {
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
+    call.incrementOpenAttempts()
     emitAttemptStarted(call, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
     val attemptStartNanos = if (measureAttempt) call.clock.nanoTime() else 0L
@@ -421,7 +459,7 @@ private fun startAsyncStageOrNull(
     prevPhase: Int,
 ): CompletionStage<Response>? =
     try {
-        transport.executeAsync(request, call)
+        callUserCode { transport.executeAsync(request, call) }
     } catch (io: IOException) {
         call.phase = prevPhase
         throw failAttempt(call, Suspensions.classifyStageIo(call, io), null, measureAttempt, attemptStartNanos)
@@ -509,10 +547,16 @@ private fun runTransportExecute(
 ): Response =
     try {
         adoptTransportResponse(
-            asNullable(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE),
+            callUserCode {
+                asNullable(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
+            },
         )
     } catch (io: IOException) {
-        throw TransportFailures.classify(io, call)
+        val classified = TransportFailures.classifyFromEngine(io, call)
+        if (classified is NetworkException && !classified.mayHaveReachedServer) {
+            call.decrementOpenAttempts()
+        }
+        throw classified
     }
 
 /**
@@ -538,13 +582,27 @@ internal fun mapCancelledIo(
 internal fun sendDirectPassthrough(
     transport: HttpTransport,
     request: Request,
+    forCaller: Boolean,
 ): Response {
-    TransportFailures.checkBeforeSend(Call.NONE)
-    val response = runTransportExecute(transport, request, Call.NONE)
-    if (Thread.currentThread().isInterrupted) {
-        throw closeSuppressing(response, InterruptedIOException(CALL_INTERRUPTED))
+    checkDirectPassthroughBeforeSend(forCaller)
+    return try {
+        val response = runTransportExecute(transport, request, Call.NONE)
+        if (Thread.currentThread().isInterrupted) {
+            throw closeSuppressing(response, InterruptedIOException(CALL_INTERRUPTED))
+        }
+        response
+    } catch (io: IOException) {
+        throw if (forCaller) io.toSdkException(null) else io
     }
-    return response
+}
+
+@Throws(IOException::class)
+private fun checkDirectPassthroughBeforeSend(forCaller: Boolean) {
+    try {
+        TransportFailures.checkBeforeSend(Call.NONE)
+    } catch (io: IOException) {
+        throw if (forCaller) CallCancelledException(io.message, io, mayHaveReachedServer = false) else io
+    }
 }
 
 /**
@@ -559,6 +617,7 @@ internal fun sendDirectWithCall(
     request: Request,
     options: RequestOptions,
     parent: Call?,
+    forCaller: Boolean,
 ): Response {
     val call =
         Call(
@@ -583,12 +642,13 @@ internal fun sendDirectWithCall(
             call.tryMarkDone()
             call.sealAbortHooksAsAborted()
             onCallFinish(call, request, delivered = null, failure = mapped)
-            throw mapped
+            throw if (forCaller && mapped is IOException) mapped.toSdkException(call) else mapped
         }
     try {
         onCallFinish(call, request, delivered = delivered, failure = null)
     } catch (t: Throwable) {
-        throw closeSuppressing(delivered, t)
+        val closed = closeSuppressing(delivered, t)
+        throw if (forCaller && closed is IOException) closed.toSdkException(call) else closed
     }
     return delivered
 }
@@ -621,13 +681,20 @@ internal fun wrapForeignCancellation(error: Throwable): Throwable =
 internal fun normalizeCallFailure(
     call: Call,
     error: Throwable,
-): Throwable =
-    when {
-        error is CancellationException && !call.isCancelled -> wrapForeignCancellation(error)
-        call.isCancelled && error is IOException -> mapCancelledIo(call, error)
-        call.isCallDeadlineFlagSet() && error is IOException && isCancellationIo(error) -> call.abortException(error)
-        else -> error
-    }
+): Throwable {
+    val mapped =
+        when {
+            error is CancellationException && !call.isCancelled -> wrapForeignCancellation(error)
+            call.isCancelled && error is IOException -> mapCancelledIo(call, error)
+            call.isCallDeadlineFlagSet() && error is IOException && isCancellationIo(error) ->
+                call.abortException(
+                    error,
+                )
+            else -> error
+        }
+    applyReachedServer(call, mapped)
+    return mapped
+}
 
 /**
  * A transport that returns null fails the attempt as an I/O error, as `Suspensions` fails an async

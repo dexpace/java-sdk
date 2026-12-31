@@ -26,7 +26,6 @@ import java.util.function.BiConsumer
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /**
  * A transport or authenticator may return any [CompletionStage], such as JDK 9's
@@ -108,7 +107,9 @@ class MinimalStageTest {
                     },
                 ).remove("dexpace.retry").build()
             val failure =
-                assertFailsWith<NetworkException>("$delivery") { TestExecutors.sendAsync(pipeline, sampleReq) }
+                org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException>("$delivery") {
+                    TestExecutors.sendAsync(pipeline, sampleReq)
+                }
             assertEquals<Throwable?>(refused, failure.cause, "$delivery")
         }
     }

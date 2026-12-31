@@ -86,6 +86,6 @@ public class Page<T>
          */
         @Throws(IOException::class)
         override fun close() {
-            response.close()
+            response.closeBody()
         }
     }

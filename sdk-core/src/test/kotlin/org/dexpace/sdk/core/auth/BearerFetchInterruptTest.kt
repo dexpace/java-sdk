@@ -243,7 +243,8 @@ class BearerFetchInterruptTest {
         caller.interrupt()
         caller.join(TimeUnit.SECONDS.toMillis(10))
 
-        assertIs<InterruptedIOException>(failure.get(), "got ${failure.get()}")
+        val thrown = assertIs<org.dexpace.sdk.core.errors.CallCancelledException>(failure.get(), "got ${failure.get()}")
+        assertIs<InterruptedIOException>(thrown.cause, "got ${thrown.cause}")
         assertTrue(flagAfter.get(), "the caller's interrupt flag must stay set")
         assertEquals(0, sends.get(), "nothing reaches the transport")
     }

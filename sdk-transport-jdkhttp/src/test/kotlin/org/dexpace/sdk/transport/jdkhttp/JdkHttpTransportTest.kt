@@ -245,7 +245,7 @@ class JdkHttpTransportTest {
             assertFails {
                 Sender.of(transport).send(simpleGet("/slow-percall"), options).close()
             }
-        assertTrue(ex is IOException, "expected IOException, got ${ex::class}")
+        org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ex)
     }
 
     @Test
@@ -291,7 +291,7 @@ class JdkHttpTransportTest {
             val future = Sender.of(transport).sendAsync(simpleGet("/slow-percall-async"), options, executor)
             val ex = assertFails { future.get(5, TimeUnit.SECONDS) }
             assertTrue(ex is ExecutionException, "expected ExecutionException, got ${ex::class}")
-            assertTrue(ex.cause is IOException, "expected IOException cause, got ${ex.cause?.let { it::class }}")
+            org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ex.cause!!)
         } finally {
             executor.shutdownNow()
         }
@@ -2880,7 +2880,7 @@ class JdkHttpTransportTest {
             val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
 
             val sync = HttpPipeline.builder(DeadlinePassingView(transport, clock, async = false)).clock(clock).build()
-            assertFailsWith<DeadlineExceededException> { sync.send(request, options) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { sync.send(request, options) }
 
             val async =
                 HttpPipeline.builder(DeadlinePassingView(transport, clock, async = true))
@@ -2891,7 +2891,7 @@ class JdkHttpTransportTest {
                 assertFailsWith<ExecutionException> {
                     async.sendAsync(request, options).get(5, TimeUnit.SECONDS)
                 }
-            assertTrue(failure.cause is DeadlineExceededException, "async must fail on the deadline: ${failure.cause}")
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(failure.cause!!)
 
             assertEquals(0, counting.sends.get(), "no send may start once the deadline has passed")
             assertEquals(0, server.requestCount)

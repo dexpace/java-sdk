@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
@@ -52,9 +53,9 @@ public fun interface Sender {
      *
      * The caller owns the returned [Response] and MUST close it.
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     public fun send(
         request: Request,
         options: RequestOptions,
@@ -63,9 +64,9 @@ public fun interface Sender {
     /**
      * Executes [request] synchronously with [RequestOptions.EMPTY].
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     public fun send(request: Request): Response = send(request, RequestOptions.EMPTY)
 
     /**
@@ -92,13 +93,14 @@ public fun interface Sender {
         EventLoopCheck.checkExecutor(executor)
         return capturingMdc { mdcRestorer ->
             ClaimableFutureTask.submit(
-                executor,
-                {
+                executor = executor,
+                task = {
                     withRestoredMdc(mdcRestorer) {
                         EventLoopCheck.checkCurrentThread()
                         send(request, options)
                     }
                 },
+                forCaller = true,
             )
         }
     }
@@ -192,7 +194,14 @@ private inline fun <R> capturingMdc(block: (ContextSnapshot) -> CompletableFutur
         } catch (vm: VirtualMachineError) {
             throw vm
         } catch (t: Throwable) {
-            return Futures.failed(wrapForeignCancellation(t))
+            val wrapped = wrapForeignCancellation(t)
+            val reported =
+                if (wrapped is IOException) {
+                    wrapped.toSdkException(null, defaultReached = false)
+                } else {
+                    wrapped
+                }
+            return Futures.failed(reported)
         }
     return block(mdcRestorer)
 }
@@ -287,7 +296,7 @@ private fun completeWithoutHandler(
 
 /**
  * Runs [handler] on [response] as a task on [executor]. An executor that throws fails [outer] with
- * what it threw, a cancellation as an I/O error since no caller cancelled, and closes [response],
+ * what it threw, a cancellation as a [TransportException] since no caller cancelled, and closes [response],
  * unless the task already began; the task does nothing if that happened first, so the response is
  * closed at most once however the executor misbehaves (ASYNC-5), and not at all by one that drops the
  * task unrun. A virtual-machine error is rethrown, also one the task threw when [executor] ran it in
@@ -304,7 +313,7 @@ private fun <T> handOff(
 
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
-            failHandlerAndCloseResponse(outer, response, wrapForeignCancellation(cause))
+            failHandlerAndCloseResponse(outer, response, cause)
         }
     }
     try {
@@ -335,7 +344,7 @@ private fun <T> runHandlerWithMdc(
         try {
             mdcRestorer.restore()
         } catch (t: Throwable) {
-            failHandlerAndCloseResponse(outer, response, normalizeHandlerError(t))
+            failHandlerAndCloseResponse(outer, response, t)
             return
         }
     var thrown: Throwable? = null
@@ -355,7 +364,8 @@ private fun failHandlerAndCloseResponse(
     response: Response,
     primary: Throwable,
 ) {
-    val reported = closeSuppressing(response, primary)
+    val closed = closeSuppressing(response, wrapForeignCancellation(primary))
+    val reported = if (closed is VirtualMachineError) closed else normalizeHandlerError(closed)
     outer.finishExceptionally(reported)
     if (reported is VirtualMachineError) {
         throw reported
@@ -400,10 +410,10 @@ private fun <T> invokeHandlerAndClose(
                 outer.stopHandling()
             }
         } catch (t: Throwable) {
-            throw closeSuppressing(response, normalizeHandlerError(t))
+            throw closeSuppressing(response, wrapForeignCancellation(t))
         }
     try {
-        response.close()
+        response.closeBody()
     } catch (t: Throwable) {
         val orphan = if (value is AutoCloseable && value !== response) value else null
         throw closeSuppressing(orphan, t)
@@ -412,10 +422,13 @@ private fun <T> invokeHandlerAndClose(
 }
 
 private fun normalizeHandlerError(error: Throwable): Throwable =
-    if (error is CancellationException) {
-        IOException("Response handler or call failed with cancellation", error)
-    } else {
-        error
+    when (error) {
+        is CancellationException -> {
+            val io = IOException("Response handler or call failed with cancellation", error)
+            TransportException(io.message, io)
+        }
+        is IOException -> error.toSdkException()
+        else -> error
     }
 
 private class HandlerFuture<T>(

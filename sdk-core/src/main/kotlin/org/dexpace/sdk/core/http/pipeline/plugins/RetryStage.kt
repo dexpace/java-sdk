@@ -390,7 +390,7 @@ internal class RetryStage(
 
     private fun closeDiscardedResponse(response: Response) {
         try {
-            response.close()
+            response.closeBody()
         } catch (e: Error) {
             throw e
         } catch (_: Throwable) {

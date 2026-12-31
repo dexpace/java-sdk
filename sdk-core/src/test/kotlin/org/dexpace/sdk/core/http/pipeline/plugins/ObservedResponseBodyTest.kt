@@ -192,7 +192,7 @@ class ObservedResponseBodyTest {
             }
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) { observations.add(it) }
 
-        val ex = assertFailsWith<IOException> { observed.bytes() }
+        val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { observed.bytes() }
         assertTrue(
             ex.message?.contains("Source.read contract") == true,
             "expected contract-violation message, got: ${ex.message}",
@@ -243,7 +243,7 @@ class ObservedResponseBodyTest {
             }
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) { observations.add(it) }
 
-        val thrown = assertFailsWith<IOException> { observed.string() }
+        val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { observed.string() }
         assertSame(boom, thrown)
         assertEquals(1, closeCalls.get())
         val obs = observations.single()
@@ -260,7 +260,7 @@ class ObservedResponseBodyTest {
         val oom = OutOfMemoryError("close OOM")
 
         val readThrown =
-            assertFailsWith<IOException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                 ObservedResponseBody(failingReadBody(readBoom, closeBoom), 16) {}.bytes()
             }
         assertSame(readBoom, readThrown)

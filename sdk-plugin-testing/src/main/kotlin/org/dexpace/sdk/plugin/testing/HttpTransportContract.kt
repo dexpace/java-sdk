@@ -21,6 +21,9 @@ import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.errors.CallCancelledException
+import org.dexpace.sdk.core.errors.CallTimeoutException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -37,6 +40,7 @@ import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.unwrapWireCause
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -163,9 +167,14 @@ public abstract class HttpTransportContract {
                     val failure = expectFailure { pipeline.sendThrough(view, getRequest("/held"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
-                        DeadlineExceededException::class.java,
+                        CallTimeoutException::class.java,
                         failure,
-                        "expected DeadlineExceededException, got $failure",
+                        "expected CallTimeoutException, got $failure",
+                    )
+                    assertInstanceOf(
+                        DeadlineExceededException::class.java,
+                        failure.cause,
+                        "expected DeadlineExceededException cause, got ${failure.cause}",
                     )
                     assertTrue(
                         elapsedMs in 500L until 10_000L,
@@ -226,15 +235,16 @@ public abstract class HttpTransportContract {
                     val failure =
                         expectFailure { pipeline.sendThrough(view, getRequest("/attempt-timeout"), opts).close() }
                     assertInstanceOf(
-                        NetworkException::class.java,
+                        TransportException::class.java,
                         failure,
-                        "attempt timeout with call time left must surface as NetworkException, got $failure",
+                        "attempt timeout with call time left must surface as TransportException, got $failure",
                     )
+                    val wire = unwrapWireCause<NetworkException>(failure)
                     assertFalse(
-                        failure is DeadlineExceededException,
-                        "attempt timeout must not surface as DeadlineExceededException",
+                        failure is CallTimeoutException,
+                        "attempt timeout must not surface as CallTimeoutException",
                     )
-                    assertTrue((failure as NetworkException).isRetryable, "attempt timeout must be retryable")
+                    assertTrue(wire.isRetryable, "attempt timeout must be retryable")
                     assertFalse(Thread.currentThread().isInterrupted, "timeout must not set interrupt flag")
                 }
             }
@@ -284,9 +294,14 @@ public abstract class HttpTransportContract {
             val syncPipeline = HttpPipeline.builder(syncOnlyView(advancingView)).clock(clock).build()
             val syncFailure = expectFailure { syncPipeline.send(getRequest("/expired-sync"), opts).close() }
             assertInstanceOf(
-                DeadlineExceededException::class.java,
+                CallTimeoutException::class.java,
                 syncFailure,
-                "expired sync deadline must throw DeadlineExceededException, got $syncFailure",
+                "expired sync deadline must throw CallTimeoutException, got $syncFailure",
+            )
+            assertInstanceOf(
+                DeadlineExceededException::class.java,
+                syncFailure.cause,
+                "expired sync deadline cause must be DeadlineExceededException, got ${syncFailure.cause}",
             )
             if (isNonBlockingTransport) {
                 verifyAsyncPreSendChecks(transport, advancingView, clock, opts)
@@ -320,7 +335,8 @@ public abstract class HttpTransportContract {
         val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
         val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
         val expiredFailure = catchFutureFailure(expiredFuture)
-        assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
+        assertInstanceOf(CallTimeoutException::class.java, expiredFailure)
+        assertInstanceOf(DeadlineExceededException::class.java, expiredFailure.cause)
     }
 
     private fun verifyCancelledAsyncCallBeforeSend(
@@ -391,9 +407,14 @@ public abstract class HttpTransportContract {
                     val failure = expectFailure { pipeline.sendThrough(view, getRequest("/zero-arm"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
-                        DeadlineExceededException::class.java,
+                        CallTimeoutException::class.java,
                         failure,
-                        "expected DeadlineExceededException, got $failure",
+                        "expected CallTimeoutException, got $failure",
+                    )
+                    assertInstanceOf(
+                        DeadlineExceededException::class.java,
+                        failure.cause,
+                        "expected DeadlineExceededException cause, got ${failure.cause}",
                     )
                     assertTrue(
                         elapsedMs < 5_000L,
@@ -494,13 +515,19 @@ public abstract class HttpTransportContract {
                 try {
                     val failure = expectFailure { pipeline.send(req).close() }
                     assertInstanceOf(
-                        InterruptedIOException::class.java,
+                        CallCancelledException::class.java,
                         failure,
-                        "interrupt during FileRequestBody upload must be InterruptedIOException, got $failure",
+                        "interrupt during FileRequestBody upload must be CallCancelledException, got $failure",
+                    )
+                    assertInstanceOf(
+                        InterruptedIOException::class.java,
+                        failure.cause,
+                        "interrupt during FileRequestBody upload cause must be InterruptedIOException, " +
+                            "got ${failure.cause}",
                     )
                     assertFalse(
-                        failure is NetworkException,
-                        "interrupt during FileRequestBody upload must not be NetworkException",
+                        failure is TransportException,
+                        "interrupt during FileRequestBody upload must not be TransportException",
                     )
                     assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
                 } finally {
@@ -1597,7 +1624,7 @@ public abstract class HttpTransportContract {
                     val startNanos = System.nanoTime()
                     val failure = expectFailure { response.body?.string() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
-                    assertReadTimeoutFailure(failure)
+                    assertReadTimeoutFailure(unwrapWireCause<NetworkException>(failure))
                     assertTrue(
                         elapsedMs in 900L until 3_000L,
                         "read timeout of 1 s must fire before 3 s stall ends (took $elapsedMs ms)",
@@ -1989,11 +2016,16 @@ public abstract class HttpTransportContract {
             assertFalse(worker.isAlive, "interrupted worker must exit")
             val failure = failureRef.get()
             assertInstanceOf(
-                InterruptedIOException::class.java,
+                CallCancelledException::class.java,
                 failure,
-                "interrupted sync call must fail with InterruptedIOException, got $failure",
+                "interrupted sync call must fail with CallCancelledException, got $failure",
             )
-            assertFalse(failure is NetworkException, "interrupted sync call must not surface as NetworkException")
+            assertInstanceOf(
+                InterruptedIOException::class.java,
+                failure?.cause,
+                "interrupted sync call cause must be InterruptedIOException, got ${failure?.cause}",
+            )
+            assertFalse(failure is TransportException, "interrupted sync call must not surface as TransportException")
             assertTrue(flagAfter.get(), "interrupt flag must remain set after interrupted send")
         } finally {
             release.countDown()

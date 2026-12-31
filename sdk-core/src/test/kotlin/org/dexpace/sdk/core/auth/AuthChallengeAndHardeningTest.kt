@@ -329,7 +329,7 @@ class AuthChallengeAndHardeningTest {
                     .build()
 
             val err = assertFailsWith<Throwable> { pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS) }
-            assertIs<IOException>(Futures.unwrap(err))
+            org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(Futures.unwrap(err))
             assertEquals(1, body401.closeCount, "401 response body must be closed when onChallengeAsync fails")
             val challenged = events.filterIsInstance<AuthChallenged>().single()
             assertEquals("error", challenged.reason)
@@ -859,7 +859,7 @@ class AuthChallengeAndHardeningTest {
 
             val options = RequestOptions.builder().timeout(Duration.ofMillis(250)).build()
             val err = assertFailsWith<Throwable> { pipeline.sendAsync(getRequest(), options).get(5, TimeUnit.SECONDS) }
-            assertIs<DeadlineExceededException>(Futures.unwrap(err))
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(Futures.unwrap(err))
             assertTrue(fetch2Started.await(5, TimeUnit.SECONDS))
             assertTrue(fetch2Aborted.await(5, TimeUnit.SECONDS), "last waiter timeout must abort detached 401 refresh")
         } finally {
@@ -983,7 +983,11 @@ class AuthChallengeAndHardeningTest {
 
                 Thread.currentThread().interrupt()
                 try {
-                    assertFailsWith<InterruptedIOException> { pipeline.send(getRequest()) }
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                        pipeline.send(
+                            getRequest(),
+                        )
+                    }
                     assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
                 } finally {
                     Thread.interrupted()
@@ -995,7 +999,7 @@ class AuthChallengeAndHardeningTest {
                 )
 
                 val expiredOpts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-                assertFailsWith<DeadlineExceededException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                     pipeline.send(getRequest("https://api.example/expired"), expiredOpts)
                 }
                 assertEquals(0, fetches.get(), "expired sync send must not invoke credential (exec=$useExecutor)")

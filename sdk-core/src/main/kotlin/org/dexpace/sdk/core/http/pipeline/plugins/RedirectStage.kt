@@ -214,11 +214,11 @@ internal class RedirectStage(
         isCrossOrigin: Boolean,
     ): HopDecision {
         val isSchemeDowngrade = isHttpsToHttp(hopRequest.url, targetUrl)
-        if (isSchemeDowngrade) {
-            check(redirect.allowSchemeDowngrade) {
+        if (isSchemeDowngrade && !redirect.allowSchemeDowngrade) {
+            val message =
                 "Redirect scheme downgrade from HTTPS to HTTP is not allowed; " +
                     "set allowSchemeDowngrade(true) to override"
-            }
+            throw NetworkException(message, java.net.ProtocolException(message), isRetryable = false)
         }
         if (statusCode == Status.SEE_OTHER.code) {
             val (headers, removed) = stripHeadersFor303(hopRequest.headers)
@@ -236,9 +236,11 @@ internal class RedirectStage(
                 removedHeaderNames = removed,
             )
         }
-        check(TransportFailures.isBodyResendable(hopRequest)) {
-            "Redirect requires a replayable body when method and body are preserved; " +
-                "call Request.body.toReplayable() before send."
+        if (!TransportFailures.isBodyResendable(hopRequest)) {
+            val message =
+                "Redirect requires a replayable body when method and body are preserved; " +
+                    "call Request.body.toReplayable() before send."
+            throw NetworkException(message, java.net.ProtocolException(message), isRetryable = false)
         }
         val (headers, removed) = stripAuthorizationHeader(hopRequest.headers)
         val nextReq =

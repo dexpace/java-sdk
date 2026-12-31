@@ -683,7 +683,7 @@ class SidePipelineTest {
             assertTrue(sideRelease.await(5, TimeUnit.SECONDS))
 
             val ex = assertFailsWith<ExecutionException> { sendFuture.get(5, TimeUnit.SECONDS) }
-            assertIs<DeadlineExceededException>(ex.cause)
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
             assertIs<DeadlineExceededException>(
                 sideErrRef.get(),
                 "parent call-deadline cascade must end bound call.send with DeadlineExceededException",

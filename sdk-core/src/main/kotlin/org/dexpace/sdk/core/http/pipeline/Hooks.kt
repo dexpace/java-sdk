@@ -58,6 +58,10 @@ public fun interface ResponseHook {
  * hooks receive the `DeadlineExceededException` and their result stands; on a cancelled call they
  * observe the failure, but the call ends cancelled whatever they return.
  *
+ * A custom [IOException] subtype returned by a `FailureHook` arrives at callers as the `cause` of
+ * [org.dexpace.sdk.core.errors.TransportException]. A hook that wants its own exception type to
+ * reach the caller directly throws an unchecked exception.
+ *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
  * through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].
  */
@@ -76,6 +80,12 @@ public fun interface FailureHook {
  * Unlike hooks, an `Interceptor` may block (holding its thread for downstream execution),
  * short-circuit by returning a response without calling [Chain.proceed], or call [Chain.proceed]
  * multiple times (each re-proceed closes the previous response and re-runs the position's hooks).
+ *
+ * When sending the request through a backup pipeline or client (such as failover or hedging),
+ * prefer `backup.asTransport().execute(request, chain.call)` so the call's server-reach accounting
+ * (`mayHaveReachedServer`) tracks the backup automatically; if using another client or pipeline's
+ * `send` and rethrowing an earlier failure, attach the hidden send's failure as a suppressed
+ * throwable so the call never falsely reports `mayHaveReachedServer == false`.
  *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
  * through [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork].

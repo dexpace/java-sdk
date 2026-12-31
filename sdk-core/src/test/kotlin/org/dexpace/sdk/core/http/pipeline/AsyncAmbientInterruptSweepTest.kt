@@ -288,7 +288,7 @@ class AsyncAmbientInterruptSweepTest {
             val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(40)).build()
             val future = deadlinePipeline.sendAsync(request("/intercept-deadline"), deadlineOpts, bgAmbientExec)
             try {
-                assertFailsWith<DeadlineExceededException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                     awaitResponse(future)
                 }
             } finally {
@@ -427,7 +427,9 @@ class AsyncAmbientInterruptSweepTest {
                 .executor(directExecutor)
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
-        assertFailsWith<DeadlineExceededException> { outerBlocking.send(request("/exp-sync"), opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+            outerBlocking.send(request("/exp-sync"), opts)
+        }
 
         val outerFixedAsync = ManualClock()
         val leafAsync =
@@ -452,7 +454,7 @@ class AsyncAmbientInterruptSweepTest {
                 .clock(outerFixedAsync)
                 .executor(directExecutor)
                 .build()
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             awaitResponse(outerAsync.sendAsync(request("/exp-async"), opts))
         }
     }
@@ -469,8 +471,10 @@ class AsyncAmbientInterruptSweepTest {
         val inner = HttpPipeline.builder(leaf).clock(innerFixed).executor(directExecutor).build()
         val outer = HttpPipeline.builder(inner.asTransport()).clock(Clock.SYSTEM).executor(directExecutor).build()
         val opts = RequestOptions.builder().timeout(Duration.ofMillis(5)).build()
-        assertFailsWith<DeadlineExceededException> { outer.send(request("/sys-exp-sync"), opts) }
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+            outer.send(request("/sys-exp-sync"), opts)
+        }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             awaitResponse(outer.sendAsync(request("/sys-exp-async"), opts))
         }
     }
@@ -506,7 +510,7 @@ class AsyncAmbientInterruptSweepTest {
                 throw IOException("boom")
             }
         val failPipeline = HttpPipeline.emptyBuilder(failingTransport).addEventSink(noopSink()).build()
-        assertFailsWith<IOException> { failPipeline.send(request("/fp2-fail")) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { failPipeline.send(request("/fp2-fail")) }
         val lateHookRuns = AtomicInteger(0)
         capturedCall.get()!!.onAbort { lateHookRuns.incrementAndGet() }
         assertEquals(1, lateHookRuns.get(), "sendDirectWithCall failure path must refuse late abort hooks")
@@ -536,7 +540,8 @@ class AsyncAmbientInterruptSweepTest {
                 .onResponse(Position.CALL) { _, _ -> throw primary }
                 .build()
         val thrown = assertFailsWith<Throwable> { pipeline.send(request("/hook-close")) }
-        assertCloseSuppressionOutcome(thrown, primary, closeErr, vmCloseError, "Engine.runPositionWithPostHooks")
+        val inspected = if (vmCloseError) thrown else org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(thrown)
+        assertCloseSuppressionOutcome(inspected, primary, closeErr, vmCloseError, "Engine.runPositionWithPostHooks")
     }
 
     private fun assertRedirectCloseSuppression(vmCloseError: Boolean) {

@@ -121,7 +121,12 @@ class BearerSharedFetchTest {
             await { credential.fetches.get() == 2 }
 
             clock.advance(Duration.ofSeconds(20))
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+                pipeline.send(
+                    sampleReq,
+                    SHORT,
+                )
+            }
             assertFalse(bearer.hasInFlight(emptyList()), "async=$isAsync: the hung refresh must be given up")
             assertEquals("Bearer tok-3", authorizationOf(pipeline), "async=$isAsync")
             credential.release.countDown()
@@ -136,7 +141,7 @@ class BearerSharedFetchTest {
 
         assertEquals("Bearer tok-1", authorizationOf(pipeline))
         clock.advance(Duration.ofSeconds(TOKEN_SECONDS - 10))
-        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
         assertFalse(bearer.hasInFlight(emptyList()))
         clock.advance(Duration.ofSeconds(20))
         assertEquals("Bearer tok-3", authorizationOf(pipeline))
@@ -207,7 +212,7 @@ class BearerSharedFetchTest {
             List(CALLS) {
                 pool.submit<Throwable> {
                     gate.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
-                    assertFailsWith<NetworkException> { pipeline.send(sampleReq) }
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(sampleReq) }
                 }
             }
         for (call in calls) {
@@ -254,7 +259,10 @@ class BearerSharedFetchTest {
             clock.advance(Duration.ofSeconds(61))
             runner.cancel(true)
             val failure = assertFailsWith<ExecutionException> { joined.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
-            assertIs<DeadlineExceededException>(failure.cause, "async=$isAsyncDriver")
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(
+                failure.cause!!,
+                "async=$isAsyncDriver",
+            )
         }
     }
 
@@ -307,7 +315,7 @@ class BearerSharedFetchTest {
         await { bearer.activeWaiterCount(emptyList()) == 2 || runner.isDone }
 
         val timedOut = assertFailsWith<ExecutionException> { runner.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
-        assertIs<NetworkException>(timedOut.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(timedOut.cause!!)
         waiter.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).use {
             assertEquals("Bearer tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
         }
@@ -318,11 +326,16 @@ class BearerSharedFetchTest {
         val own = NetworkException("dns", UnknownHostException("token.example"))
         val pipeline = pipeline(HttpBearerAuthenticator("oauth", TokenCredential { _, _ -> throw own })).build()
         val options = RequestOptions.builder().maxRetries(0).build()
-        assertSame(own, assertFailsWith<NetworkException> { pipeline.send(sampleReq, options) })
+        assertSame(
+            own,
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(sampleReq, options) },
+        )
         val sent = pipeline.sendAsync(sampleReq, options, pool)
         assertSame(
             own,
-            assertFailsWith<ExecutionException> { sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }.cause,
+            org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(
+                assertFailsWith<ExecutionException> { sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }.cause!!,
+            ),
         )
     }
 
@@ -337,7 +350,7 @@ class BearerSharedFetchTest {
         await { credential.fetches.get() == 2 }
 
         clock.advance(Duration.ofSeconds(20))
-        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
         assertTrue(bearer.hasInFlight(emptyList()), "the call running the fetch still waits on it")
         credential.release.countDown()
         assertEquals("Bearer tok-2", runner.get(FAILSAFE_SECONDS, TimeUnit.SECONDS))
@@ -388,7 +401,9 @@ class BearerSharedFetchTest {
         await { bearer.activeWaiterCount(emptyList()) == calls }
         answer.completeExceptionally(shared)
         return sent.map { call ->
-            Futures.unwrap(assertFailsWith<Exception> { call.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) })
+            org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(
+                Futures.unwrap(assertFailsWith<Exception> { call.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }),
+            )
         }
     }
 

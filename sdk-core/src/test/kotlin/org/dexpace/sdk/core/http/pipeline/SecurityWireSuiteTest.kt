@@ -59,6 +59,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -513,9 +514,12 @@ class SecurityWireSuiteTest {
         val blockedUrl = serverB.url("/blocked").toString()
         serverA.enqueue(MockResponse.Builder().code(302).addHeader("Location", blockedUrl).build())
         val defaultPipe = HttpPipeline.builder(transport).install(authPlugin).build()
-        assertFailsWith<IllegalStateException> {
-            send(defaultPipe, Request.builder().get().url(serverA.url("/a2").toUrl()).build(), async)
-        }
+        val downgradeEx =
+            assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                send(defaultPipe, Request.builder().get().url(serverA.url("/a2").toUrl()).build(), async)
+            }
+        assertFalse(downgradeEx.isRetryable)
+        assertIs<java.net.ProtocolException>(downgradeEx.cause?.cause)
         assertNull(serverB.takeRequest(100, TimeUnit.MILLISECONDS), "B must receive no request on default downgrade")
 
         // 3. Direct call to http://B with Auth throws before any send (0 requests)
@@ -704,7 +708,12 @@ class SecurityWireSuiteTest {
                             .body(oneShotBody("once"))
                             .build()
                     val beforeCount = serverA.requestCount
-                    assertFailsWith<IllegalStateException> { send(pipe307, oneShotReq, async) }
+                    val oneShotEx =
+                        assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                            send(pipe307, oneShotReq, async)
+                        }
+                    assertFalse(oneShotEx.isRetryable)
+                    assertIs<java.net.ProtocolException>(oneShotEx.cause?.cause)
                     assertEquals(beforeCount + 1, serverA.requestCount, "one-shot 307 must not re-send")
                 }
             }

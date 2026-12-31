@@ -50,7 +50,7 @@ class FailureHookTest {
                 }
                 .build()
 
-        val ex = assertFailsWith<IOException> { pipeline.send(sampleReq) }
+        val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(sampleReq) }
         assertEquals(1, hookCalls.get())
         assertEquals("wrapped:pre-send-fail", ex.message)
         assertEquals(0, transport.requestCount)
@@ -72,7 +72,11 @@ class FailureHookTest {
         val future = pipeline.sendAsync(sampleReq, RequestOptions.builder().timeout(Duration.ofSeconds(1)).build())
         clock.advance(Duration.ofSeconds(1))
         scheduler.runDue()
-        assertSame<Throwable?>(mapped, assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause)
+        val wire =
+            org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(
+                assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause!!,
+            )
+        assertSame<Throwable?>(mapped, wire)
         assertIs<DeadlineExceededException>(seen.single())
     }
 
@@ -84,7 +88,7 @@ class FailureHookTest {
             HttpPipeline.builder(failingTransport)
                 .onFailure(Position.CALL) { err, _ -> IOException("seen:${err.message}", err) }
                 .build()
-        val downEx = assertFailsWith<IOException> { downstreamPipeline.send(sampleReq) }
+        val downEx = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { downstreamPipeline.send(sampleReq) }
         assertEquals("seen:wire-down", downEx.message)
 
         // onResponse failure closes the held response before invoking FailureHook
@@ -101,7 +105,7 @@ class FailureHookTest {
                     IOException("mapped:${err.message}", err)
                 }
                 .build()
-        val respEx = assertFailsWith<IOException> { onRespPipeline.send(sampleReq) }
+        val respEx = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { onRespPipeline.send(sampleReq) }
         assertEquals("mapped:bad-response", respEx.message)
         assertEquals(1, body.closeCount)
     }
@@ -123,7 +127,7 @@ class FailureHookTest {
                 }
                 .build()
 
-        val folded = assertFailsWith<IOException> { foldPipeline.send(sampleReq) }
+        val folded = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { foldPipeline.send(sampleReq) }
         assertEquals(listOf("h1:e0", "h2:e1-thrown"), trace)
         assertEquals("h2-final:e1-thrown", folded.message)
         assertSame(e1, folded.cause)

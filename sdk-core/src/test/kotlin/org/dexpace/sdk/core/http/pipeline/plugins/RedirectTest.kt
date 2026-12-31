@@ -51,6 +51,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -289,9 +290,14 @@ class RedirectTest {
             }
             MatrixOutcome.THROW_ONE_SHOT -> {
                 val err =
-                    assertFailsWith<IllegalStateException>("mode=$mode row=$row") {
+                    assertFailsWith<org.dexpace.sdk.core.errors.TransportException>("mode=$mode row=$row") {
                         execute(mode, pipeline, request)
                     }
+                assertFalse(err.isRetryable, "one-shot redirect refusal must not be retryable: mode=$mode row=$row")
+                assertIs<java.net.ProtocolException>(
+                    err.cause?.cause,
+                    "cause must be ProtocolException: mode=$mode row=$row",
+                )
                 assertTrue(
                     err.message.orEmpty().contains("replayable", ignoreCase = true),
                     "error must name replayability: ${err.message}",
@@ -390,7 +396,7 @@ class RedirectTest {
         val pipeline = HttpPipeline.builder(transport).build()
         val request = Request.builder().get().url("https://api.example/hop1").build()
         val options = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
-        assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(request, options) }
         assertEquals(2, transport.requestCount)
         assertEquals(0, earlierHookRuns.get(), "hop 1's hook must not fire when the deadline aborts hop 2")
     }
@@ -1219,9 +1225,12 @@ class RedirectTest {
                     newTransport(mode)
                         .enqueueSync { req, _ -> redirectResponse(req, 302, "http://api.example/plain", body = body) }
                 val pipeline = HttpPipeline.builder(transport).install(Redirect.builder().build()).build()
-                assertFailsWith<IllegalStateException> {
-                    execute(mode, pipeline, getRequest("https://api.example/secure"))
-                }
+                val downgradeEx =
+                    assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                        execute(mode, pipeline, getRequest("https://api.example/secure"))
+                    }
+                assertFalse(downgradeEx.isRetryable)
+                assertIs<java.net.ProtocolException>(downgradeEx.cause?.cause)
                 assertEquals(1, transport.requestCount)
                 assertEquals(1, body.closeCount)
             }
@@ -1398,7 +1407,7 @@ class RedirectTest {
                 .build()
 
         val options = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
-        assertFailsWith<DeadlineExceededException>("mode=$mode") {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException>("mode=$mode") {
             execute(mode, pipeline, getRequest("https://api.example/hop0"), options)
         }
         assertEquals(1, transport.requestCount, "hop 1 must not dispatch after call deadline")
@@ -1440,7 +1449,7 @@ class RedirectTest {
                 .build()
 
         try {
-            assertFailsWith<InterruptedIOException>("mode=$mode") {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException>("mode=$mode") {
                 execute(mode, pipeline, getRequest("https://api.example/hop0"))
             }
             if (mode == DriverMode.SYNC) {
@@ -1532,7 +1541,7 @@ class RedirectTest {
                 .attemptTimeout(Duration.ofSeconds(1))
                 .build()
 
-        assertFailsWith<IOException>("mode=$mode") {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<IOException>("mode=$mode") {
             execute(mode, pipeline, getRequest("https://api.example/fail"), options)
         }
         assertEquals(Duration.ofSeconds(28), failureHookRemaining, "mode=$mode")
@@ -1565,7 +1574,7 @@ class RedirectTest {
                 .build()
 
         val err =
-            assertFailsWith<NetworkException>("mode=$mode") {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException>("mode=$mode") {
                 execute(mode, pipeline, getRequest("https://api.example/reproceed"), options)
             }
         assertTrue(err.isRetryable, "attemptTimeout must raise retryable NetworkException")
@@ -1607,7 +1616,7 @@ class RedirectTest {
                 .attemptTimeout(Duration.ofSeconds(1))
                 .build()
 
-        assertFailsWith<NetworkException>("mode=$mode") {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException>("mode=$mode") {
             execute(mode, outer, getRequest("https://api.example/hop0"), options)
         }
         assertEquals(1, transport.requestCount, "hop 1 must not dispatch after parent attemptTimeout")

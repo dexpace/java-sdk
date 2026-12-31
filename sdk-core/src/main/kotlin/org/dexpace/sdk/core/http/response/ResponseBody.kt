@@ -7,8 +7,10 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.instrumentation.LeakDetector
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.Closeable
 import java.io.IOException
@@ -65,36 +67,54 @@ public abstract class ResponseBody : Closeable {
     public abstract fun source(): BufferedSource
 
     /**
-     * Reads the entire body and returns it decoded as a [String]. The body is closed in a
-     * `finally` block whether or not the read succeeds.
+     * Reads the entire body and returns it decoded as a [String]. The body is closed whether or
+     * not the read succeeds.
      *
      * @param charset The character set to use for decoding. Defaults to the charset declared in
      *   the body's Content-Type media type, falling back to UTF-8 when none is declared or it is
      *   unrecognized.
-     * @throws IOException If an I/O error occurs while reading.
+     * @throws org.dexpace.sdk.core.errors.SdkException If an I/O error occurs while reading or
+     *   closing.
      */
     @JvmOverloads
-    @Throws(IOException::class)
-    public fun string(charset: Charset = mediaType()?.charset ?: Charsets.UTF_8): String =
+    public fun string(charset: Charset = mediaType()?.charset ?: Charsets.UTF_8): String {
+        val text =
+            try {
+                source().readString(charset)
+            } catch (t: Throwable) {
+                val closed = closeSuppressing(this, t)
+                throw if (closed is IOException) closed.toSdkException() else closed
+            }
         try {
-            source().readString(charset)
-        } finally {
             close()
+        } catch (io: IOException) {
+            throw io.toSdkException()
         }
+        return text
+    }
 
     /**
-     * Reads the entire body and returns it as a [ByteArray]. The body is closed in a
-     * `finally` block whether or not the read succeeds.
+     * Reads the entire body and returns it as a [ByteArray]. The body is closed whether or not the
+     * read succeeds.
      *
-     * @throws IOException If an I/O error occurs while reading.
+     * @throws org.dexpace.sdk.core.errors.SdkException If an I/O error occurs while reading or
+     *   closing.
      */
-    @Throws(IOException::class)
-    public fun bytes(): ByteArray =
+    public fun bytes(): ByteArray {
+        val data =
+            try {
+                source().readByteArray()
+            } catch (t: Throwable) {
+                val closed = closeSuppressing(this, t)
+                throw if (closed is IOException) closed.toSdkException() else closed
+            }
         try {
-            source().readByteArray()
-        } finally {
             close()
+        } catch (io: IOException) {
+            throw io.toSdkException()
         }
+        return data
+    }
 
     /**
      * Closes the response body and releases any transport resources.

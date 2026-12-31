@@ -175,7 +175,8 @@ class SegmentFailureTest {
         val restoring = propagating(respondingTransport(), restoreFailingAt(1, foreign))
         for (pipeline in listOf(capturing, restoring)) {
             val future = pipeline.sendAsync(sampleReq)
-            assertSame(foreign, failureOf(future).cause)
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future))
+            assertSame(foreign, wire.cause)
             assertFalse(future.isCancelled)
         }
     }
@@ -196,9 +197,8 @@ class SegmentFailureTest {
                 propagating(resumed, closeFailingAt(2, foreign)).sendAsync(sampleReq),
             )
         for ((index, future) in futures.withIndex()) {
-            val failure = failureOf(future)
-            assertIs<IOException>(failure, "case $index")
-            assertSame<Throwable?>(foreign, failure.cause, "case $index")
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future), "case $index")
+            assertSame<Throwable?>(foreign, wire.cause, "case $index")
             assertFalse(future.isCancelled, "case $index")
         }
     }
@@ -215,7 +215,7 @@ class SegmentFailureTest {
                 .build()
         val futures = listOf(onFirstTask.sendAsync(sampleReq), onResumption.sendAsync(sampleReq))
         stage.complete(TestExecutors.okResponse(sampleReq, body))
-        futures.forEach { assertForeignCancellation(foreign, it) }
+        futures.forEach { assertForeignCancellation(foreign, it, expectWireWrapper = true) }
     }
 
     @Test
@@ -228,7 +228,7 @@ class SegmentFailureTest {
                 .executor { if (tasks.incrementAndGet() == 1) it.run() else throw foreign }
                 .build()
                 .sendAsync(sampleReq, ResponseHandler { it.status.code })
-        assertForeignCancellation(foreign, handled)
+        assertForeignCancellation(foreign, handled, expectWireWrapper = true)
         assertEquals(1, body.closeCount)
 
         var fork: CompletableFuture<String>? = null
@@ -240,16 +240,22 @@ class SegmentFailureTest {
                     chain.proceed(req)
                 }.build()
         forking.send(sampleReq).close()
-        assertForeignCancellation(foreign, checkNotNull(fork))
+        assertForeignCancellation(foreign, checkNotNull(fork), expectWireWrapper = false)
     }
 
     private fun assertForeignCancellation(
         foreign: CancellationException,
         future: CompletableFuture<*>,
+        expectWireWrapper: Boolean,
     ) {
         val failure = failureOf(future)
-        assertIs<IOException>(failure)
-        assertSame<Throwable?>(foreign, failure.cause)
+        val wire =
+            if (expectWireWrapper) {
+                org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
+            } else {
+                assertIs<IOException>(failure)
+            }
+        assertSame<Throwable?>(foreign, wire.cause)
         assertFalse(future.isCancelled)
     }
 
@@ -309,9 +315,12 @@ class SegmentFailureTest {
                     .apply { if (isPending) install(TestExecutors.authAwaiting { CompletableFuture() }) }
                     .configureCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
                     .build()
-            val failure = failureOf(pool.submit<Response> { pipeline.send(sampleReq) })
-            assertIs<IOException>(failure, "pending=$isPending")
-            assertSame<Throwable?>(foreign, failure.cause, "pending=$isPending")
+            val wire =
+                org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(
+                    failureOf(pool.submit<Response> { pipeline.send(sampleReq) }),
+                    "pending=$isPending",
+                )
+            assertSame<Throwable?>(foreign, wire.cause, "pending=$isPending")
         }
     }
 
@@ -342,9 +351,8 @@ class SegmentFailureTest {
                         } else {
                             pool.submit<Response> { pipeline.send(sampleReq) }
                         }
-                    val failure = failureOf(future)
-                    assertIs<IOException>(failure, label)
-                    assertSame<Throwable?>(foreign, failure.cause, label)
+                    val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future), label)
+                    assertSame<Throwable?>(foreign, wire.cause, label)
                 }
             }
         }
@@ -459,8 +467,13 @@ class SegmentFailureTest {
             awaitDependent(stage)
             stage.complete(sampleReq)
             val surfaced = failureOf(sent)
-            val attached = surfaced.suppressed.single()
-            val (callFailure, scopeFailure) = if (boom is Error) attached to surfaced else surfaced to attached
+            val (callFailure, scopeFailure) =
+                if (boom is Error) {
+                    surfaced.suppressed.single() to surfaced
+                } else {
+                    val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(surfaced)
+                    wire to wire.suppressed.single()
+                }
             assertSame<Throwable?>(refused, callFailure.cause, "$boom")
             assertSame<Throwable>(boom, scopeFailure)
         }
@@ -479,10 +492,13 @@ class SegmentFailureTest {
             val sent = sending(pipeline, isAsyncDriver)
             awaitDependent(stage)
             stage.complete(sampleReq)
-            val surfaced = failureOf(sent)
-            assertIs<NetworkException>(surfaced, "async=$isAsyncDriver")
-            assertSame<Throwable?>(refused, surfaced.cause)
-            assertSame<Throwable>(boom, surfaced.suppressed.single())
+            val wire =
+                org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(
+                    failureOf(sent),
+                    "async=$isAsyncDriver",
+                )
+            assertSame<Throwable?>(refused, wire.cause)
+            assertSame<Throwable>(boom, wire.suppressed.single())
             assertFalse(calls.get().isCancelled, "nothing cancelled the call")
         }
     }

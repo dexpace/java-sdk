@@ -515,7 +515,7 @@ class OkHttpTransportTest {
         // A timeout is a retryable transport failure, not a cancellation: it surfaces as a
         // NetworkException (an IOException subtype) so Retry re-attempts it.
         val ex =
-            assertFailsWith<NetworkException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
                 Sender.of(transport).send(simpleGet("/slow-percall"), options).close()
             }
         assertTrue(ex.isRetryable, "a timeout must be retryable")
@@ -551,7 +551,7 @@ class OkHttpTransportTest {
         try {
             val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
             val ex =
-                assertFailsWith<DeadlineExceededException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                     Sender.of(transport).send(simpleGet("/slow-call-timeout"), options).close()
                 }
             val messages = generateSequence<Throwable>(ex) { it.cause }.map { it.message.orEmpty() }.toList()
@@ -582,7 +582,7 @@ class OkHttpTransportTest {
         val subMillis = RequestOptions.builder().attemptTimeout(Duration.ofNanos(500_000)).build()
         // The clamped-but-finite timeout must still fire, surfacing as a retryable NetworkException.
         val ex =
-            assertFailsWith<NetworkException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
                 Sender.of(transport).send(simpleGet("/sub-ms-timeout"), subMillis).close()
             }
         assertTrue(ex.isRetryable, "a timeout must be retryable")
@@ -1169,7 +1169,12 @@ class OkHttpTransportTest {
             val pipeline = HttpPipeline.builder(passingView).clock(clock).build()
             val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
             val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
-            assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+                pipeline.send(
+                    request,
+                    options,
+                )
+            }
             assertEquals(0, callsStarted.get(), "no OkHttp call may start once the deadline has passed")
             assertEquals(0, server.requestCount)
         }

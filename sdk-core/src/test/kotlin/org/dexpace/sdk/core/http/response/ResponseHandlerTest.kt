@@ -209,8 +209,8 @@ class ResponseHandlerTest {
             }
         val parsed = ParsedResponse.of(response(), handler)
 
-        val first = assertFailsWith<IOException> { parsed.value() }
-        val second = assertFailsWith<IOException> { parsed.value() }
+        val first = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { parsed.value() }
+        val second = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { parsed.value() }
         assertEquals("boom", first.message)
         assertSame(first, second)
         assertEquals(1, calls.get())

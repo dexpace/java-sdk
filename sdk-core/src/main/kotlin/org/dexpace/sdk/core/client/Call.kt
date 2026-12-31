@@ -436,6 +436,12 @@ public class Call private constructor(
      * parameter, or URL userinfo to an untrusted origin, throws [IllegalStateException] before
      * sending.
      *
+     * Transport, deadline, and cancellation failures surface here in the SPI language — as an
+     * [IOException] (such as [NetworkException], [DeadlineExceededException], or
+     * [InterruptedIOException]), never as a caller-side
+     * [org.dexpace.sdk.core.errors.TransportException], so catching `TransportException` around
+     * `sendSubrequest` will not match.
+     *
      * @throws IllegalStateException if called on [NONE], or if the initial request carries a
      *   registered secret to an untrusted origin.
      * @throws IOException on transport, deadline, or cancellation failure.

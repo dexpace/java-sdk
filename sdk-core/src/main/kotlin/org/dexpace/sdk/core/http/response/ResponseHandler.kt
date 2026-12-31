@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.readStrict
@@ -73,7 +74,22 @@ public fun interface ResponseHandler<out T> {
          * @return A stateless [String] handler.
          */
         @JvmStatic
-        public fun string(): ResponseHandler<String> = ResponseHandler { r -> r.use { it.body?.string().orEmpty() } }
+        public fun string(): ResponseHandler<String> =
+            ResponseHandler { response ->
+                val text =
+                    try {
+                        val body = response.body
+                        if (body == null) {
+                            ""
+                        } else {
+                            body.source().readString(body.mediaType()?.charset ?: Charsets.UTF_8)
+                        }
+                    } catch (t: Throwable) {
+                        throw closeSuppressing(response, t)
+                    }
+                response.closeBody()
+                text
+            }
 
         /**
          * A handler that fully drains and closes the body, discarding its bytes, and returns
@@ -85,19 +101,24 @@ public fun interface ResponseHandler<out T> {
         @JvmStatic
         public fun discarding(): ResponseHandler<Unit> =
             ResponseHandler { response ->
-                response.use {
-                    val body = it.body ?: return@use
-                    val source = body.source()
-                    // Pump into a throwaway scratch buffer (cleared each round) so the connection
-                    // is released without materializing the whole body in memory. The buffer is
-                    // closed deterministically so its segments are recycled even if the drain
-                    // throws mid-stream, rather than leaning on the GC.
-                    Io.provider.buffer().use { scratch ->
-                        while (source.readStrict(scratch, IO_CHUNK_BYTES) != -1L) {
-                            scratch.clear()
+                try {
+                    val body = response.body
+                    if (body != null) {
+                        val source = body.source()
+                        // Pump into a throwaway scratch buffer (cleared each round) so the connection
+                        // is released without materializing the whole body in memory. The buffer is
+                        // closed deterministically so its segments are recycled even if the drain
+                        // throws mid-stream, rather than leaning on the GC.
+                        Io.provider.buffer().use { scratch ->
+                            while (source.readStrict(scratch, IO_CHUNK_BYTES) != -1L) {
+                                scratch.clear()
+                            }
                         }
                     }
+                } catch (t: Throwable) {
+                    throw closeSuppressing(response, t)
                 }
+                response.closeBody()
             }
     }
 }

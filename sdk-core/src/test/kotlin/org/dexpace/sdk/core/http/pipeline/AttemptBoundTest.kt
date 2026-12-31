@@ -29,7 +29,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** What `attemptTimeout` bounds, and what an attempt it aborted leaves behind (CALL-4, CALL-7). */
@@ -259,7 +258,10 @@ class AttemptBoundTest {
                             response
                         }.build()
 
-                val failure = assertFailsWith<IOException>("$slots, $driver") { send(pipeline, sampleReq) }
+                val failure =
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<IOException>("$slots, $driver") {
+                        send(pipeline, sampleReq)
+                    }
                 assertEquals(NetworkException::class, failure::class, "$slots, $driver")
                 assertEquals(1, body.closeCount, "$slots, $driver")
             }

@@ -510,7 +510,9 @@ class SecurityEngineRegressionTest {
         // Pre-interrupted thread fails before invoking transport.execute
         Thread.currentThread().interrupt()
         try {
-            assertFailsWith<InterruptedIOException> { bare.send(getRequest("https://api.example/fp1")) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
             assertEquals(0, dispatched.get(), "sendDirectPassthrough must check interrupt before dispatching")
             assertTrue(Thread.interrupted(), "interrupt flag must remain set")
         } finally {
@@ -520,12 +522,18 @@ class SecurityEngineRegressionTest {
         // Plain IOException is classified as retryable NetworkException
         val plain = IOException("connection reset")
         transport.nextError = plain
-        val classified = assertFailsWith<NetworkException> { bare.send(getRequest("https://api.example/fp1")) }
+        val classified =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
         assertSame(plain, classified.cause)
 
         // Non-retryable RetryClassifiable IOException is preserved unchanged
         transport.nextError = nonRetryable
-        val preserved = assertFailsWith<IOException> { bare.send(getRequest("https://api.example/fp1")) }
+        val preserved =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
         assertSame(nonRetryable, preserved)
     }
 

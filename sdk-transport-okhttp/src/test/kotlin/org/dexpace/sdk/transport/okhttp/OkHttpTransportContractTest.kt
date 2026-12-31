@@ -255,7 +255,9 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 // The transport cancels the OkHttp call at the call's deadline, which closes its socket.
                 val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
                 val pipeline = HttpPipeline.builder(OkHttpTransport.create(byo)).build()
-                assertInstanceOf(DeadlineExceededException::class.java, expectFailure { pipeline.send(slow, options) })
+                val timeout = expectFailure { pipeline.send(slow, options) }
+                assertInstanceOf(org.dexpace.sdk.core.errors.CallTimeoutException::class.java, timeout)
+                assertInstanceOf(DeadlineExceededException::class.java, timeout.cause)
             }
             val closedPort = ServerSocket(0).use { it.localPort }
             val refused = Request.get("http://127.0.0.1:$closedPort/")

@@ -163,8 +163,9 @@ class ErrorExitCloseSweepTest {
         val handlerBoomIo = IOException("handler boom (io)")
         val closeIo = IOException("response close io")
         val (ioFutureErr, ioThreadErr) = runSenderHandlerExit(handlerBoomIo, closeIo)
-        assertSame(handlerBoomIo, ioFutureErr)
-        assertHasSuppressed(ioFutureErr, closeIo)
+        val wireErr = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ioFutureErr)
+        assertSame(handlerBoomIo, wireErr)
+        assertHasSuppressed(wireErr, closeIo)
         assertEquals(null, ioThreadErr)
 
         val handlerBoomVme = IOException("handler boom (vme)")
@@ -178,8 +179,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Engine sendDirectPassthrough suppresses close IOException and promotes close VME`() {
         val closeIo = IOException("fastpath1 close io")
-        val ioThrown = runFastPath1InterruptedClose(closeIo)
-        assertIs<InterruptedIOException>(ioThrown)
+        val ioThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runFastPath1InterruptedClose(closeIo),
+            )
         assertHasSuppressed(ioThrown, closeIo)
 
         val closeOom = OutOfMemoryError("fastpath1 close oom")
@@ -191,8 +194,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Engine commitCallResponse and invokeInterceptorAt suppress close IOException and promote close VME`() {
         val commitCloseIo = IOException("commit close io")
-        val commitIoThrown = runCommitCallResponseAbort(commitCloseIo)
-        assertIs<InterruptedIOException>(commitIoThrown)
+        val commitIoThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runCommitCallResponseAbort(commitCloseIo),
+            )
         assertHasSuppressed(commitIoThrown, commitCloseIo)
 
         val commitCloseOom = OutOfMemoryError("commit close oom")
@@ -201,8 +206,10 @@ class ErrorExitCloseSweepTest {
         assertTrue(commitVmeThrown.suppressed.any { it is InterruptedIOException })
 
         val interceptorCloseIo = IOException("interceptor close io")
-        val interceptorIoThrown = runInterceptorReturnAfterAbort(interceptorCloseIo)
-        assertIs<InterruptedIOException>(interceptorIoThrown)
+        val interceptorIoThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runInterceptorReturnAfterAbort(interceptorCloseIo),
+            )
         assertHasSuppressed(interceptorIoThrown, interceptorCloseIo)
 
         val interceptorCloseOom = OutOfMemoryError("interceptor close oom")
@@ -214,8 +221,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Suspensions unwrapDoneFuture and StageLeaf deliverOutcome suppress close IOException and promote close VME`() {
         val doneCloseIo = IOException("unwrapDone close io")
-        val doneIo = runUnwrapDoneAborted(doneCloseIo)
-        assertIs<InterruptedIOException>(doneIo)
+        val doneIo =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runUnwrapDoneAborted(doneCloseIo),
+            )
         assertHasSuppressed(doneIo, doneCloseIo)
 
         val doneCloseOom = OutOfMemoryError("unwrapDone close oom")
@@ -225,8 +234,8 @@ class ErrorExitCloseSweepTest {
 
         val deliverCloseIo = IOException("deliverOutcome close io")
         val (deliverIoFuture, deliverIoThread) = runStageLeafAbortedDelivery(deliverCloseIo)
-        assertIs<InterruptedIOException>(deliverIoFuture)
-        assertHasSuppressed(deliverIoFuture, deliverCloseIo)
+        val deliverIoWire = org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(deliverIoFuture)
+        assertHasSuppressed(deliverIoWire, deliverCloseIo)
         assertEquals(null, deliverIoThread)
 
         val deliverCloseOom = OutOfMemoryError("deliverOutcome close oom")
@@ -465,8 +474,9 @@ class ErrorExitCloseSweepTest {
         val orphanIoCloses = AtomicInteger(0)
         val orphanIo = countingThrowingCloseable(orphanCloseIo, orphanIoCloses)
         val (ioFutureErr, ioThreadErr) = runHandlerReturning(respBodyIo) { orphanIo }
-        assertSame(respCloseIo, ioFutureErr)
-        assertHasSuppressed(ioFutureErr, orphanCloseIo)
+        val wireIo = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ioFutureErr)
+        assertSame(respCloseIo, wireIo)
+        assertHasSuppressed(wireIo, orphanCloseIo)
         assertEquals(null, ioThreadErr)
         assertEquals(1, respBodyIo.closeCount)
         assertEquals(1, orphanIoCloses.get())
@@ -488,8 +498,9 @@ class ErrorExitCloseSweepTest {
         val selfCloseIo = IOException("self response close io")
         val selfBody = countingThrowingBody("", selfCloseIo)
         val (selfFutureErr, selfThreadErr) = runHandlerReturning(selfBody) { it }
-        assertSame(selfCloseIo, selfFutureErr)
-        assertEquals(0, selfFutureErr.suppressed.size)
+        val selfWireErr = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(selfFutureErr)
+        assertSame(selfCloseIo, selfWireErr)
+        assertEquals(0, selfWireErr.suppressed.size)
         assertEquals(null, selfThreadErr)
         assertEquals(1, selfBody.closeCount)
     }
@@ -606,14 +617,14 @@ class ErrorExitCloseSweepTest {
         val stageFailure = IllegalStateException("done stage boom")
         val failedFuture = CompletableFuture<Request>().apply { completeExceptionally(stageFailure) }
         val (failedThrown, failedInterrupted, failedCancelled) = runUnwrapDoneInterruptedStage(failedFuture)
-        assertIs<InterruptedIOException>(failedThrown)
-        assertSame(stageFailure, failedThrown.cause)
+        val failedWire = org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(failedThrown)
+        assertSame(stageFailure, failedWire.cause)
         assertTrue(failedInterrupted, "interrupt flag must stay set")
         assertTrue(failedCancelled, "call must be cancelled on interrupted failed done future")
 
         val cancelledFuture = CompletableFuture<Request>().apply { cancel(false) }
         val (cancelThrown, cancelInterrupted, cancelCancelled) = runUnwrapDoneInterruptedStage(cancelledFuture)
-        assertIs<InterruptedIOException>(cancelThrown)
+        org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(cancelThrown)
         assertTrue(cancelInterrupted, "interrupt flag must stay set")
         assertTrue(cancelCancelled, "call must be cancelled on interrupted cancelled done future")
 
@@ -776,10 +787,16 @@ class ErrorExitCloseSweepTest {
         }
         val foreignCancel = CancellationException("mdc foreign cancel")
         withFailingCaptureMdc(foreignCancel) {
-            entries.forEach { start ->
+            entries.forEachIndexed { index, start ->
                 val future = start()
-                val err = assertIs<IOException>(awaitFailure(future))
-                assertSame(foreignCancel, err.cause)
+                val rawFailure = awaitFailure(future)
+                val wire =
+                    if (index < 3) {
+                        org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(rawFailure)
+                    } else {
+                        assertIs<IOException>(rawFailure)
+                    }
+                assertSame(foreignCancel, wire.cause)
                 assertFalse(future.isCancelled)
             }
         }

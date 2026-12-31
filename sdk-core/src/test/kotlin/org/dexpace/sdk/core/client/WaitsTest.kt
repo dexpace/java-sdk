@@ -872,7 +872,7 @@ class WaitsTest {
                     assertFailsWith<java.util.concurrent.ExecutionException> {
                         pipeline.sendAsync(req, options).get(5, TimeUnit.SECONDS)
                     }
-                assertTrue(ex.cause is DeadlineExceededException, "run $run: ${ex.cause}")
+                org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!, "run $run")
             }
 
             assertEquals(10, leftAtEnd.size, "every call must reach the stage's wait")
@@ -1095,10 +1095,7 @@ class WaitsTest {
             assertFailsWith<java.util.concurrent.ExecutionException> {
                 pipeline.sendAsync(req, deadlineOpts).get(5, TimeUnit.SECONDS)
             }
-        assertTrue(
-            deadlineEx.cause is DeadlineExceededException,
-            "expected DeadlineExceededException, got ${deadlineEx.cause}",
-        )
+        org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(deadlineEx.cause!!)
 
         if (testExternalCancel) {
             verifyAsyncWaitExternalCancel(req, executor)
@@ -1182,10 +1179,7 @@ class WaitsTest {
                     pipeline.sendAsync(req, RequestOptions.builder().timeout(Duration.ofMillis(50)).build())
                         .get(5, TimeUnit.SECONDS)
                 }
-            assertTrue(
-                ex.cause is DeadlineExceededException,
-                "expected DeadlineExceededException from awaitStageBlocking, got ${ex.cause}",
-            )
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
         } finally {
             pool.shutdownNow()
         }

@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.callUserCode
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
@@ -290,7 +291,7 @@ internal class AuthStage(
     ): Request {
         var current = initial
         for (item in selected) {
-            val stage = item.authenticator.authenticateAsync(current, call, item.scopes)
+            val stage = callUserCode { item.authenticator.authenticateAsync(current, call, item.scopes) }
             // Bound to a local, not assigned to `current` directly: across the suspension in
             // `awaitStage` that form costs this function's continuation one more field per call.
             val next =
@@ -324,7 +325,7 @@ internal class AuthStage(
         request: Request,
         call: Call,
         scopes: List<String>,
-    ): Request? = asNullable(authenticator.authenticate(request, call, scopes))
+    ): Request? = callUserCode { asNullable(authenticator.authenticate(request, call, scopes)) }
 
     @Throws(IOException::class)
     private suspend fun handleChallenge(
@@ -339,13 +340,14 @@ internal class AuthStage(
         try {
             for (index in selected.indices) {
                 val item = selected[index]
-                val stage = item.authenticator.onChallengeAsync(item.written, response, call, item.scopes)
+                val stage =
+                    callUserCode { item.authenticator.onChallengeAsync(item.written, response, call, item.scopes) }
                 val candidate =
                     if (stage != null) {
                         Suspensions.awaitStage(call, stage, isTransportStage = false)
                     } else {
                         BlockingRegions.run(call) {
-                            item.authenticator.onChallenge(item.written, response, call, item.scopes)
+                            callUserCode { item.authenticator.onChallenge(item.written, response, call, item.scopes) }
                         }
                     }
                 if (call.isSelfOrAncestorAborted()) {

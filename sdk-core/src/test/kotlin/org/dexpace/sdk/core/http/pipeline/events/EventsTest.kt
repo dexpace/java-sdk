@@ -379,7 +379,7 @@ class EventsTest {
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
-            assertFailsWith<NetworkException> { builder.build().send(sampleReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { builder.build().send(sampleReq) }
             return sink.events.toList()
         }
 
@@ -431,7 +431,9 @@ class EventsTest {
                 builder.configureLoggingSlot(passThroughSlot)
             }
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { builder.build().send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+                builder.build().send(sampleReq, opts)
+            }
 
             assertEquals(
                 listOf(
@@ -472,7 +474,7 @@ class EventsTest {
                     }
                     .build()
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
                 listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
@@ -500,7 +502,7 @@ class EventsTest {
                     }
                     .build()
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
                 listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
@@ -561,7 +563,7 @@ class EventsTest {
                 )
             canceller.start()
             try {
-                assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+                org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> { pipeline.send(sampleReq) }
             } finally {
                 canceller.join(5000)
                 Thread.interrupted()
@@ -952,7 +954,7 @@ class EventsTest {
                 builder.configureLoggingSlot(passThroughSlot)
             }
             val pipeline = builder.build()
-            val thrown = assertFailsWith<NetworkException> { pipeline.send(sampleReq) }
+            val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(sampleReq) }
             assertIs<java.net.SocketTimeoutException>(thrown.cause)
 
             assertFalse(
@@ -988,7 +990,7 @@ class EventsTest {
         }
 
         val ex = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        assertIs<DeadlineExceededException>(ex.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
         val deadlineEvt =
             assertIs<CallDeadlineExceeded>(
                 sink.events.first { it.definition === CoreEvents.CALL_DEADLINE_EXCEEDED }.payload,

@@ -16,7 +16,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /** A deadline error names the option that set the deadline, so the caller knows what to raise. */
 class CallFailureMessagesTest {
@@ -32,7 +31,10 @@ class CallFailureMessagesTest {
     fun `a call deadline error names RequestOptions timeout`() {
         val pipeline = HttpPipeline.builder(stallingTransport()).build()
         val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val failure = assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
+        val failure =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+                pipeline.send(request, options)
+            }
         assertEquals("Call deadline exceeded (RequestOptions.timeout)", failure.message)
     }
 
@@ -40,7 +42,13 @@ class CallFailureMessagesTest {
     fun `an attempt deadline error names RequestOptions attemptTimeout`() {
         val pipeline = HttpPipeline.builder(stallingTransport()).install(Retry.builder().maxRetries(0).build()).build()
         val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
-        val failure = assertFailsWith<NetworkException> { pipeline.send(request, options) }
+        val failure =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
+                pipeline.send(
+                    request,
+                    options,
+                )
+            }
         assertEquals("Attempt deadline exceeded (RequestOptions.attemptTimeout)", failure.message)
     }
 }

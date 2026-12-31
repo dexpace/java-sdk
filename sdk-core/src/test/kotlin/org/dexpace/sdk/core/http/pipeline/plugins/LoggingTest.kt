@@ -644,7 +644,7 @@ class LoggingTest {
             val items = Request.builder().get().url("https://api.example/items?api-version=1&token=planted").build()
             execute(driver, pipeline, items).use { assertNotNull(it.body).string() }
             val down = Request.builder().get().url("https://api.example/down?token=planted").build()
-            assertFailsWith<IOException> { execute(driver, pipeline, down) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, down) }
 
             assertEquals(
                 listOf<String?>(
@@ -774,7 +774,7 @@ class LoggingTest {
                     .build()
 
             val req = Request.builder().get().url("https://api.example/v1/items?secret=TOP").build()
-            val thrown = assertFailsWith<IOException> { execute(driver, pipeline, req) }
+            val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, req) }
             val expectedType = thrown.javaClass.name
             assertEquals("org.dexpace.sdk.core.client.NetworkException", expectedType)
 
@@ -968,7 +968,10 @@ class LoggingTest {
                     .build()
 
             val req = Request.builder().get().url("https://api.example/once-fail").build()
-            assertSame(boom, assertFailsWith<IOException> { execute(driver, pipeline, req) })
+            assertSame(
+                boom,
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, req) },
+            )
             assertEquals(listOf<Any>(503), writes, "[$driver] status_code must be set exactly once on preview failure")
         }
 
@@ -1405,7 +1408,7 @@ class LoggingTest {
                     .build()
 
             val thrown =
-                assertFailsWith<IOException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                     execute(driver, pipeline, Request.builder().get().url("https://api.example/peek-fail").build())
                 }
             assertSame(boom, thrown)
@@ -1869,7 +1872,7 @@ class LoggingTest {
         val pipeline = bodyLoggingPipeline(driver, fake, errSource, -1L)
         val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/err").build())
         val body = assertNotNull(resp.body)
-        val caught = assertFailsWith<IOException> { body.string() }
+        val caught = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { body.string() }
         assertSame(boom, caught)
         val record = eventsNamed(fake, "http.response.body").single()
         assertEquals(Level.WARN, record.level)
@@ -2222,7 +2225,7 @@ class LoggingTest {
                     .build()
 
             val thrown =
-                assertFailsWith<IOException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                     execute(driver, pipeline, Request.builder().get().url("https://api.example/obs44").build())
                 }
             assertSame(boom, thrown)
@@ -2325,7 +2328,7 @@ class LoggingTest {
         // 2. Failure path: throwing clock in logAttemptFailure logs diagnostic, preserves transport error, ends span.
         failTransport.set(true)
         val thrown =
-            assertFailsWith<IOException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                 pipeline.send(Request.builder().get().url("https://api.example/fail").build())
             }
         assertSame(transportBoom, thrown.cause)

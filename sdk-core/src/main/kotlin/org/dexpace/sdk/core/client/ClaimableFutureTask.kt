@@ -38,6 +38,7 @@ internal open class ClaimableFutureTask<T>(
     private val task: Callable<T>,
     private val onFinish: ((ClaimableFutureTask<T>) -> Unit)? = null,
     private val claimable: Boolean = false,
+    private val forCaller: Boolean = false,
 ) : ExternalCompletionFuture<T>(), Runnable {
     private val lock = ReentrantLock()
     private var state: Int = STATE_NEW
@@ -118,10 +119,13 @@ internal open class ClaimableFutureTask<T>(
     ) {
         if (failure != null) {
             val mapped =
-                if (failure is CancellationException) {
-                    IOException("Task cancelled", failure)
-                } else {
-                    failure
+                when {
+                    failure is CancellationException -> {
+                        val io = IOException("Task cancelled", failure)
+                        if (forCaller) io.toSdkException() else io
+                    }
+                    forCaller && failure is IOException -> failure.toSdkException()
+                    else -> failure
                 }
             completeExceptionallyInternal(mapped)
             if (failure is VirtualMachineError) {
@@ -164,8 +168,9 @@ internal open class ClaimableFutureTask<T>(
             executor: Executor,
             task: Callable<T>,
             onFinish: ((ClaimableFutureTask<T>) -> Unit)? = null,
+            forCaller: Boolean = false,
         ): ClaimableFutureTask<T> {
-            val future = ClaimableFutureTask(task, onFinish)
+            val future = ClaimableFutureTask(task, onFinish, forCaller = forCaller)
             try {
                 executor.execute(future)
             } catch (vm: VirtualMachineError) {
@@ -174,7 +179,14 @@ internal open class ClaimableFutureTask<T>(
                 closeUndeliveredResult(future, vm)
                 throw vm
             } catch (t: Throwable) {
-                future.completeExceptionally(wrapForeignCancellation(t))
+                val wrapped = wrapForeignCancellation(t)
+                val mapped =
+                    if (forCaller && wrapped is IOException) {
+                        wrapped.toSdkException(null, defaultReached = false)
+                    } else {
+                        wrapped
+                    }
+                future.completeExceptionally(mapped)
                 onFinish?.invoke(future)
             }
             return future

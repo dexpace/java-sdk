@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.applyReachedServer
 import org.dexpace.sdk.core.client.isCurrentThreadInsideFork
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Request
@@ -45,6 +46,13 @@ public class Chain private constructor(
      * returned by the previous invocation before dispatching [request] (PIPE-51). The last one is the
      * interceptor's to return or to close (PIPE-53).
      *
+     * Transport, deadline, and cancellation failures surface here in the SPI language — as an
+     * [IOException] (such as [org.dexpace.sdk.core.client.NetworkException],
+     * [org.dexpace.sdk.core.client.DeadlineExceededException], or
+     * [java.io.InterruptedIOException]), never as a caller-side
+     * [org.dexpace.sdk.core.errors.TransportException], so catching `TransportException` around
+     * `proceed` will not match.
+     *
      * @throws IllegalStateException if this chain is no longer active, called from a thread
      *   other than the one running its interceptor, or called from inside [Call.fork].
      * @throws IOException on transport, deadline, cancellation, or hook failure.
@@ -53,7 +61,15 @@ public class Chain private constructor(
     public fun proceed(request: Request): Response {
         invocation.checkProceedAllowed(call)
         invocation.closePreviousResponse()
-        val response = proceedFn(request, attributes)
+        invocation.clearLastProceedFailure()
+        val response =
+            try {
+                proceedFn(request, attributes)
+            } catch (t: Throwable) {
+                applyReachedServer(call, t)
+                invocation.recordProceedFailure(t)
+                throw t
+            }
         invocation.lastResponse = response
         return response
     }
@@ -128,6 +144,9 @@ internal class ChainInvocation(
 
     var lastResponse: Response? = null
 
+    private var lastProceedFailure: Throwable? = null
+    private var lastProceedSuppressedCount: Int = 0
+
     fun checkActive(call: Call) {
         check(active && !call.isDone()) {
             "Chain cannot be used after its interceptor invocation or call has completed"
@@ -143,6 +162,19 @@ internal class ChainInvocation(
             "Chain.proceed() cannot be called from inside Call.fork()"
         }
     }
+
+    fun clearLastProceedFailure() {
+        lastProceedFailure = null
+        lastProceedSuppressedCount = 0
+    }
+
+    fun recordProceedFailure(failure: Throwable) {
+        lastProceedFailure = failure
+        lastProceedSuppressedCount = failure.suppressed.size
+    }
+
+    fun isUnmodifiedProceedFailure(failure: Throwable): Boolean =
+        failure === lastProceedFailure && failure.suppressed.size == lastProceedSuppressedCount
 
     fun closePreviousResponse() {
         val prev = lastResponse

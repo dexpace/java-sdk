@@ -14,8 +14,10 @@ import org.dexpace.sdk.core.client.ClaimableFutureTask
 import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.callUserCode
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.wireFailure
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
@@ -770,7 +772,7 @@ internal class BearerTokenCache(
             val credential = cache.credential
             val asyncStage =
                 try {
-                    credential.getTokenAsync(key, sender)
+                    callUserCode { credential.getTokenAsync(key, sender) }
                 } catch (vm: VirtualMachineError) {
                     releaseRunnerThread()
                     finishWithError(vm, runnerCall)
@@ -801,7 +803,8 @@ internal class BearerTokenCache(
                 asyncStage.whenComplete { token, error ->
                     try {
                         if (error != null) {
-                            finishWithError(Futures.unwrap(error), runnerCall)
+                            val unwrapped = Futures.unwrap(error)
+                            finishWithError(unwrapped.wireFailure() ?: unwrapped, runnerCall)
                         } else {
                             validateAndFinish(token, runnerCall)
                         }
@@ -1031,7 +1034,7 @@ internal class BearerTokenCache(
             credential: TokenCredential,
             request: TokenRequest,
             sender: FetchBoundSender,
-        ): BearerToken? = asNullable(credential.getToken(request, sender))
+        ): BearerToken? = callUserCode { asNullable(credential.getToken(request, sender)) }
 
         private companion object {
             private const val STATE_NEW = 0

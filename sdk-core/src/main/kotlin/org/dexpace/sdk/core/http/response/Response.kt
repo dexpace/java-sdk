@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
@@ -110,11 +111,14 @@ public class Response private constructor(
      * underlying body is expected to no-op on a second close. After this call the body
      * cannot be read.
      *
-     * @throws IOException If the body's close fails.
+     * @throws org.dexpace.sdk.core.errors.SdkException If the body's close fails with an I/O error.
      */
-    @Throws(IOException::class)
     override fun close() {
-        closeBody()
+        try {
+            closeBody()
+        } catch (io: IOException) {
+            throw io.toSdkException()
+        }
     }
 
     /**

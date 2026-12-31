@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.wireFailure
 import org.dexpace.sdk.core.client.withEarliestDeadline
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.closeAfter
@@ -479,18 +480,22 @@ internal object Suspensions {
         call: Call,
         error: Throwable,
         isTransportStage: Boolean,
-    ): Throwable =
-        when (val unwrapped = Futures.unwrap(error)) {
-            is CancellationException ->
-                if (call.isSelfOrAncestorAborted()) {
-                    call.selfOrAncestorAbortException(unwrapped)
-                } else {
-                    IOException("Async stage was cancelled", unwrapped)
-                }
-            is IOException -> mapStageIo(call, unwrapped, isTransportStage)
-            is RuntimeException, is Error -> unwrapped
+    ): Throwable {
+        val unwrapped = Futures.unwrap(error)
+        if (unwrapped is CancellationException) {
+            return if (call.isSelfOrAncestorAborted()) {
+                call.selfOrAncestorAbortException(unwrapped)
+            } else {
+                IOException("Async stage was cancelled", unwrapped)
+            }
+        }
+        val wire = unwrapped.wireFailure()
+        return when {
+            wire != null -> mapStageIo(call, wire, isTransportStage)
+            unwrapped is RuntimeException || unwrapped is Error -> unwrapped
             else -> IOException(unwrapped.message ?: "Async stage failed", unwrapped)
         }
+    }
 
     private fun mapStageIo(
         call: Call,
@@ -513,7 +518,13 @@ internal object Suspensions {
     internal fun classifyStageIo(
         call: Call,
         io: IOException,
-    ): IOException = TransportFailures.classifyAsync(io, call) as IOException
+    ): IOException {
+        val classified = TransportFailures.classifyAsyncFromEngine(io, call) as IOException
+        if (classified is NetworkException && !classified.mayHaveReachedServer) {
+            call.decrementOpenAttempts()
+        }
+        return classified
+    }
 
     internal fun clearActiveLeafIfSelf(
         call: Call,

@@ -39,7 +39,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -140,7 +139,7 @@ class MonitorRecipeTest {
             }
             val closedPort = ServerSocket(0).use { it.localPort }
             val refusedUrl = URL("http://127.0.0.1:$closedPort/items")
-            assertFailsWith<NetworkException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
                 pipeline.send(Request.builder().method(Method.GET).url(refusedUrl).build())
             }
 

@@ -64,6 +64,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -1176,7 +1177,14 @@ class AuthTest {
                     .install(auth)
                     .build()
 
-            val ex = assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            val ex =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                    execute(
+                        driver,
+                        pipeline,
+                        getRequest(),
+                    )
+                }
             assertEquals("no key", ex.message)
             assertEquals(1, transport.requests.size)
             assertEquals(1, body401.closeCount)
@@ -1411,7 +1419,14 @@ class AuthTest {
                     )
                     .build()
 
-            val ex = assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            val ex =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                    execute(
+                        driver,
+                        pipeline,
+                        getRequest(),
+                    )
+                }
             assertEquals("refresh failed", ex.message)
             assertEquals(1, body401.closeCount)
         }
@@ -1851,7 +1866,7 @@ class AuthTest {
                     .build()
 
             assertFailsWith<IllegalStateException> { execute(driver, pipeline, getRequest()) }
-            assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, getRequest()) }
             execute(driver, pipeline, getRequest()).close()
             assertEquals(3, fetches.get())
             assertEquals("Bearer good-tok", transport.requests.single().headers.get(HttpHeaderName.AUTHORIZATION))
@@ -2097,7 +2112,7 @@ class AuthTest {
             }
 
             val starterErr = assertFailsWith<Throwable> { starterFuture.get(5, TimeUnit.SECONDS) }
-            assertTrue(Futures.unwrap(starterErr) is DeadlineExceededException, "got ${Futures.unwrap(starterErr)}")
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(Futures.unwrap(starterErr))
 
             releaseFetch.countDown()
             waiterFuture.get(5, TimeUnit.SECONDS).use { waiterResp ->
@@ -2567,7 +2582,7 @@ class AuthTest {
 
     private fun assertSyncWaiterTimesOutEarly(pipeline: HttpPipeline) {
         val startNanos = System.nanoTime()
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             pipeline.send(getRequest(), RequestOptions.builder().timeout(Duration.ofMillis(200)).build())
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
@@ -3074,7 +3089,7 @@ class AuthTest {
 
         // Inside tok-2-fresh's refreshAhead (+150s): inline refresh hits caller's deadline -> propagates!
         clock.advance(Duration.ofSeconds(105))
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             pipeline.send(
                 getRequest(),
                 RequestOptions.builder().timeout(Duration.ofMillis(100)).build(),
@@ -3105,10 +3120,14 @@ class AuthTest {
                 )
                 .build()
 
-        assertFailsWith<DeadlineExceededException> { pipeline.send(getRequest()) }
+        // Unbounded call: a credential's own DeadlineExceededException / InterruptedIOException is a
+        // TransportException at the caller boundary (not CallTimeoutException / CallCancelledException).
+        val ex1 = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { pipeline.send(getRequest()) }
+        assertIs<DeadlineExceededException>(ex1.cause)
         assertEquals(1, fetches.get(), "Must not loop when unbounded inline getToken throws DeadlineExceededException")
 
-        assertFailsWith<InterruptedIOException> { pipeline.send(getRequest()) }
+        val ex2 = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { pipeline.send(getRequest()) }
+        assertIs<InterruptedIOException>(ex2.cause)
         assertEquals(2, fetches.get(), "Must not loop when unbounded inline getToken throws InterruptedIOException")
     }
 

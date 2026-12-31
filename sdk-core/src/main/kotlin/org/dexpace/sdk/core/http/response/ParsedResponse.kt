@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Request
@@ -80,27 +81,33 @@ public class ParsedResponse<out T> internal constructor(
      * typically consumes and closes the body); subsequent calls return the same value, or
      * re-throw the same failure, without re-running the handler.
      *
-     * Any failure the handler throws is memoized and re-thrown verbatim on every later call — not
-     * just [IOException]. Handlers commonly throw **unchecked** exceptions (the Jackson `jsonHandler`
-     * throws `SerdeException`), so callers should not assume the only escape is [IOException].
+     * Any [IOException] thrown by the handler is converted via the SDK error boundary into an
+     * [org.dexpace.sdk.core.errors.SdkException] before memoization, and every failure (including
+     * unchecked exceptions such as `SerdeException`) is memoized and re-thrown verbatim on later
+     * calls.
      *
      * @return The parsed value (which may be `null` if the handler is typed `ResponseHandler<T?>`
      *   and produces `null`).
-     * @throws IOException If the handler failed with an [IOException] — cached and re-thrown. The
-     *   `@Throws` declaration covers only the checked surface for Java callers; the handler may also
-     *   propagate **unchecked** exceptions (e.g. `SerdeException` from the Jackson `jsonHandler`),
-     *   which are memoized and re-thrown the same way.
+     * @throws org.dexpace.sdk.core.errors.SdkException If the handler failed with an I/O, HTTP,
+     *   or serialization error — cached and re-thrown.
      */
-    @Throws(IOException::class)
     public fun value(): T {
         outcome?.let { return it.getOrThrow() }
         return lock.withLock {
             outcome?.let { return it.getOrThrow() }
             // Memoize the outcome (success or failure) so a later call neither re-runs the handler
-            // nor re-reads the now-consumed body. `runCatching` catches `Throwable`, not just
-            // `Exception`: re-running a handler that already drained the single-use body would read
-            // a consumed stream, so even an `Error` (e.g. OOM mid-parse) is memoized and re-thrown.
-            runCatching { handler.handle(raw) }.also { outcome = it }.getOrThrow()
+            // nor re-reads the now-consumed body. Even an `Error` (e.g. OOM mid-parse) is memoized
+            // and re-thrown, while any IOException is converted to SdkException before caching.
+            val computed =
+                try {
+                    Result.success(handler.handle(raw))
+                } catch (io: IOException) {
+                    Result.failure(io.toSdkException())
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            outcome = computed
+            computed.getOrThrow()
         }
     }
 
@@ -108,9 +115,9 @@ public class ParsedResponse<out T> internal constructor(
      * Releases the raw response body. Idempotent (forwards to [Response.close], which is itself
      * idempotent). Safe to call whether or not [value] has run.
      *
-     * @throws IOException If the underlying close fails.
+     * @throws org.dexpace.sdk.core.errors.SdkException If the underlying close fails with an I/O
+     *   error.
      */
-    @Throws(IOException::class)
     override fun close() {
         raw.close()
     }

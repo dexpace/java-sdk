@@ -118,7 +118,7 @@ class LoggingDisabledBackendTest {
         val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).install(bodyLogging(fake)).build()
         val request = Request.builder().method(Method.POST).url(items).body(oneShotBody("payload")).build()
 
-        val thrown = assertFailsWith<IOException> { pipeline.send(request) }
+        val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(request) }
 
         val record = fake.records.single()
         assertEquals(Level.WARN, record.level)
@@ -140,7 +140,7 @@ class LoggingDisabledBackendTest {
         val pipeline = HttpPipeline.builder(transport).install(bodyLogging(fake)).build()
 
         pipeline.send(Request.builder().method(Method.GET).url(items).build()).use { response ->
-            assertSame(boom, assertFailsWith<IOException> { response.body?.string() })
+            assertSame(boom, org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { response.body?.string() })
         }
 
         val record = fake.records.single()

@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.plugins.RedirectStage
 import org.dexpace.sdk.core.http.request.Request
@@ -296,7 +297,6 @@ private class SideSender(
 ) : Sender {
     private val cachedOverridePlan: AtomicReference<CallPlan?> = AtomicReference(null)
 
-    @Throws(IOException::class)
     override fun send(
         request: Request,
         options: RequestOptions,
@@ -313,7 +313,11 @@ private class SideSender(
                 captured = null,
                 callExecutor = null,
             )
-        return SyncDriver(call).runCall()
+        return try {
+            SyncDriver(call).runCall()
+        } catch (io: IOException) {
+            throw io.toSdkException(call)
+        }
     }
 
     override fun sendAsync(
@@ -324,7 +328,7 @@ private class SideSender(
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
         val merged = effectivePlan.mergedDefaults.merge(options)
-        return AsyncDriver.capturing(effectivePlan) { captured ->
+        return AsyncDriver.capturing(effectivePlan, forCaller = true) { captured ->
             val call =
                 SidePipeline.newSideCall(
                     effectivePlan = effectivePlan,
@@ -335,7 +339,7 @@ private class SideSender(
                     captured = captured,
                     callExecutor = executor,
                 )
-            AsyncDriver.start(call, executor)
+            AsyncDriver.start(call, executor, forCaller = true)
         }
     }
 

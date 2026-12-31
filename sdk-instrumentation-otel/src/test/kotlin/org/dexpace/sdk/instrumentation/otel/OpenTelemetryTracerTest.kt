@@ -59,7 +59,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -231,7 +230,7 @@ class OpenTelemetryTracerTest {
                 .build()
         val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
 
-        assertFailsWith<NetworkException> { pipeline.send(request) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(request) }
 
         val spans = activeExporter().finishedSpanItems
         assertEquals(2, spans.size)
@@ -288,7 +287,7 @@ class OpenTelemetryTracerTest {
                     .install(Tracing.create(sdkTracer))
                     .install(logging)
                     .build()
-            assertFailsWith<NetworkException> { failPipeline.send(request) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { failPipeline.send(request) }
 
             assertAttemptSpanMdcCorrelation(
                 captured,
@@ -463,7 +462,7 @@ class OpenTelemetryTracerTest {
                     .url(URL("http://127.0.0.1:$closedPort/items?api_key=$querySecret"))
                     .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer $authSecret")
                     .build()
-            assertFailsWith<NetworkException> { pipeline.send(refusedReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(refusedReq) }
 
             assertNoSecretInSpans(activeExporter().finishedSpanItems, listOf(authSecret, querySecret))
         } finally {
@@ -500,7 +499,7 @@ class OpenTelemetryTracerTest {
                     .method(Method.GET)
                     .url(URL("http://user:$userinfoSecret@extra@127.0.0.1:$closedPort/items"))
                     .build()
-            assertFailsWith<NetworkException> { pipeline.send(refusedReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(refusedReq) }
 
             assertNoSecretInSpans(activeExporter().finishedSpanItems, listOf(userinfoSecret))
         } finally {

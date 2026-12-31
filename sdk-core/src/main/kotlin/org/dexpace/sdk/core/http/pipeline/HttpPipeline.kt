@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
@@ -60,13 +61,13 @@ public class HttpPipeline private constructor(
      * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
      * [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     override fun send(
         request: Request,
         options: RequestOptions,
-    ): Response = sendInternal(request, options, parent = null)
+    ): Response = sendInternal(request, options, parent = null, forCaller = true)
 
     /**
      * Executes [request] asynchronously on [executor] through the suspend engine without holding a
@@ -96,10 +97,18 @@ public class HttpPipeline private constructor(
         request: Request,
         options: RequestOptions,
         executor: Executor,
+    ): CompletableFuture<Response> = sendAsyncInternal(request, options, executor, forCaller = true)
+
+    @JvmSynthetic
+    internal fun sendAsyncInternal(
+        request: Request,
+        options: RequestOptions,
+        executor: Executor,
+        forCaller: Boolean,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val merged = plan.mergedDefaults.merge(options)
-        return AsyncDriver.capturing(plan) { captured ->
+        return AsyncDriver.capturing(plan, forCaller = forCaller) { captured ->
             val call =
                 Call(
                     id = Call.nextId(),
@@ -113,7 +122,7 @@ public class HttpPipeline private constructor(
                     callExecutor = executor,
                     hasCapturedContext = true,
                 )
-            AsyncDriver.start(call, executor)
+            AsyncDriver.start(call, executor, forCaller = forCaller)
         }
     }
 
@@ -175,13 +184,14 @@ public class HttpPipeline private constructor(
         request: Request,
         options: RequestOptions,
         parent: Call?,
+        forCaller: Boolean,
     ): Response {
         val merged = plan.mergedDefaults.merge(options)
         if (canTakeFastPath(request, merged, parent)) {
             if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
-                return sendDirectPassthrough(plan.transport, request)
+                return sendDirectPassthrough(plan.transport, request, forCaller)
             }
-            return sendDirectWithCall(plan, request, merged, parent = null)
+            return sendDirectWithCall(plan, request, merged, parent = null, forCaller = forCaller)
         }
         val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
         val call =
@@ -196,7 +206,11 @@ public class HttpPipeline private constructor(
                 context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                 callExecutor = parent?.callExecutor ?: plan.executor,
             )
-        return SyncDriver(call).runCall()
+        return try {
+            SyncDriver(call).runCall()
+        } catch (io: IOException) {
+            throw if (forCaller) io.toSdkException(call) else io
+        }
     }
 
     private fun canTakeFastPath(
@@ -687,7 +701,7 @@ private open class BlockingPipelineTransport(
         call: Call,
     ): Response {
         if (call === Call.NONE) {
-            return pipeline.sendInternal(request, RequestOptions.EMPTY, parent = null)
+            return pipeline.sendInternal(request, RequestOptions.EMPTY, parent = null, forCaller = false)
         }
         val nestedCall =
             Call(
@@ -723,14 +737,19 @@ private class AsyncPipelineTransport(
     ): CompletionStage<Response> {
         val plan = pipeline.plan
         if (call === Call.NONE) {
-            return pipeline.sendAsync(request, RequestOptions.EMPTY, plan.executor ?: directExecutor)
+            return pipeline.sendAsyncInternal(
+                request = request,
+                options = RequestOptions.EMPTY,
+                executor = plan.executor ?: directExecutor,
+                forCaller = false,
+            )
         }
         if (call.isSelfOrAncestorAborted()) {
             return Futures.failed(call.selfOrAncestorAbortException())
         }
         val exec = call.callExecutor ?: plan.executor ?: directExecutor
         EventLoopCheck.checkExecutor(exec)
-        return AsyncDriver.capturing(plan) { captured ->
+        return AsyncDriver.capturing(plan, forCaller = false) { captured ->
             val nestedCall =
                 Call(
                     id = Call.nextId(),
@@ -751,7 +770,7 @@ private class AsyncPipelineTransport(
                 nestedCall.cancel(byDeadline = call.isCallDeadlineFlagSet() && !call.isCancelled)
                 nestedCall.fireAbortHooks(finalAbort = true)
             }
-            AsyncDriver.start(nestedCall, exec)
+            AsyncDriver.start(nestedCall, exec, forCaller = false)
         }
     }
 }
