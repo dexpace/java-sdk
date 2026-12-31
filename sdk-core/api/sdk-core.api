@@ -599,11 +599,11 @@ public final class org/dexpace/sdk/core/http/common/Protocol$Companion {
 public final class org/dexpace/sdk/core/http/common/QueryParams {
 	public static final field Companion Lorg/dexpace/sdk/core/http/common/QueryParams$Companion;
 	public static final field EMPTY Lorg/dexpace/sdk/core/http/common/QueryParams;
-	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/common/QueryParams$Builder;
 	public final fun contains (Ljava/lang/String;)Z
 	public final fun encode ()Ljava/lang/String;
-	public final fun entries ()Ljava/util/Set;
+	public final fun entries ()Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun get (Ljava/lang/String;)Ljava/lang/String;
 	public fun hashCode ()I

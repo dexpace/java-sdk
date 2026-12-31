@@ -264,15 +264,19 @@ class CollectionAccessorsTest {
                 assertUnmodifiableMap(MediaType.APPLICATION_JSON.parameters, "evil", "1")
             },
             "org/dexpace/sdk/core/http/common/QueryParams.entries()" to {
-                val multi = QueryParams.builder().add("a", "1").add("a", "2").add("b", "3").build()
-                assertUnmodifiableEntrySet(multi.entries(), "evil", listOf("1")) { values ->
-                    assertUnmodifiableList(values, "injected")
+                val multi = QueryParams.builder().add("a", "1").add("b", "2").add("a", "3").build()
+                assertUnmodifiableList(multi.entries(), dummyEntry("evil", "1"))
+                for (entry in multi.entries()) {
+                    assertFailsWith<UnsupportedOperationException>("entry.setValue should fail on $entry") {
+                        CollectionMutationProbe.setEntryValue(entry, "injected")
+                    }
                 }
                 val single = QueryParams.builder().add("a", "1").build()
-                assertUnmodifiableEntrySet(single.entries(), "evil", listOf("1")) { values ->
-                    assertUnmodifiableList(values, "injected")
+                assertUnmodifiableList(single.entries(), dummyEntry("evil", "1"))
+                assertFailsWith<UnsupportedOperationException>("entry.setValue should fail on single entry") {
+                    CollectionMutationProbe.setEntryValue(single.entries().first(), "injected")
                 }
-                assertUnmodifiableSet(QueryParams.EMPTY.entries(), dummyEntry("evil", listOf("1")))
+                assertUnmodifiableList(QueryParams.EMPTY.entries(), dummyEntry("evil", "1"))
             },
             "org/dexpace/sdk/core/http/common/QueryParams.names()" to {
                 val multi = QueryParams.builder().add("a", "1").add("b", "2").build()
