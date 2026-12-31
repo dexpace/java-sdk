@@ -169,4 +169,45 @@ final class AuthJavaInteropTest {
                         IllegalStateException.class, () -> pipeline.send(request));
         assertTrue(thrown.getMessage().contains("null"));
     }
+
+    @Test
+    void digestAuthenticatorWorksFromJava() {
+        HttpDigestAuthenticator digest = new HttpDigestAuthenticator("digest", "alice", "secret");
+        FakeHttpTransport transport =
+                new FakeHttpTransport()
+                        .respond(
+                                (r, c) -> {
+                                    if (r.getHeaders().get(HttpHeaderName.AUTHORIZATION) == null) {
+                                        return Response.builder()
+                                                .request(r)
+                                                .status(Status.UNAUTHORIZED)
+                                                .protocol(Protocol.HTTP_1_1)
+                                                .addHeader(
+                                                        "WWW-Authenticate",
+                                                        "Digest realm=\"api\", nonce=\"n1\", qop=\"auth\", algorithm=SHA-256")
+                                                .build();
+                                    }
+                                    return Response.builder()
+                                            .request(r)
+                                            .status(Status.OK)
+                                            .protocol(Protocol.HTTP_1_1)
+                                            .build();
+                                });
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .install(
+                                Auth.builder()
+                                        .addAuthenticator(digest)
+                                        .defaultSecurity(SecurityRequirement.of("digest"))
+                                        .build())
+                        .build();
+
+        Request request = Request.builder().get().url("https://api.example/items").build();
+        try (Response resp = pipeline.send(request)) {
+            assertEquals(200, resp.getStatus().getCode());
+        }
+        String authHeader =
+                transport.getRequests().get(1).getHeaders().get(HttpHeaderName.AUTHORIZATION);
+        assertTrue(authHeader != null && authHeader.startsWith("Digest "));
+    }
 }

@@ -124,6 +124,7 @@ class PaginatorSecurityTest {
             "ApiKey.query" to ApiKeyAuthenticator.query("k", "api_key", "API_QUERY_SECRET"),
             "ApiKey.cookie" to ApiKeyAuthenticator.cookie("k", "api_cookie", "API_COOKIE_SECRET"),
             "HttpBasic" to HttpBasicAuthenticator("k", "alice", "BASIC_SECRET"),
+            "HttpDigest" to org.dexpace.sdk.core.auth.HttpDigestAuthenticator("k", "alice", "DIGEST_SECRET"),
             "HttpBearer" to
                 HttpBearerAuthenticator(
                     "k",
@@ -150,7 +151,7 @@ class PaginatorSecurityTest {
                 val urlA = serverA.url("/p1").toString()
                 val urlB = serverB.url("/p2?keep=1&API_KEY=PLANTED_Q").toString()
                 val urlA3 = serverA.url("/p3").toString()
-                enqueueCrossOriginWalk(serverA, serverB, urlB, urlA3)
+                enqueueCrossOriginWalk(label, serverA, serverB, urlB, urlA3)
 
                 val stripped = mutableListOf<SecretStripped>()
                 val auth =
@@ -182,11 +183,23 @@ class PaginatorSecurityTest {
     }
 
     private fun enqueueCrossOriginWalk(
+        label: String,
         serverA: MockWebServer,
         serverB: MockWebServer,
         urlB: String,
         urlA3: String,
     ) {
+        if (label == "HttpDigest") {
+            serverA.enqueue(
+                MockResponse.Builder()
+                    .code(401)
+                    .addHeader(
+                        "WWW-Authenticate",
+                        """Digest realm="api", nonce="page-n1", qop="auth", algorithm=SHA-256""",
+                    )
+                    .build(),
+            )
+        }
         serverA.enqueue(
             MockResponse.Builder()
                 .code(200)
@@ -210,6 +223,10 @@ class PaginatorSecurityTest {
         serverB: MockWebServer,
         stripped: List<SecretStripped>,
     ) {
+        if (label == "HttpDigest") {
+            val probe = checkNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
+            assertNull(probe.headers["Authorization"], "Initial Digest probe must carry no Authorization")
+        }
         val reqA1 = checkNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
         val reqB = checkNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
         val reqA3 = checkNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
@@ -239,6 +256,7 @@ class PaginatorSecurityTest {
             "ApiKey.query" -> req.target.contains("api_key=API_QUERY_SECRET")
             "ApiKey.cookie" -> req.headers["Cookie"]?.contains("API_COOKIE_SECRET") == true
             "HttpBasic" -> req.headers["Authorization"]?.startsWith("Basic ") == true
+            "HttpDigest" -> req.headers["Authorization"]?.startsWith("Digest ") == true
             "HttpBearer" -> req.headers["Authorization"] == "Bearer BEARER_SECRET"
             else -> error("Unknown authenticator label: $label")
         }

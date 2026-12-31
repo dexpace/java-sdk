@@ -48,21 +48,6 @@ public abstract interface class org/dexpace/sdk/core/auth/Authenticator {
 	public fun onChallengeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
 }
 
-public final class org/dexpace/sdk/core/auth/AuthorizationHeader {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getName ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/auth/BasicChallengeHandler : org/dexpace/sdk/core/auth/ChallengeHandler {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-}
-
 public final class org/dexpace/sdk/core/auth/BearerToken {
 	public fun <init> (Ljava/lang/String;Ljava/time/Instant;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -73,50 +58,6 @@ public final class org/dexpace/sdk/core/auth/BearerToken {
 	public final fun isExpiredAt (Ljava/time/Instant;Ljava/time/Duration;)Z
 	public static synthetic fun isExpiredAt$default (Lorg/dexpace/sdk/core/auth/BearerToken;Ljava/time/Instant;Ljava/time/Duration;ILjava/lang/Object;)Z
 	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class org/dexpace/sdk/core/auth/ChallengeHandler {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/ChallengeHandler$Companion;
-	public abstract fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public abstract fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static synthetic fun handleChallenges$default (Lorg/dexpace/sdk/core/auth/ChallengeHandler;Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;ZILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static fun of ([Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/auth/ChallengeHandler;
-}
-
-public final class org/dexpace/sdk/core/auth/ChallengeHandler$Companion {
-	public final fun of ([Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/auth/ChallengeHandler;
-}
-
-public final class org/dexpace/sdk/core/auth/DigestAlgorithm : java/lang/Enum {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/DigestAlgorithm$Companion;
-	public static final field MD5 Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field MD5_SESS Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field SHA_256 Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field SHA_256_SESS Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getJcaAlgorithm ()Ljava/lang/String;
-	public final fun getWireName ()Ljava/lang/String;
-	public final fun isSessionVariant ()Z
-	public static final fun parse (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static fun values ()[Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-}
-
-public final class org/dexpace/sdk/core/auth/DigestAlgorithm$Companion {
-	public final fun parse (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-}
-
-public final class org/dexpace/sdk/core/auth/DigestChallengeHandler : org/dexpace/sdk/core/auth/ChallengeHandler {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/DigestChallengeHandler$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-}
-
-public final class org/dexpace/sdk/core/auth/DigestChallengeHandler$Companion {
 }
 
 public final class org/dexpace/sdk/core/auth/HttpBasicAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
@@ -135,6 +76,15 @@ public final class org/dexpace/sdk/core/auth/HttpBearerAuthenticator : org/dexpa
 	public fun getScheme ()Ljava/lang/String;
 	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
 	public fun onChallengeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/HttpDigestAuthenticator : org/dexpace/sdk/core/auth/Authenticator, org/dexpace/sdk/core/auth/CredentialOutcome {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun getScheme ()Ljava/lang/String;
+	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public synthetic fun onOutcome (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Z)V
 	public fun toString ()Ljava/lang/String;
 }
 

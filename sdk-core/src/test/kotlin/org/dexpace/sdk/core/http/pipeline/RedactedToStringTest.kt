@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
 import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.auth.TokenRequest
@@ -70,11 +71,7 @@ class RedactedToStringTest {
             setOf(
                 "org.dexpace.sdk.core.auth.AuthChallengeParser",
                 "org.dexpace.sdk.core.auth.AuthChallenge",
-                "org.dexpace.sdk.core.auth.AuthorizationHeader",
-                "org.dexpace.sdk.core.auth.BasicChallengeHandler",
                 "org.dexpace.sdk.core.auth.BearerToken",
-                "org.dexpace.sdk.core.auth.CompositeChallengeHandler",
-                "org.dexpace.sdk.core.auth.DigestChallengeHandler",
                 "org.dexpace.sdk.core.client.ProxyOptions",
             )
 
@@ -87,6 +84,7 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.auth.ApiKeyAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpBasicAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpBearerAuthenticator",
+                "org.dexpace.sdk.core.auth.HttpDigestAuthenticator",
                 "org.dexpace.sdk.core.auth.SecurityRequirement",
                 "org.dexpace.sdk.core.auth.TokenRequest",
                 "org.dexpace.sdk.core.client.Call",
@@ -346,6 +344,7 @@ class RedactedToStringTest {
         val apiKeyQuery = ApiKeyAuthenticator.query("apiKeyQuery", "api_key", PLANTED_QUERY)
         val apiKeyCookie = ApiKeyAuthenticator.cookie("apiKeyCookie", "sid", PLANTED_COOKIE)
         val basicAuth = HttpBasicAuthenticator("basic", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val digestAuth = HttpDigestAuthenticator("digest", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
         val bearerAuth =
             HttpBearerAuthenticator(
                 "bearer",
@@ -358,6 +357,7 @@ class RedactedToStringTest {
                 .addAuthenticator(apiKeyQuery)
                 .addAuthenticator(apiKeyCookie)
                 .addAuthenticator(basicAuth)
+                .addAuthenticator(digestAuth)
                 .addAuthenticator(bearerAuth)
                 .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
         val authPlugin = authBuilder.build()
@@ -388,6 +388,7 @@ class RedactedToStringTest {
             "ApiKeyAuthenticator.query" to apiKeyQuery.toString(),
             "ApiKeyAuthenticator.cookie" to apiKeyCookie.toString(),
             "HttpBasicAuthenticator" to basicAuth.toString(),
+            "HttpDigestAuthenticator" to digestAuth.toString(),
             "HttpBearerAuthenticator" to bearerAuth.toString(),
             "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),
