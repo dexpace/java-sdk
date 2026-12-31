@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -73,7 +74,7 @@ public class Redirect private constructor(
     override val id: String = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureRedirectSlot(RedirectStage(this, logger))
+        builder.configureSlot(SlotKind.REDIRECT, RedirectStage(this, logger))
     }
 
     /** Returns a new [Builder] initialized with this instance's configuration. */

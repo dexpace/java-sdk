@@ -24,8 +24,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.HeaderRedactor
-import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.SdkInfo
 import java.io.IOException
@@ -246,14 +244,6 @@ public class HttpPipeline private constructor(
         private var executor: Executor? = null
         private var scheduler: ScheduledExecutorService? = null
         private var clock: Clock = Clock.SYSTEM
-        private var redirectSlot: SlotStage? = null
-        private var retrySlot: SlotStage? = null
-        private var authSlot: SlotStage? = null
-        private var tracingSlot: SlotStage? = null
-        private var loggingSlot: SlotStage? = null
-        private var callSpanLifecycle: CallSpanLifecycle? = null
-        private var allowedHeaderNames: Set<String> = HeaderRedactor.defaultAllowedHeaderLowerNames
-        private var allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
         private constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
@@ -268,14 +258,6 @@ public class HttpPipeline private constructor(
             executor = snapshot.executor
             scheduler = snapshot.scheduler
             clock = snapshot.clock
-            redirectSlot = snapshot.redirectSlot
-            retrySlot = snapshot.retrySlot
-            authSlot = snapshot.authSlot
-            tracingSlot = snapshot.tracingSlot
-            loggingSlot = snapshot.loggingSlot
-            callSpanLifecycle = snapshot.callSpanLifecycle
-            allowedHeaderNames = snapshot.allowedHeaderNames
-            allowedQueryParameterNames = snapshot.allowedQueryParameterNames
         }
 
         /**
@@ -503,63 +485,26 @@ public class HttpPipeline private constructor(
         // ---- Internal slot configuration methods (SD-36) --------------------------------------
 
         @JvmSynthetic
-        internal fun configureRedirectSlot(stage: SlotStage?): Builder =
+        internal fun configureSlot(
+            kind: SlotKind,
+            stage: SlotStage?,
+        ): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureRedirectSlot") { it.redirectSlot = stage }
-                } else {
-                    redirectSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureRetrySlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureRetrySlot") { it.retrySlot = stage }
-                } else {
-                    retrySlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureAuthSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureAuthSlot") { it.authSlot = stage }
-                } else {
-                    authSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureTracingSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureTracingSlot") { it.tracingSlot = stage }
-                } else {
-                    tracingSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureLoggingSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureLoggingSlot") { it.loggingSlot = stage }
-                } else {
-                    loggingSlot = stage
-                }
+                checkNotNull(installScope) { "A slot is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureSlot") {
+                        if (stage == null) {
+                            it.slots.remove(kind)
+                        } else {
+                            it.slots[kind] = stage
+                        }
+                    }
             }
 
         @JvmSynthetic
         internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureCallSpan") { it.callSpanLifecycle = lifecycle }
-                } else {
-                    callSpanLifecycle = lifecycle
-                }
+                checkNotNull(installScope) { "A call span is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureCallSpan") { it.callSpanLifecycle = lifecycle }
             }
 
         @JvmSynthetic
@@ -568,15 +513,11 @@ public class HttpPipeline private constructor(
             allowedQueryParamLowerNames: Set<String>,
         ): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureEventRedaction") {
+                checkNotNull(installScope) { "Event redaction is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureEventRedaction") {
                         it.allowedHeaderNames = allowedHeaderLowerNames
                         it.allowedQueryParameterNames = allowedQueryParamLowerNames
                     }
-                } else {
-                    allowedHeaderNames = allowedHeaderLowerNames
-                    allowedQueryParameterNames = allowedQueryParamLowerNames
-                }
             }
 
         /**
@@ -613,16 +554,8 @@ public class HttpPipeline private constructor(
                     executor = executor,
                     scheduler = scheduler,
                     clock = clock,
-                    redirectSlot = redirectSlot,
-                    retrySlot = retrySlot,
-                    authSlot = authSlot,
-                    tracingSlot = tracingSlot,
-                    loggingSlot = loggingSlot,
-                    callSpanLifecycle = callSpanLifecycle,
                     propagators = ArrayList(propagators),
                     eventSinks = ArrayList(eventSinks),
-                    allowedHeaderNames = allowedHeaderNames,
-                    allowedQueryParameterNames = allowedQueryParameterNames,
                     trustedOrigins = ArrayList(trustedOrigins),
                     secretHeaders = ArrayList(secretHeaders),
                     secretQueryParameters = ArrayList(secretQueryParameters),

@@ -8,7 +8,9 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.withSlot
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
@@ -293,7 +295,7 @@ class WaitsTest {
                 )
                     .executor(engine)
                     .scheduler(sched)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -386,7 +388,7 @@ class WaitsTest {
                     )
                         .executor(pool)
                         .clock(clock)
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                 if (scheduled) {
                     builder.scheduler(sched)
                 }
@@ -675,7 +677,7 @@ class WaitsTest {
                         },
                     )
                         .executor(pool)
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                         .build()
                 val options =
                     RequestOptions.builder().timeout(
@@ -794,7 +796,7 @@ class WaitsTest {
                             org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
                         },
                     )
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                         .build()
                 val options =
                     RequestOptions.builder().timeout(
@@ -858,7 +860,7 @@ class WaitsTest {
             val pipeline =
                 org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
                     .executor(pool)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -1166,7 +1168,7 @@ class WaitsTest {
                 org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
                     .clock(clock2)
                     .executor(pool)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -1365,7 +1367,7 @@ class WaitsTest {
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(leaf)
                 .clock(fakeClock { nearMax })
                 .executor(direct)
-                .configureAuthSlot(slot)
+                .withSlot(SlotKind.AUTH, slot)
                 .build()
         val outer =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(inner.asTransport())
@@ -1445,7 +1447,7 @@ class WaitsTest {
                 .clock(fakeClock { nearMax })
                 .executor(direct)
                 .scheduler(scheduler)
-                .configureAuthSlot(delaySlot)
+                .withSlot(SlotKind.AUTH, delaySlot)
                 .build()
         val outer =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(inner.asTransport())

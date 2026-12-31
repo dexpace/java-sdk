@@ -131,7 +131,7 @@ class CallStateInterleavingTest {
                     stage
                 },
             )
-                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
+                .withSlot(SlotKind.RETRY, countingResumeSlot { resumes.incrementAndGet() })
                 .build()
         Lincheck.runConcurrentTest(INVOCATIONS) {
             stage = CompletableFuture()
@@ -598,7 +598,7 @@ class CallStateInterleavingTest {
                     }
                 },
             )
-                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
+                .withSlot(SlotKind.RETRY, countingResumeSlot { resumes.incrementAndGet() })
                 .build()
         Lincheck.runConcurrentTest(INVOCATIONS) {
             completion = null
@@ -705,7 +705,7 @@ class CallStateInterleavingTest {
         val pipeline =
             barePipelineBuilder(asyncTransport { _, _ -> stage })
                 .executor(rejectSecond)
-                .configureRetrySlot(countingResumeSlot(resumes))
+                .withSlot(SlotKind.RETRY, countingResumeSlot(resumes))
                 .build()
         val future = pipeline.sendAsync(sampleReq)
         val body = CloseCountingResponseBody.ofText("rej")
@@ -727,7 +727,7 @@ class CallStateInterleavingTest {
             barePipelineBuilder(asyncTransport { _, _ -> stage })
                 .executor(DIRECT)
                 .scheduler(closedScheduler)
-                .configureRetrySlot(countingResumeSlot(resumes))
+                .withSlot(SlotKind.RETRY, countingResumeSlot(resumes))
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
         val future = pipeline.sendAsync(sampleReq, opts)
@@ -791,7 +791,7 @@ class CallStateInterleavingTest {
                 .clock(clock)
                 .executor(DIRECT)
                 .scheduler(scheduler)
-                .configureRetrySlot(twoAttemptSlot)
+                .withSlot(SlotKind.RETRY, twoAttemptSlot)
                 .build()
         val opts =
             RequestOptions.builder()

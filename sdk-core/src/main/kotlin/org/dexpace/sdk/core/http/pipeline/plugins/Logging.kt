@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.HeaderRedactor
@@ -75,7 +76,7 @@ public class Logging private constructor(
     internal fun effectiveLogger(): ClientLogger = configuredLogger ?: defaultLogger
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureLoggingSlot(LoggingStage(this))
+        builder.configureSlot(SlotKind.LOGGING, LoggingStage(this))
         builder.configureEventRedaction(allowedHeaderLowerNames, allowedQueryParameterLowerNames)
     }
 

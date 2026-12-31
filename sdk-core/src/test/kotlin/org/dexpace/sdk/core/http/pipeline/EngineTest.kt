@@ -692,7 +692,7 @@ class EngineTest {
                         }
                     val builder = HttpPipeline.builder(transport).executor(pool).clock(clock).scheduler(scheduler)
                     if (useDelay) {
-                        builder.remove(Retry.ID).configureRetrySlot(oneHourDelaySlot(barrier))
+                        builder.remove(Retry.ID).withSlot(SlotKind.RETRY, oneHourDelaySlot(barrier))
                     }
                     val pipeline = builder.build()
                     val future =
@@ -891,7 +891,7 @@ class EngineTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .executor(rejectSecond)
-                .configureRetrySlot(retryLikeSlot)
+                .withSlot(SlotKind.RETRY, retryLikeSlot)
                 .onFailure(Position.CALL) { err, _ ->
                     failureHookCount.incrementAndGet()
                     err
@@ -938,7 +938,7 @@ class EngineTest {
                 .remove(Retry.ID)
                 .executor(direct)
                 .scheduler(closedScheduler)
-                .configureRetrySlot(oneHourDelaySlot())
+                .withSlot(SlotKind.RETRY, oneHourDelaySlot())
                 .build()
         val delayEx =
             assertFailsWith<ExecutionException> {
@@ -1147,7 +1147,7 @@ class EngineTest {
             val deadlinePipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never1))
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never1))
                     .build()
             val start = System.nanoTime()
             val ex =
@@ -1167,7 +1167,7 @@ class EngineTest {
             val cancelPipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never2) { entered.countDown() })
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never2) { entered.countDown() })
                     .build()
             val future =
                 cancelPipeline.sendAsync(

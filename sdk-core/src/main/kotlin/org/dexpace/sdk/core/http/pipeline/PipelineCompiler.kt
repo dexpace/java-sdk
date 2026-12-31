@@ -14,9 +14,12 @@ import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.SdkInfo
 import org.dexpace.sdk.core.internal.UrlSyntax
+import java.util.EnumMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -92,18 +95,14 @@ internal class InstallScopeState(
  */
 @Suppress("LongParameterList")
 internal class PipelineBuildState(
-    var redirectSlot: SlotStage?,
-    var retrySlot: SlotStage?,
-    var authSlot: SlotStage?,
-    var tracingSlot: SlotStage?,
-    var loggingSlot: SlotStage?,
-    var callSpanLifecycle: CallSpanLifecycle?,
     val propagators: MutableList<ContextPropagator>,
     val eventSinks: MutableList<EventSink>,
-    var allowedHeaderNames: Set<String>,
-    var allowedQueryParameterNames: Set<String>,
     val secretHeaders: MutableList<HttpHeaderName>,
     val secretQueryParameters: MutableSet<String>,
+    val slots: EnumMap<SlotKind, SlotStage> = EnumMap(SlotKind::class.java),
+    var callSpanLifecycle: CallSpanLifecycle? = null,
+    var allowedHeaderNames: Set<String> = HeaderRedactor.defaultAllowedHeaderLowerNames,
+    var allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
 )
 
 /** Concrete handler registration produced during [HttpPipeline.Builder.build]. */
@@ -149,16 +148,8 @@ internal object PipelineCompiler {
         val collectedHandlers = ArrayList<RegisteredHandler>()
         val buildSlots =
             PipelineBuildState(
-                redirectSlot = snapshot.redirectSlot,
-                retrySlot = snapshot.retrySlot,
-                authSlot = snapshot.authSlot,
-                tracingSlot = snapshot.tracingSlot,
-                loggingSlot = snapshot.loggingSlot,
-                callSpanLifecycle = snapshot.callSpanLifecycle,
                 propagators = ArrayList(snapshot.propagators),
                 eventSinks = ArrayList(snapshot.eventSinks),
-                allowedHeaderNames = snapshot.allowedHeaderNames,
-                allowedQueryParameterNames = snapshot.allowedQueryParameterNames,
                 secretHeaders = ArrayList(snapshot.secretHeaders),
                 secretQueryParameters = LinkedHashSet(snapshot.secretQueryParameters),
             )
@@ -258,14 +249,8 @@ internal object PipelineCompiler {
         transportNonBlocking: Boolean,
     ): Boolean {
         val hasHandlers = callResolved.stage != null || attemptResolved.stage != null
-        val hasSlots =
-            buildSlots.redirectSlot != null ||
-                buildSlots.retrySlot != null ||
-                buildSlots.authSlot != null ||
-                buildSlots.tracingSlot != null ||
-                buildSlots.loggingSlot != null
         return !hasHandlers &&
-            !hasSlots &&
+            buildSlots.slots.isEmpty() &&
             buildSlots.callSpanLifecycle == null &&
             !transportNonBlocking &&
             compiledTrustedOrigins.isEmpty() &&
@@ -544,15 +529,15 @@ internal object PipelineCompiler {
             if (callStage != null) {
                 add(callStage)
             }
-            slots.redirectSlot?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
-            add(Stage.SlotDescriptor(SlotKind.RETRY, slots.retrySlot ?: AttemptDeadlineStage))
+            slots.slots[SlotKind.REDIRECT]?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
+            add(Stage.SlotDescriptor(SlotKind.RETRY, slots.slots[SlotKind.RETRY] ?: AttemptDeadlineStage))
             if (attemptStage != null) {
                 add(attemptStage)
             }
-            slots.authSlot?.let { add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
+            slots.slots[SlotKind.AUTH]?.let { add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
             add(Stage.OutboundSecretFilterStage)
-            slots.tracingSlot?.let { add(Stage.SlotDescriptor(SlotKind.TRACING, it)) }
-            slots.loggingSlot?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
+            slots.slots[SlotKind.TRACING]?.let { add(Stage.SlotDescriptor(SlotKind.TRACING, it)) }
+            slots.slots[SlotKind.LOGGING]?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
             add(Stage.TransportStage)
         }.toTypedArray()
 
@@ -647,13 +632,7 @@ internal object PipelineCompiler {
         unmatched: List<String>,
     ) {
         val activeSlots =
-            listOfNotNull(
-                slots.redirectSlot?.let { "Redirect: ${it.description}" },
-                slots.retrySlot?.let { "Retry: ${it.description}" },
-                slots.authSlot?.let { "Auth: ${it.description}" },
-                slots.tracingSlot?.let { "Tracing: ${it.description}" },
-                slots.loggingSlot?.let { "Logging: ${it.description}" },
-            )
+            slots.slots.entries.map { (kind, stage) -> "${kind.displayName}: ${stage.description}" }
         append("  slots: ").appendLine(if (activeSlots.isEmpty()) "none" else activeSlots.joinToString(", "))
         if (unmatched.isNotEmpty()) {
             appendLine("  unmatched constraints:")

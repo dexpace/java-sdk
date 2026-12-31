@@ -76,7 +76,7 @@ class DispatchTest {
                     .remove(Retry.ID)
                     .executor(vtExecutor!!)
                     .scheduler(scheduler)
-                    .configureRetrySlot(delaySlot(Duration.ofMillis(10)) { recorded.add(Thread.currentThread()) })
+                    .withSlot(SlotKind.RETRY, delaySlot(Duration.ofMillis(10)) { recorded.add(Thread.currentThread()) })
                     .onRequest(Position.CALL) { req, _ ->
                         recorded.add(Thread.currentThread())
                         req
@@ -147,7 +147,7 @@ class DispatchTest {
                     .remove(Retry.ID)
                     .executor(direct)
                     .scheduler(scheduler)
-                    .configureRetrySlot(delaySlot(Duration.ofMillis(5)) { sawInsideExecute.add(inExecute.get()) })
+                    .withSlot(SlotKind.RETRY, delaySlot(Duration.ofMillis(5)) { sawInsideExecute.add(inExecute.get()) })
                     .onRequest(Position.CALL) { req, _ ->
                         sawInsideExecute.add(inExecute.get())
                         req
@@ -264,7 +264,8 @@ class DispatchTest {
                     }
                 },
             )
-            .configureRetrySlot(
+            .withSlot(
+                SlotKind.RETRY,
                 delaySlot(Duration.ofMillis(10)) { recorded.add("delay:" + Thread.currentThread().name) },
             )
             .onRequest(Position.CALL) { req, _ ->

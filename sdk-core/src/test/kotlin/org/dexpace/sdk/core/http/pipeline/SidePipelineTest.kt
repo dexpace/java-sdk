@@ -158,7 +158,7 @@ class SidePipelineTest {
         val unboundSenderRef = AtomicReference<Sender>()
         val pipeline =
             HttpPipeline.builder(okTransport())
-                .configureAuthSlot(fakeAuthSlot)
+                .withSlot(SlotKind.AUTH, fakeAuthSlot)
                 .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     callHookCalls.incrementAndGet()
@@ -398,7 +398,7 @@ class SidePipelineTest {
         val transport1 = okTransport()
         val pipe1 =
             HttpPipeline.builder(transport1)
-                .configureAuthSlot(authSlot)
+                .withSlot(SlotKind.AUTH, authSlot)
                 .onResponse(Position.CALL) { resp, call ->
                     val copiedToEvil = resp.request.newBuilder().url(URL("https://login.example/hook")).build()
                     assertFailsWith<IllegalStateException> { call.sendSubrequest(copiedToEvil) }
@@ -477,7 +477,7 @@ class SidePipelineTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Redirect.ID)
-                .configureRedirectSlot(fakeRedirectSlot)
+                .withSlot(SlotKind.REDIRECT, fakeRedirectSlot)
                 .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     val sameOriginSecret =
@@ -592,7 +592,7 @@ class SidePipelineTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .clock(clock)
-                .configureRetrySlot(twoAttemptRetry)
+                .withSlot(SlotKind.RETRY, twoAttemptRetry)
                 .onRequest(Position.ATTEMPT) { req, call ->
                     attempts.incrementAndGet()
                     try {
@@ -815,7 +815,8 @@ class SidePipelineTest {
                         .operationName("default-op")
                         .build(),
                 )
-                .configureRetrySlot(
+                .withSlot(
+                    SlotKind.RETRY,
                     object : SlotStage {
                         override val description: String = "observe-defaults"
 

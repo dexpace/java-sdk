@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.instrumentation.Tracer
 
 /**
@@ -45,7 +46,7 @@ public class Tracing private constructor(
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureTracingSlot(TracingStage(tracer))
+        builder.configureSlot(SlotKind.TRACING, TracingStage(tracer))
         builder.configureCallSpan(TracingCallSpanLifecycle(tracer))
     }
 

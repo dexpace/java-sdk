@@ -318,7 +318,7 @@ class SegmentFailureTest {
             val pipeline =
                 HttpPipeline.builder(respondingTransport())
                     .apply { if (isPending) install(TestExecutors.authAwaiting { CompletableFuture() }) }
-                    .configureCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
                     .build()
             val wire =
                 org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(
@@ -424,7 +424,7 @@ class SegmentFailureTest {
             val boom = IllegalStateException("scope")
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) })
-                    .configureCallSpan(spanLifecycle(onScopeClose = { throw boom }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { throw boom }))
                     .build()
             assertSame(boom, assertFailsWith<IllegalStateException>(driver) { send(pipeline, sampleReq) })
             assertEquals(1, held.closeCount, driver)
@@ -443,7 +443,7 @@ class SegmentFailureTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(TestExecutors.authAwaiting { stage })
-                    .configureCallSpan(
+                    .withCallSpan(
                         spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == failingClose) throw boom }),
                     ).build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
@@ -466,7 +466,7 @@ class SegmentFailureTest {
                 HttpPipeline.builder(FakeHttpTransport().respond { _, _ -> throw refused })
                     .install(TestExecutors.authAwaiting { stage })
                     .defaults(RequestOptions.builder().maxRetries(0).build())
-                    .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 2) throw boom }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 2) throw boom }))
                     .build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
             awaitDependent(stage)
@@ -545,7 +545,7 @@ class SegmentFailureTest {
         return HttpPipeline.builder(transport)
             .install(TestExecutors.authAwaiting { stage })
             .defaults(RequestOptions.builder().maxRetries(0).build())
-            .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
+            .withCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
             .intercept(Position.CALL) { _, chain -> interceptor(chain) }
             .executor(pool)
             .build()
@@ -565,7 +565,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .install(TestExecutors.authAwaiting { CompletableFuture() })
-                .configureCallSpan(
+                .withCallSpan(
                     spanLifecycle(onScopeClose = { throw if (closes.incrementAndGet() == 1) first else fatal }),
                 ).build()
         val sent = pool.submit<Response> { pipeline.send(sampleReq) }
@@ -632,7 +632,7 @@ class SegmentFailureTest {
             val finished = CopyOnWriteArrayList<Any>()
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) })
-                    .configureCallSpan(spanLifecycle(endFailure = boom, ends = ends))
+                    .withCallSpan(spanLifecycle(endFailure = boom, ends = ends))
                     .addEventSink(finishedSink(finished))
                     .build()
             assertSame(boom, assertFailsWith<IllegalStateException>(driver) { send(pipeline, sampleReq) })
