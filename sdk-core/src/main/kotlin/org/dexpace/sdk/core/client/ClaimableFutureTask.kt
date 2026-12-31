@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
+import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUndeliveredResult
@@ -35,7 +36,7 @@ import java.util.concurrent.locks.ReentrantLock
  *   saturated or single-threaded executors (SD-26, SD-51).
  */
 internal open class ClaimableFutureTask<T>(
-    private val task: Callable<T>,
+    protected val task: Callable<T>,
     private val onFinish: ((ClaimableFutureTask<T>) -> Unit)? = null,
     private val claimable: Boolean = false,
     private val forCaller: Boolean = false,
@@ -46,14 +47,14 @@ internal open class ClaimableFutureTask<T>(
     private var deliveredInterrupt: Boolean = false
 
     override fun run() {
-        executeIfClaimed()
+        executeIfClaimed(inlineClaim = false)
     }
 
     /**
      * Attempts to claim this task if it has not yet started or been cancelled, running it inline
      * on the calling thread if claimed. Returns `true` if this call ran the task.
      */
-    internal fun claimAndRunInline(): Boolean = executeIfClaimed()
+    internal fun claimAndRunInline(): Boolean = executeIfClaimed(inlineClaim = true)
 
     override fun get(): T {
         if (claimable && !isDone) {
@@ -79,7 +80,9 @@ internal open class ClaimableFutureTask<T>(
         return super.join()
     }
 
-    private fun executeIfClaimed(): Boolean {
+    protected open fun invokeTask(inlineClaim: Boolean): T = task.call()
+
+    private fun executeIfClaimed(inlineClaim: Boolean): Boolean {
         val current = Thread.currentThread()
         lock.withLockYielding {
             if (state != STATE_NEW || isDone) {
@@ -92,7 +95,7 @@ internal open class ClaimableFutureTask<T>(
         var result: T? = null
         var failure: Throwable? = null
         try {
-            result = task.call()
+            result = invokeTask(inlineClaim)
         } catch (t: Throwable) {
             failure = t
         } finally {
@@ -197,13 +200,41 @@ internal open class ClaimableFutureTask<T>(
 /**
  * Claimable [ClaimableFutureTask] created by [Call.fork] that also acts as its own [RegisteredFork] handle
  * so no extra wrapper object is allocated per fork (SD-51, SD-27).
+ *
+ * Carries the attempt deadline snapshotted when the fork was created; when claimed inline by a waiting
+ * thread, runs under the earlier of that snapshot and the waiting thread's active attempt deadline
+ * (computed only after winning the claim so an executor thread winning the race never inherits the
+ * waiter's deadline).
  */
 internal class ForkTask<T>(
+    private val call: Call,
     override val owner: Any,
+    private val capturedAttemptDeadlineNanos: Long,
+    private val forkContext: CapturedContext,
     task: Callable<T>,
     onFinish: (ClaimableFutureTask<T>) -> Unit,
 ) : ClaimableFutureTask<T>(task = task, onFinish = onFinish, claimable = true), RegisteredFork {
+    override fun invokeTask(inlineClaim: Boolean): T {
+        val effectiveDeadline =
+            if (inlineClaim) {
+                minDeadlineNanos(capturedAttemptDeadlineNanos, call.activeAttemptDeadlineNanos())
+            } else {
+                capturedAttemptDeadlineNanos
+            }
+        return executeForkBody(call, owner, effectiveDeadline, forkContext, task)
+    }
+
     override fun cancelFork() {
         cancel(true)
     }
 }
+
+private fun minDeadlineNanos(
+    a: Long,
+    b: Long,
+): Long =
+    when {
+        a == Call.NO_DEADLINE -> b
+        b == Call.NO_DEADLINE -> a
+        else -> minOf(a, b)
+    }

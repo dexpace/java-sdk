@@ -2293,7 +2293,7 @@ class EngineTest {
                 .build()
 
         val sent = runCatching { pipeline.sendAsync(sampleReq) }
-        val dispatched = runCatching { scheduler.runAll() }
+        val (dispatched, reported) = runCapturingUncaught { scheduler.runAll() }
         // Answer each attempt in flight with a retryable status: a call the executor's
         // failure did not stop would back off and send another attempt.
         var answered = 0
@@ -2309,10 +2309,11 @@ class EngineTest {
                 assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
             assertSame(thrown, failure.cause, row)
         }
+        assertNull(dispatched.exceptionOrNull(), row)
         if (!onFirstTask && kind == "vm") {
-            assertSame(thrown, dispatched.exceptionOrNull(), row)
+            assertSame(thrown, reported, row)
         } else {
-            assertNull(dispatched.exceptionOrNull(), row)
+            assertNull(reported, row)
         }
         val attemptsBefore = if (onFirstTask) 0 else 1
         assertEquals(attemptsBefore + (if (ranTask) 1 else 0), attempts.get(), "$row: no attempt may follow")
@@ -2320,6 +2321,20 @@ class EngineTest {
         val started = !onFirstTask || ranTask
         assertEquals(if (started) 1 else 0, probe.finishedCount.get(), "$row: CallFinished once if started")
         assertEquals(0, scheduler.pendingCount, row)
+    }
+
+    private fun runCapturingUncaught(block: () -> Unit): Pair<Result<Unit>, Throwable?> {
+        val thread = Thread.currentThread()
+        val previousHandler = thread.uncaughtExceptionHandler
+        val reported = AtomicReference<Throwable?>()
+        thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reported.set(e) }
+        val result =
+            try {
+                runCatching(block)
+            } finally {
+                thread.uncaughtExceptionHandler = previousHandler
+            }
+        return result to reported.get()
     }
 
     @Test
