@@ -341,10 +341,11 @@ public abstract class SerdeContract {
             }
         assertSame(startBoom, thrownStart)
 
-        // Encode a two-element list, slice it mid-list, and throw an IOException on the remainder.
+        // Encode a two-element list and slice inside the second element so codecs that wrap mid-element
+        // I/O errors (e.g. Jackson's JsonMappingException.wrapWithPath) are caught unless unwrapped.
         val listType = TypeRef.listOf(TypeRef.of(SampleItem::class.java))
         val validBytes = s.encodeToBytes(listOf(SampleItem("first", 1), SampleItem("second", 2)), listType)
-        val cut = validBytes.size / 2
+        val cut = (validBytes.size * 3) / 4
         val midBoom = IOException("connection reset inside list")
         val midStream =
             object : InputStream() {
