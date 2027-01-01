@@ -1876,6 +1876,7 @@ public final class org/dexpace/sdk/core/http/response/Status$Companion {
 }
 
 public final class org/dexpace/sdk/core/http/sse/EventStream : java/lang/AutoCloseable, java/lang/Iterable, kotlin/jvm/internal/markers/KMappedMarker {
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/sse/ServerSentEventReader;Lorg/dexpace/sdk/core/http/sse/SseMapper;Lorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun getHeaders ()Lorg/dexpace/sdk/core/http/common/Headers;
 	public final fun getLastEventId ()Ljava/lang/String;

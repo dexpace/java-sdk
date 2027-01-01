@@ -92,18 +92,12 @@ import java.util.stream.StreamSupport
  * @property headers Immutable headers of the originating response.
  * @property request Request that produced the originating response.
  */
-public class EventStream<T> internal constructor(
+public class EventStream<T> private constructor(
     private val response: Response,
     private val reader: ServerSentEventReader?,
     private val mapper: SseMapper<T>?,
     private val logger: ClientLogger,
 ) : AutoCloseable, Iterable<T> {
-    internal constructor(
-        response: Response,
-        reader: ServerSentEventReader?,
-        mapper: SseMapper<T>?,
-    ) : this(response, reader, mapper, SHARED_LOGGER)
-
     public val status: Status = response.status
     public val headers: Headers = response.headers
     public val request: Request = response.request
@@ -401,7 +395,7 @@ public class EventStream<T> internal constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Shared logger across all streams (avoids per-stream logger allocation, #423). */
         private val SHARED_LOGGER: ClientLogger = ClientLogger(EventStream::class.java)
 
@@ -416,6 +410,14 @@ public class EventStream<T> internal constructor(
         private const val ITER_UNKNOWN: Int = 0
         private const val ITER_READY: Int = 1
         private const val ITER_DONE: Int = 2
+
+        @JvmSynthetic
+        internal fun <T> create(
+            response: Response,
+            reader: ServerSentEventReader?,
+            mapper: SseMapper<T>?,
+            logger: ClientLogger = SHARED_LOGGER,
+        ): EventStream<T> = EventStream(response, reader, mapper, logger)
 
         private fun initialLastEventId(request: Request): String? =
             request.headers.get(LAST_EVENT_ID_HEADER)?.takeIf { it.isNotEmpty() }

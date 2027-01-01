@@ -12,10 +12,10 @@ package org.dexpace.sdk.core.http.sse
 import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
-import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.serde.DeserializationException
 import java.io.IOException
@@ -91,7 +91,7 @@ private fun <T> openEventStream(
     }
     validateEventStreamContentType(response)
     if (response.status.code == Status.NO_CONTENT.code || response.body === ResponseBody.EMPTY) {
-        return EventStream(response, reader = null, mapper = mapper)
+        return EventStream.create(response, reader = null, mapper = mapper)
     }
     val source =
         try {
@@ -100,17 +100,12 @@ private fun <T> openEventStream(
             val closed = closeSuppressing(response, t)
             throw if (closed is IOException) closed.toSdkException(call = null) else closed
         }
-    return EventStream(response, ServerSentEventReader(source, incomplete), mapper)
+    return EventStream.create(response, ServerSentEventReader(source, incomplete), mapper)
 }
 
 private fun validateEventStreamContentType(response: Response) {
     val rawContentType = response.headers.get(HttpHeaderName.CONTENT_TYPE) ?: return
-    val mediaType =
-        try {
-            MediaType.parse(rawContentType)
-        } catch (_: IllegalArgumentException) {
-            null
-        }
+    val mediaType = ResponseAssembly.parseContentType(rawContentType)
     if (mediaType != null && mediaType.type == "text" && mediaType.subtype == "event-stream") {
         return
     }

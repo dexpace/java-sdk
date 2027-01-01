@@ -628,13 +628,33 @@ class EventStreamTest {
         assertEquals("1", mappedStream.lastEventId)
         assertEquals(Duration.ofMillis(100), mappedStream.retryDelay)
 
-        // Even when a cut-off event is skipped by the mapper or is a bare id/retry, it must not move resume state.
+        // Cut-off bare id/retry, Skip, and Done events must never move resume state.
         val bareCutOff = "id: 1\nretry: 100\ndata: full\n\nid: 99\nretry: 9999"
         val (bareResp, _) = sseResponse(bareCutOff)
         val bareStream = bareResp.events(IncompleteEvent.DISPATCH) { SseMapper.Result.Value(it.joinedData) }
         assertEquals(listOf("full"), bareStream.toList())
         assertEquals("1", bareStream.lastEventId)
         assertEquals(Duration.ofMillis(100), bareStream.retryDelay)
+
+        val skipCutOff = "id: 1\nretry: 100\ndata: full\n\nid: 2\nretry: 200\ndata: skip"
+        val (skipResp, _) = sseResponse(skipCutOff)
+        val skipStream =
+            skipResp.events(IncompleteEvent.DISPATCH) { event ->
+                if (event.joinedData == "skip") SseMapper.Result.Skip else SseMapper.Result.Value(event.joinedData)
+            }
+        assertEquals(listOf("full"), skipStream.toList())
+        assertEquals("1", skipStream.lastEventId)
+        assertEquals(Duration.ofMillis(100), skipStream.retryDelay)
+
+        val doneCutOff = "id: 1\nretry: 100\ndata: full\n\nid: 2\nretry: 200\ndata: [DONE]"
+        val (doneResp, _) = sseResponse(doneCutOff)
+        val doneStream =
+            doneResp.events(IncompleteEvent.DISPATCH) { event ->
+                if (event.joinedData == "[DONE]") SseMapper.Result.Done else SseMapper.Result.Value(event.joinedData)
+            }
+        assertEquals(listOf("full"), doneStream.toList())
+        assertEquals("1", doneStream.lastEventId)
+        assertEquals(Duration.ofMillis(100), doneStream.retryDelay)
     }
 
     @Test
@@ -672,6 +692,63 @@ class EventStreamTest {
         val clearStream = clearResp.events()
         assertEquals(listOf("reset"), clearStream.toList().map { it.joinedData })
         assertNull(clearStream.lastEventId)
+
+        // An empty Last-Event-ID header on the request initializes lastEventId to null.
+        val (emptyHdrResp, _) = sseResponse("data: hi\n\n", request = baseRequest(lastEventId = ""))
+        emptyHdrResp.events().use { emptyHdrStream ->
+            assertNull(emptyHdrStream.lastEventId)
+        }
+    }
+
+    @Test
+    fun `mapper throwing InterruptedIOException on an interrupted thread surfaces CallCancelledException`() {
+        val (resp, body) = sseResponse("data: boom\n\n")
+        val stream =
+            resp.events<String> {
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException("mapper interrupted")
+            }
+        try {
+            val thrown = assertFailsWith<CallCancelledException> { stream.iterator().next() }
+            assertTrue(thrown.cause is InterruptedIOException)
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must be preserved")
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(1, body.closeCount.get())
+    }
+
+    @Test
+    fun `body source IOException while opening events converts to TransportException and closes response`() {
+        val openIo = IOException("source open failed")
+        val body = CountingBody({ throw openIo })
+        val response =
+            Response.builder()
+                .request(baseRequest())
+                .protocol(Protocol.HTTP_1_1)
+                .status(Status.OK)
+                .setHeader("Content-Type", "text/event-stream")
+                .body(body)
+                .build()
+        val thrown = assertFailsWith<TransportException> { response.events() }
+        assertSame(openIo, thrown.cause)
+        assertEquals(1, body.closeCount.get())
+    }
+
+    @Test
+    fun `bad Content-Type suppresses close IOException and promotes close VirtualMachineError`() {
+        val closeIo = IOException("close io on bad content-type")
+        val (ioResp, ioBody) = sseResponse("{}", contentType = "application/json", onClose = { throw closeIo })
+        val deser = assertFailsWith<DeserializationException> { ioResp.events() }
+        assertEquals(listOf<Throwable>(closeIo), deser.suppressed.toList())
+        assertEquals(1, ioBody.closeCount.get())
+
+        val closeOom = OutOfMemoryError("close oom on bad content-type")
+        val (oomResp, oomBody) = sseResponse("{}", contentType = "application/json", onClose = { throw closeOom })
+        val promoted = assertFailsWith<OutOfMemoryError> { oomResp.events() }
+        assertSame(closeOom, promoted)
+        assertTrue(promoted.suppressed.any { it is DeserializationException })
+        assertEquals(1, oomBody.closeCount.get())
     }
 
     // --- Read failures, close failures, cross-thread close -> CallCancelledException ---------
@@ -706,7 +783,7 @@ class EventStreamTest {
         val fakeSlf4j = RecordingSlf4jLogger("test.sse")
         val (eosResp, _) = sseResponse("data: a\n\n", onClose = { throw IOException("eos release failed") })
         val eosStream =
-            EventStream<ServerSentEvent>(
+            EventStream.create<ServerSentEvent>(
                 response = eosResp,
                 reader = ServerSentEventReader(eosResp.body.source()),
                 mapper = null,
