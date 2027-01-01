@@ -28,6 +28,7 @@ import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.reportFatal
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.EOFException
 import java.io.IOException
@@ -810,7 +811,7 @@ internal class BearerTokenCache(
                         }
                     } catch (vm: VirtualMachineError) {
                         forceFailFetch(vm, secondary = null, retryableByOtherWaiters = false)
-                        throw vm
+                        reportFatal(vm)
                     } catch (t: Throwable) {
                         forceFailFetch(t, secondary = null, retryableByOtherWaiters = false)
                     }
@@ -1220,10 +1221,11 @@ internal class BearerTokenCache(
                         }
                     } catch (vm: VirtualMachineError) {
                         // A failing clock, stamping, or retry submission leaves no fetch for this
-                        // waiter to follow; fail here rather than stay pending (PIPE-57). The
-                        // rethrow lands in the shared fetch's completion, which records it (#602).
+                        // waiter to follow; fail here rather than stay pending (PIPE-57).
+                        // CompletableFuture swallows any rethrow from whenComplete, so report the
+                        // fatal error to the thread's uncaught-exception handler (#602).
                         failAsync(vm)
-                        throw vm
+                        reportFatal(vm)
                     } catch (t: Throwable) {
                         failAsync(t)
                     }
