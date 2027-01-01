@@ -37,7 +37,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.pagination.AsyncPaginator
-import org.dexpace.sdk.core.pagination.PageResult
+import org.dexpace.sdk.core.pagination.Page
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.ManualScheduler
@@ -562,9 +562,19 @@ class ErrorExitCloseSweepTest {
         val rejVme = RejectedExecutionException("paginator re-dispatch rejected (vme)")
         val closeOom = OutOfMemoryError("staged page close oom")
         val vmeBody = countingThrowingBody("a", closeOom)
-        val vmeFuture = runPaginatorRedispatchRejection(rejVme, vmeBody)
+        val reportedFatal = AtomicReference<Throwable?>()
+        val priorHandler = Thread.currentThread().uncaughtExceptionHandler
+        Thread.currentThread().uncaughtExceptionHandler =
+            Thread.UncaughtExceptionHandler { _, e -> reportedFatal.set(e) }
+        val vmeFuture =
+            try {
+                runPaginatorRedispatchRejection(rejVme, vmeBody)
+            } finally {
+                Thread.currentThread().uncaughtExceptionHandler = priorHandler
+            }
         val vmeErr = awaitFailure(vmeFuture)
         assertSame(closeOom, vmeErr)
+        assertSame(closeOom, reportedFatal.get(), "VME inside step() completion must reach uncaughtExceptionHandler")
         assertHasSuppressed(closeOom, rejVme)
         assertEquals(1, vmeBody.closeCount)
 
@@ -582,34 +592,42 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `AsyncPaginator drainPage closes page before completing result and respects #603 on VME`() {
-        // Sink failure + close IOException: closes before result.isDone and suppresses close IOException
-        val sinkBoomIo = IllegalStateException("page sink boom (io)")
-        val closeIo = IOException("drainPage close io")
+    fun `AsyncPaginator receive and sink close page before completing result and rethrow VME`() {
+        // Parse failure + close IOException: closes before result.isDone and suppresses close IOException
+        val parseBoomIo = IllegalStateException("page parse boom (io)")
+        val closeIo = IOException("receive close io")
         val (ioFutureErr, ioThreadErr, ioDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = sinkBoomIo, closeError = closeIo)
-        assertSame(sinkBoomIo, ioFutureErr)
+            runPaginatorDrainPageExit(parseError = parseBoomIo, closeError = closeIo)
+        assertSame(parseBoomIo, ioFutureErr)
         assertHasSuppressed(ioFutureErr, closeIo)
         assertEquals(null, ioThreadErr)
         assertFalse(ioDoneDuringClose, "page must finish closing before result completes exceptionally")
 
-        // Sink failure + close VME: closes before result.isDone, promotes VME into result without rethrowing (#603)
-        val sinkBoomVme = IllegalStateException("page sink boom (vme)")
-        val closeOom = OutOfMemoryError("drainPage close oom")
+        // Parse failure + close VME: closes before result.isDone, promotes VME into result and rethrows out of task
+        val parseBoomVme = IllegalStateException("page parse boom (vme)")
+        val closeOom = OutOfMemoryError("receive close oom")
         val (vmeFutureErr, vmeThreadErr, vmeDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = sinkBoomVme, closeError = closeOom)
+            runPaginatorDrainPageExit(parseError = parseBoomVme, closeError = closeOom)
         assertSame(closeOom, vmeFutureErr)
-        assertHasSuppressed(closeOom, sinkBoomVme)
-        assertEquals(null, vmeThreadErr, "drainPage must not rethrow VME out of walk task (#603)")
+        assertHasSuppressed(closeOom, parseBoomVme)
+        assertSame(closeOom, vmeThreadErr, "walk task must rethrow promoted VME after failing future")
         assertFalse(vmeDoneDuringClose, "page must finish closing before result completes exceptionally")
 
-        // Clean sink + close VME: closes before result.isDone and records VME without rethrowing (#603)
-        val cleanCloseOom = OutOfMemoryError("drainPage clean close oom")
+        // Clean parse + close VME: closes before result.isDone, records VME and rethrows out of task
+        val cleanCloseOom = OutOfMemoryError("receive clean close oom")
         val (cleanVmeFutureErr, cleanVmeThreadErr, cleanDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = null, closeError = cleanCloseOom)
+            runPaginatorDrainPageExit(parseError = null, closeError = cleanCloseOom)
         assertSame(cleanCloseOom, cleanVmeFutureErr)
-        assertEquals(null, cleanVmeThreadErr, "drainPage must not rethrow VME out of walk task (#603)")
+        assertSame(cleanCloseOom, cleanVmeThreadErr, "walk task must rethrow close VME after failing future")
         assertFalse(cleanDoneDuringClose, "page must finish closing before result completes exceptionally")
+
+        // Clean parse + sink VME: response already closed before sink, records VME and rethrows out of task
+        val sinkOom = OutOfMemoryError("page sink oom")
+        val (sinkVmeFutureErr, sinkVmeThreadErr, sinkDoneDuringClose) =
+            runPaginatorDrainPageExit(sinkError = sinkOom, closeError = null)
+        assertSame(sinkOom, sinkVmeFutureErr)
+        assertSame(sinkOom, sinkVmeThreadErr, "walk task must rethrow sink VME after failing future")
+        assertFalse(sinkDoneDuringClose, "page must finish closing before sink runs")
     }
 
     @Test
@@ -736,12 +754,22 @@ class ErrorExitCloseSweepTest {
             pool.shutdownNow()
         }
 
-        // (2) Direct executor: non-VM restore failure + close VME -> promotes close VME without hanging
+        // (2) Direct executor: non-VM restore failure + close VME -> promotes close VME and reports fatal
         val directRestoreErr = IllegalStateException("paginator restore boom (direct)")
         val directCloseOom = OutOfMemoryError("paginator staged close oom")
         val directBody = countingThrowingBody("a", directCloseOom)
-        val directErr = runPaginatorMdcRestoreFailure(Executor { it.run() }, directRestoreErr, directBody)
+        val reportedDirect = AtomicReference<Throwable?>()
+        val priorHandler = Thread.currentThread().uncaughtExceptionHandler
+        Thread.currentThread().uncaughtExceptionHandler =
+            Thread.UncaughtExceptionHandler { _, e -> reportedDirect.set(e) }
+        val directErr =
+            try {
+                runPaginatorMdcRestoreFailure(Executor { it.run() }, directRestoreErr, directBody)
+            } finally {
+                Thread.currentThread().uncaughtExceptionHandler = priorHandler
+            }
         assertSame(directCloseOom, directErr)
+        assertSame(directCloseOom, reportedDirect.get(), "VME promoted inside step() completion must reach handler")
         assertHasSuppressed(directCloseOom, directRestoreErr)
         assertEquals(1, directBody.closeCount)
 
@@ -787,17 +815,12 @@ class ErrorExitCloseSweepTest {
         }
         val foreignCancel = CancellationException("mdc foreign cancel")
         withFailingCaptureMdc(foreignCancel) {
-            entries.forEachIndexed { index, start ->
+            entries.forEach { start ->
                 val future = start()
                 val rawFailure = awaitFailure(future)
-                val wire =
-                    if (index < 3) {
-                        val sdkEx = assertIs<org.dexpace.sdk.core.errors.TransportException>(rawFailure)
-                        assertFalse(sdkEx.mayHaveReachedServer, "pre-send capture failure must report reached=false")
-                        org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(rawFailure)
-                    } else {
-                        assertIs<IOException>(rawFailure)
-                    }
+                val sdkEx = assertIs<org.dexpace.sdk.core.errors.TransportException>(rawFailure)
+                assertFalse(sdkEx.mayHaveReachedServer, "pre-send capture failure must report reached=false")
+                val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(rawFailure)
                 assertSame(foreignCancel, wire.cause)
                 assertFalse(future.isCancelled)
             }
@@ -1277,22 +1300,25 @@ class ErrorExitCloseSweepTest {
     }
 
     private fun runPaginatorDrainPageExit(
-        sinkError: Throwable?,
-        closeError: Throwable,
+        parseError: Throwable? = null,
+        sinkError: Throwable? = null,
+        closeError: Throwable? = null,
     ): Triple<Throwable, Throwable?, Boolean> {
         val resultRef = AtomicReference<CompletableFuture<Void>>()
         val doneDuringClose = AtomicBoolean(true)
         val body =
             CloseCountingResponseBody.ofText("a", type = null) {
                 doneDuringClose.set(checkNotNull(resultRef.get()).isDone)
-                throw closeError
+                if (closeError != null) {
+                    throw closeError
+                }
             }
         val tasks = ArrayDeque<Runnable>()
         val paginator =
             AsyncPaginator(
                 sender = StubAsyncSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) },
                 initialRequest = sampleRequest(),
-                strategy = singlePageStrategy(),
+                strategy = paginatorDrainStrategy(parseError),
                 executor = { tasks.add(it) },
             )
         val future =
@@ -1307,8 +1333,15 @@ class ErrorExitCloseSweepTest {
         return Triple(awaitFailure(future), threadThrown, doneDuringClose.get())
     }
 
-    private fun singlePageStrategy(): PaginationStrategy<String> =
-        PaginationStrategy { _, _ -> PageResult(items = listOf("item"), nextRequest = null) }
+    private fun paginatorDrainStrategy(parseError: Throwable?): PaginationStrategy<Page<String>> =
+        if (parseError != null) {
+            PaginationStrategy { _, _ -> throw parseError }
+        } else {
+            singlePageStrategy()
+        }
+
+    private fun singlePageStrategy(): PaginationStrategy<Page<String>> =
+        PaginationStrategy { resp, _ -> Page(resp, items = listOf("item"), nextRequest = null) }
 
     private fun rejectingScheduler(rejectError: Throwable): ScheduledExecutorService =
         object : ScheduledExecutorService by ManualScheduler() {

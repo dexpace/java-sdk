@@ -1634,6 +1634,11 @@ public final class org/dexpace/sdk/core/http/request/RequestBody$Companion {
 	public final fun form (Lorg/dexpace/sdk/core/http/common/QueryParams;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 }
 
+public final class org/dexpace/sdk/core/http/request/RequestExtensions {
+	public static final fun withQueryParameter (Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
+	public static final fun withoutQueryParameter (Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
+}
+
 public final class org/dexpace/sdk/core/http/request/RequestOptions {
 	public static final field Companion Lorg/dexpace/sdk/core/http/request/RequestOptions$Companion;
 	public static final field EMPTY Lorg/dexpace/sdk/core/http/request/RequestOptions;
@@ -2172,14 +2177,14 @@ public abstract interface class org/dexpace/sdk/core/io/Source : java/io/Closeab
 }
 
 public abstract interface class org/dexpace/sdk/core/operation/OperationRequest {
-	public fun body ()Lorg/dexpace/sdk/core/http/request/RequestBody;
+	public fun body (Lorg/dexpace/sdk/core/serde/Serde;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public abstract fun getMethod ()Lorg/dexpace/sdk/core/http/request/Method;
-	public fun getOperationName ()Ljava/lang/String;
+	public fun getOptions ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
 	public abstract fun getPathTemplate ()Ljava/lang/String;
 	public fun headers ()Lorg/dexpace/sdk/core/http/common/Headers;
 	public fun pathParams ()Ljava/util/Map;
 	public fun queryParams ()Lorg/dexpace/sdk/core/http/common/QueryParams;
-	public fun toRequest (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun toRequest (Ljava/lang/String;Lorg/dexpace/sdk/core/serde/Serde;)Lorg/dexpace/sdk/core/http/request/Request;
 }
 
 public final class org/dexpace/sdk/core/pagination/AsyncPaginator {
@@ -2192,12 +2197,7 @@ public final class org/dexpace/sdk/core/pagination/AsyncPaginator {
 	public final fun collectAllAsync ()Ljava/util/concurrent/CompletableFuture;
 	public final fun forEachAsync (Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;
 	public final fun forEachPageAsync (Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;
-}
-
-public final class org/dexpace/sdk/core/pagination/CloseablePages : java/io/Closeable, java/lang/Iterable, kotlin/jvm/internal/markers/KMappedMarker {
-	public fun close ()V
-	public fun iterator ()Ljava/util/Iterator;
-	public final fun stream ()Ljava/util/stream/Stream;
+	public final fun forEachPageFromAsync (Lorg/dexpace/sdk/core/http/request/Request;Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;
 }
 
 public abstract interface class org/dexpace/sdk/core/pagination/CursorExtractor {
@@ -2208,7 +2208,7 @@ public final class org/dexpace/sdk/core/pagination/CursorPaginationStrategy : or
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/CursorExtractor;)V
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/CursorExtractor;Ljava/lang/String;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/pagination/CursorExtractor;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/PageResult;
+	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/Page;
 }
 
 public final class org/dexpace/sdk/core/pagination/CursorResult {
@@ -2220,10 +2220,6 @@ public final class org/dexpace/sdk/core/pagination/CursorResult {
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class org/dexpace/sdk/core/pagination/FirstPageFetcher {
-	public abstract fun fetch (Lorg/dexpace/sdk/core/pagination/PaginationOptions;)Lorg/dexpace/sdk/core/pagination/Page;
-}
-
 public abstract interface class org/dexpace/sdk/core/pagination/ItemsExtractor {
 	public abstract fun extract (Lorg/dexpace/sdk/core/http/response/Response;)Ljava/util/List;
 }
@@ -2232,32 +2228,16 @@ public final class org/dexpace/sdk/core/pagination/LinkHeaderPaginationStrategy 
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;)V
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;Ljava/lang/String;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/PageResult;
+	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/Page;
 }
 
-public abstract interface class org/dexpace/sdk/core/pagination/NextPageFetcher {
-	public abstract fun fetch (Lorg/dexpace/sdk/core/pagination/PaginationOptions;Ljava/lang/String;)Lorg/dexpace/sdk/core/pagination/Page;
-}
-
-public final class org/dexpace/sdk/core/pagination/Page : java/io/Closeable {
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun close ()V
-	public final fun getContinuationToken ()Ljava/lang/String;
-	public final fun getFirstLink ()Ljava/lang/String;
+public class org/dexpace/sdk/core/pagination/Page {
+	public fun <init> (Lorg/dexpace/sdk/core/http/response/Response;Ljava/util/List;Lorg/dexpace/sdk/core/http/request/Request;)V
 	public final fun getHeaders ()Lorg/dexpace/sdk/core/http/common/Headers;
 	public final fun getItems ()Ljava/util/List;
-	public final fun getLastLink ()Ljava/lang/String;
-	public final fun getNextLink ()Ljava/lang/String;
-	public final fun getPreviousLink ()Ljava/lang/String;
+	public final fun getNextRequest ()Lorg/dexpace/sdk/core/http/request/Request;
 	public final fun getRequest ()Lorg/dexpace/sdk/core/http/request/Request;
-	public final fun getResponse ()Lorg/dexpace/sdk/core/http/response/Response;
-	public final fun getStatusCode ()I
+	public final fun getStatus ()Lorg/dexpace/sdk/core/http/response/Status;
 }
 
 public final class org/dexpace/sdk/core/pagination/PageNumberPaginationStrategy : org/dexpace/sdk/core/pagination/PaginationStrategy {
@@ -2265,55 +2245,21 @@ public final class org/dexpace/sdk/core/pagination/PageNumberPaginationStrategy 
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;Ljava/lang/String;)V
 	public fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;Ljava/lang/String;I)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/pagination/ItemsExtractor;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/PageResult;
-}
-
-public final class org/dexpace/sdk/core/pagination/PageResult {
-	public fun <init> (Ljava/util/List;Lorg/dexpace/sdk/core/http/request/Request;)V
-	public final fun getItems ()Ljava/util/List;
-	public final fun getNextRequest ()Lorg/dexpace/sdk/core/http/request/Request;
-}
-
-public final class org/dexpace/sdk/core/pagination/PagedIterable : java/lang/Iterable, kotlin/jvm/internal/markers/KMappedMarker {
-	public fun <init> (Lorg/dexpace/sdk/core/pagination/FirstPageFetcher;)V
-	public fun <init> (Lorg/dexpace/sdk/core/pagination/FirstPageFetcher;Lorg/dexpace/sdk/core/pagination/NextPageFetcher;)V
-	public fun <init> (Lorg/dexpace/sdk/core/pagination/FirstPageFetcher;Lorg/dexpace/sdk/core/pagination/NextPageFetcher;J)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/pagination/FirstPageFetcher;Lorg/dexpace/sdk/core/pagination/NextPageFetcher;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun byPage ()Lorg/dexpace/sdk/core/pagination/CloseablePages;
-	public final fun byPage (Lorg/dexpace/sdk/core/pagination/PaginationOptions;)Lorg/dexpace/sdk/core/pagination/CloseablePages;
-	public static synthetic fun byPage$default (Lorg/dexpace/sdk/core/pagination/PagedIterable;Lorg/dexpace/sdk/core/pagination/PaginationOptions;ILjava/lang/Object;)Lorg/dexpace/sdk/core/pagination/CloseablePages;
-	public fun iterator ()Ljava/util/Iterator;
-	public final fun stream ()Ljava/util/stream/Stream;
-}
-
-public final class org/dexpace/sdk/core/pagination/PaginationOptions {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/Long;)V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;)V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/Long;)V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getContinuationToken ()Ljava/lang/String;
-	public final fun getOffset ()Ljava/lang/Long;
-	public final fun getPageIndex ()Ljava/lang/Long;
-	public final fun getPageSize ()Ljava/lang/Long;
-	public final fun setContinuationToken (Ljava/lang/String;)V
-	public final fun setOffset (Ljava/lang/Long;)V
-	public final fun setPageIndex (Ljava/lang/Long;)V
-	public final fun setPageSize (Ljava/lang/Long;)V
+	public fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/Page;
 }
 
 public abstract interface class org/dexpace/sdk/core/pagination/PaginationStrategy {
-	public abstract fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/PageResult;
+	public abstract fun parse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/pagination/Page;
 }
 
-public final class org/dexpace/sdk/core/pagination/Paginator {
+public final class org/dexpace/sdk/core/pagination/Paginator : java/lang/Iterable, kotlin/jvm/internal/markers/KMappedMarker {
 	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;)V
 	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;J)V
 	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;JLorg/dexpace/sdk/core/http/request/RequestOptions;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;JLorg/dexpace/sdk/core/http/request/RequestOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun byPage ()Lorg/dexpace/sdk/core/pagination/CloseablePages;
-	public final fun items ()Ljava/lang/Iterable;
+	public fun iterator ()Ljava/util/Iterator;
+	public final fun pages ()Ljava/lang/Iterable;
+	public final fun pagesFrom (Lorg/dexpace/sdk/core/http/request/Request;)Ljava/lang/Iterable;
 	public final fun stream ()Ljava/util/stream/Stream;
 }
 

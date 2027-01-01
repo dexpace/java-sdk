@@ -9,48 +9,48 @@ package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
 
 /**
- * Parses a [Response] into a [PageResult] and uses the [initialRequest] as a template for
- * building the next page's request.
+ * Parses a [Response] into a [Page] (or a typed subclass) and builds the next page's [Request]
+ * from [initialRequest].
  *
- * `PaginationStrategy` is the seam that lets the [Paginator] support any wire convention —
- * cursor-in-body, page-number-in-query, `Link` headers, opaque tokens — without changing
- * the surrounding iteration machinery. Implementations are **stateless**: they receive
- * everything they need (the response and the request template) as arguments. State that
- * varies across pages (cursor values, page numbers, next URLs) is derived from the
- * response and re-injected into the template by the strategy's `parse` call.
+ * `PaginationStrategy` lets [Paginator] and [AsyncPaginator] support any wire convention —
+ * cursor-in-body, page-number-in-query, `Link` headers, POST cursors, token headers, or typed
+ * envelope subclasses — without changing the walk engine. Implementations are **stateless**: all
+ * per-page state is derived from [response] and re-injected into a request built from
+ * [initialRequest].
  *
- * The single-method shape means strategies are SAM-friendly — Kotlin callers may pass a
- * lambda, Java callers may pass a lambda or anonymous class, and both can compose
- * strategies functionally.
+ * The single-method shape is SAM-friendly for both Kotlin and Java callers, and declares
+ * `@Throws(IOException::class)` so Java lambdas can read streams or call `Serde.decode` directly.
  *
  * ## Thread-safety
  *
- * Implementations must be immutable and safe to share across threads. A single strategy
- * instance may back many concurrent paginators.
+ * Implementations must be immutable and safe to share across threads. A single strategy instance
+ * may back many concurrent paginators.
  *
- * @param T Element type the strategy extracts from each response.
+ * @param P Concrete [Page] type returned by [parse].
  */
-public fun interface PaginationStrategy<T> {
+public fun interface PaginationStrategy<out P : Page<*>> {
     /**
-     * Parses [response] into a [PageResult] of items. Uses [initialRequest] as a template for
-     * the next page's URL/headers/method/body, mutating only what the wire convention
-     * demands (e.g. swapping the cursor query param, replacing the URL with a
-     * `Link: rel="next"` value).
+     * Reads everything needed from [response] and returns the parsed page with its
+     * [Page.nextRequest] (`null` at end of stream).
      *
-     * Implementations are expected to be pure with respect to their own state — they may
-     * read the response body, but they MUST NOT mutate it or close it. The paginator owns
-     * the response lifecycle.
+     * Build the next-page request from [initialRequest] — not from `response.request`, which
+     * carries the per-call credential and idempotency key stamped by pipeline plugins on that
+     * attempt. Read the response body synchronously inside `parse` and do NOT retain [response]
+     * or its body: the pagination engine closes [response] immediately after `parse` returns (and
+     * on any thrown exception).
      *
-     * @param response Response returned by the transport for the previous page's request.
-     * @param initialRequest Request template used to build the first page; reused as the
-     *   scaffold for subsequent pages so headers/method/body are preserved.
-     * @return The parsed [PageResult]. Never `null`; a `null` [PageResult.nextRequest] signals
-     *   end of stream.
+     * @param response Response returned for the page just fetched.
+     * @param initialRequest Seed request template for the paginator; use it as the scaffold for
+     *   subsequent page requests so method, headers, body, and options carry over cleanly.
+     * @return The parsed page. Never `null`; a `null` [Page.nextRequest] signals end of stream.
+     * @throws IOException if reading or decoding the response body fails.
      */
+    @Throws(IOException::class)
     public fun parse(
         response: Response,
         initialRequest: Request,
-    ): PageResult<T>
+    ): P
 }

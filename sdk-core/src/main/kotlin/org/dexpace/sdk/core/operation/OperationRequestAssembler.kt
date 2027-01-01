@@ -10,28 +10,37 @@ package org.dexpace.sdk.core.operation
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.SerdeException
+import org.dexpace.sdk.core.serde.SerializationException
+import java.io.IOException
 
 /**
- * Assembles a [Request] from an [OperationRequest] projection and a base URL. Internal — callers
- * go through [OperationRequest.toRequest].
+ * Assembles a [Request] from an [OperationRequest] projection, a base URL, and a [Serde].
+ * Internal — callers go through [OperationRequest.toRequest].
  *
- * The path template is resolved by substituting each `{name}` with its percent-encoded path
- * parameter; the query is rendered by [org.dexpace.sdk.core.http.common.QueryParams.encode]; and
- * the base URL's scheme/host/port/base-path carry through unchanged. The resolved path is inserted
- * after the base path but **before** any query the base URL already carries (e.g. a signed/SAS
- * base such as `https://host/c?sig=…`), and the operation's query is appended after the base
- * query. A fragment on the base URL is rejected — it cannot be composed with a path/query and is
- * never sent on the wire, so it is almost certainly a mistake.
+ * The path template is resolved by substituting each `{name}` (single segment) and `{+name}`
+ * (per-segment encoding, keeping `/`) with non-empty percent-encoded values and rejecting any
+ * assembled `.` or `..` segment (`%2e`/`%2E` counting as a dot). The query is rendered by
+ * [org.dexpace.sdk.core.http.common.QueryParams.encode], and the base URL's scheme/host/port/path
+ * carry through unchanged. The resolved path is inserted after the base path and before any query
+ * the base URL carries, and the operation's query is appended after the base query. A fragment on
+ * the base URL is rejected.
  */
 internal object OperationRequestAssembler {
-    // A `{name}` placeholder: any run of characters up to the first '}'. The class is `[^}]` (not
-    // `[^/}]`) so a stray '/' inside the braces is captured as the variable name and fails fast as
-    // a missing path parameter, rather than leaving an unsubstituted `{a/b}` literal in the URL.
+    // A `{name}` or `{+name}` placeholder: any run of characters up to the first '}'. The class is
+    // `[^}]` (not `[^/}]`) so a stray '/' inside the braces is captured as the variable name and
+    // fails fast as a missing path parameter, rather than leaving an unsubstituted `{a/b}` literal.
     private val TEMPLATE_VARIABLE = Regex("""\{([^}]+)}""")
 
+    private const val PERCENT_ESCAPE_LENGTH = 3
+    private const val MAX_DOT_SEGMENT_DOTS = 2
+
+    @JvmSynthetic
     internal fun assemble(
         baseUrl: String,
         params: OperationRequest,
+        serde: Serde,
     ): Request {
         val path = resolvePath(params.pathTemplate, params.pathParams())
         val query = params.queryParams().encode()
@@ -51,21 +60,84 @@ internal object OperationRequestAssembler {
                 e,
             )
         }
+        val body = buildBody(params, serde)
         return builder
             .headers(params.headers())
-            .body(params.body())
+            .body(body)
+            .options(params.options)
             .build()
+    }
+
+    private fun buildBody(
+        params: OperationRequest,
+        serde: Serde,
+    ) = try {
+        params.body(serde)
+    } catch (e: SerdeException) {
+        e.markNotReachedServer()
+        throw e
+    } catch (e: IOException) {
+        throw SerializationException(
+            "Failed to build request body for ${params.method.name} ${params.pathTemplate}",
+            e,
+        ).apply { markNotReachedServer() }
     }
 
     private fun resolvePath(
         template: String,
         pathParams: Map<String, String>,
-    ): String =
-        TEMPLATE_VARIABLE.replace(template) { match ->
-            val name = match.groupValues[1]
-            val value = requireNotNull(pathParams[name]) { "Missing path parameter '$name' for template '$template'" }
-            PercentEncoding.encodeComponent(value)
+    ): String {
+        val resolved =
+            TEMPLATE_VARIABLE.replace(template) { match ->
+                val rawName = match.groupValues[1]
+                val isReserved = rawName.startsWith("+")
+                val name = if (isReserved) rawName.substring(1) else rawName
+                val value =
+                    requireNotNull(pathParams[name]) {
+                        "Missing path parameter '$name' for template '$template'"
+                    }
+                require(value.isNotEmpty()) {
+                    "Path parameter '$name' must not be empty for template '$template'"
+                }
+                if (isReserved) {
+                    value.split('/').joinToString("/") { PercentEncoding.encodeComponent(it) }
+                } else {
+                    PercentEncoding.encodeComponent(value)
+                }
+            }
+        require(resolved.split('/').none(::isDotSegment)) {
+            "Resolved path must not contain dot segments ('.' or '..') for template '$template'"
         }
+        return resolved
+    }
+
+    private fun isDotSegment(segment: String): Boolean {
+        var idx = 0
+        var dots = 0
+        while (idx < segment.length && dots < MAX_DOT_SEGMENT_DOTS) {
+            if (segment[idx] == '.') {
+                idx++
+                dots++
+            } else if (isEncodedDot(segment, idx)) {
+                idx += PERCENT_ESCAPE_LENGTH
+                dots++
+            } else {
+                return false
+            }
+        }
+        return dots in 1..MAX_DOT_SEGMENT_DOTS && idx == segment.length
+    }
+
+    private fun isEncodedDot(
+        segment: String,
+        idx: Int,
+    ): Boolean {
+        if (idx + PERCENT_ESCAPE_LENGTH > segment.length) {
+            return false
+        }
+        val hex2 = segment[idx + 2]
+        return segment[idx] == '%' && segment[idx + 1] == '2' && (hex2 == 'e' || hex2 == 'E')
+    }
 
     private fun buildUrl(
         baseUrl: String,
@@ -75,41 +147,11 @@ internal object OperationRequestAssembler {
         require('#' !in baseUrl) {
             "Base URL must not contain a fragment ('#'): '${UrlRedactor.origin(baseUrl)}'"
         }
-        // Split off any query the base URL already carries so the resolved path is inserted
-        // before it (`host/base?sig=…` + `/pets` → `host/base/pets?sig=…`), instead of being
-        // swallowed into a query value.
         val prefix = baseUrl.substringBefore('?')
-        val baseQuery = baseUrl.substringAfter('?', missingDelimiterValue = "")
-
-        val sb = StringBuilder(prefix)
-        // Join the resolved path with exactly one '/'. A trailing '/' on the base is only
-        // significant when there is no path to join, so an empty path leaves the base untouched
-        // (e.g. `https://host/v1/` stays `…/v1/`) rather than being silently stripped.
-        if (path.isNotEmpty()) {
-            val baseEndsWithSlash = prefix.endsWith('/')
-            val pathStartsWithSlash = path.startsWith('/')
-            if (baseEndsWithSlash && pathStartsWithSlash) {
-                sb.setLength(sb.length - 1)
-            } else if (!baseEndsWithSlash && !pathStartsWithSlash) {
-                sb.append('/')
-            }
-            sb.append(path)
-        }
-        // Base query first (it is ambient — auth tokens, API keys), operation query appended.
-        // Both sides are already percent-encoded wire form, so they concatenate verbatim. A
-        // trailing '&' on the base query is its own separator: drop it before joining, so it
-        // neither doubles into an empty `&&` segment when an operation query follows nor survives
-        // as a dangling separator when the base contributes the only query.
-        val trimmedBase = baseQuery.removeSuffix("&")
-        val mergedQuery =
-            when {
-                trimmedBase.isEmpty() -> query
-                query.isEmpty() -> trimmedBase
-                else -> "$trimmedBase&$query"
-            }
-        if (mergedQuery.isNotEmpty()) {
-            sb.append('?').append(mergedQuery)
-        }
-        return sb.toString()
+        val baseQuery = baseUrl.substringAfter('?', "").removeSuffix("&")
+        val joinedPath =
+            if (path.isEmpty()) prefix else "${prefix.removeSuffix("/")}/${path.removePrefix("/")}"
+        val mergedQuery = listOf(baseQuery, query).filter(String::isNotEmpty).joinToString("&")
+        return if (mergedQuery.isEmpty()) joinedPath else "$joinedPath?$mergedQuery"
     }
 }

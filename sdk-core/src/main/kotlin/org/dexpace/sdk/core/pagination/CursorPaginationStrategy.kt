@@ -8,7 +8,9 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.withQueryParameter
 import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
 
 /**
  * Single-pass extractor for [CursorPaginationStrategy]: reads a page's items and its next cursor
@@ -25,6 +27,7 @@ public fun interface CursorExtractor<T> {
      * Reads [response] once, returning both the page's items and the next cursor as a
      * [CursorResult]. Must drain the response body synchronously; must not close it.
      */
+    @Throws(IOException::class)
     public fun extract(response: Response): CursorResult<T>
 }
 
@@ -37,12 +40,11 @@ public fun interface CursorExtractor<T> {
  *
  * - Page-N request: `GET /things?cursor=<cursor-from-previous-page>`.
  * - Page-N response: arbitrary body containing both the items and the next cursor.
- * - End of stream: response carries a `null` or absent next cursor.
+ * - End of stream: response carries a `null`, empty, or blank next cursor.
  *
  * The strategy is **stateless**: it relies on a single [extractor] to pull both the items
  * and the next cursor out of the response in one pass — see [CursorResult] — and rewrites the
- * initial request's URL, setting the cursor query parameter to the new value, for the next
- * page.
+ * initial request's URL via [withQueryParameter] for the next page.
  *
  * ## Single read
  *
@@ -64,19 +66,17 @@ public class CursorPaginationStrategy<T>
     constructor(
         private val extractor: CursorExtractor<T>,
         private val cursorParam: String = "cursor",
-    ) : PaginationStrategy<T> {
+    ) : PaginationStrategy<Page<T>> {
+        @Throws(IOException::class)
         override fun parse(
             response: Response,
             initialRequest: Request,
-        ): PageResult<T> {
+        ): Page<T> {
             val result = extractor.extract(response)
-            val nextCursor = result.nextCursor
             val nextRequest =
-                if (!nextCursor.isNullOrEmpty()) {
-                    RequestRebuilder.withQueryParam(initialRequest, cursorParam, nextCursor)
-                } else {
-                    null
-                }
-            return PageResult(items = result.items, nextRequest = nextRequest)
+                result.nextCursor
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { initialRequest.withQueryParameter(cursorParam, it) }
+            return Page(response, result.items, nextRequest)
         }
     }

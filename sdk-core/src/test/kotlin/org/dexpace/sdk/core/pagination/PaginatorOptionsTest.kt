@@ -56,7 +56,7 @@ class PaginatorOptionsTest {
         val paginator =
             Paginator(sender, initial, PageNumberPaginationStrategy(itemsExtractor), options = opts)
 
-        assertEquals(listOf("a", "b"), paginator.items().toList())
+        assertEquals(listOf("a", "b"), paginator.toList())
         assertEquals(listOf(opts, opts), seen, "the paginator's options must reach the sender on every page")
         for (received in seen) {
             assertEquals(initial.url, received.trustAnchor, "every page must carry the seed request's trust anchor")

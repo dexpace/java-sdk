@@ -101,6 +101,21 @@ class MessageTest {
 
     @Test
     fun `OperationRequestAssembler invalid URL message never leaks path or bot token`() {
+        val stubSerde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = org.dexpace.sdk.core.http.common.CommonMediaTypes.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = Unit
+
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
+            }
         val params =
             object : OperationRequest {
                 override val method: Method = Method.GET
@@ -111,9 +126,21 @@ class MessageTest {
                 OperationRequestAssembler.assemble(
                     baseUrl = "not-a-valid-url://$userPass@api.example.com/$botToken?api_key=$querySecret",
                     params = params,
+                    serde = stubSerde,
                 )
             }
         assertNoLeak(ex.message)
+
+        val fragEx =
+            assertFailsWith<IllegalArgumentException> {
+                OperationRequestAssembler.assemble(
+                    baseUrl = "https://alice:$userPass@api.example.com/$botToken?api_key=$querySecret#frag",
+                    params = params,
+                    serde = stubSerde,
+                )
+            }
+        assertNoLeak(fragEx.message)
+        assertTrue(fragEx.message.orEmpty().contains("https://api.example.com"), fragEx.message)
     }
 
     @Test

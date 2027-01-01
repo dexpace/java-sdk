@@ -8,7 +8,10 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.getQueryParam
+import org.dexpace.sdk.core.http.request.withQueryParameter
 import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
 
 /**
  * Page-number [PaginationStrategy]. The client sends a 1-based (or [startPage]-based)
@@ -41,22 +44,22 @@ public class PageNumberPaginationStrategy<T>
         private val itemsExtractor: ItemsExtractor<T>,
         private val pageParam: String = "page",
         private val startPage: Int = 1,
-    ) : PaginationStrategy<T> {
+    ) : PaginationStrategy<Page<T>> {
+        @Throws(IOException::class)
         override fun parse(
             response: Response,
             initialRequest: Request,
-        ): PageResult<T> {
+        ): Page<T> {
             val items = itemsExtractor.extract(response)
             // Empty page → end of stream. Defensive against servers that "succeed" with an
             // empty list rather than 404 / a sentinel field once you've paged off the end.
             if (items.isEmpty()) {
-                return PageResult(items = items, nextRequest = null)
+                return Page(response, items, nextRequest = null)
             }
             // Null, empty, or a non-numeric "page" param echoed back by the server all fall back
             // to startPage rather than crash.
-            val executedPage =
-                RequestRebuilder.getQueryParam(response.request.url, pageParam)?.toIntOrNull() ?: startPage
-            val nextRequest = RequestRebuilder.withQueryParam(initialRequest, pageParam, (executedPage + 1).toString())
-            return PageResult(items = items, nextRequest = nextRequest)
+            val executedPage = getQueryParam(response.request.url, pageParam)?.toIntOrNull() ?: startPage
+            val nextRequest = initialRequest.withQueryParameter(pageParam, (executedPage + 1).toString())
+            return Page(response, items, nextRequest)
         }
     }
