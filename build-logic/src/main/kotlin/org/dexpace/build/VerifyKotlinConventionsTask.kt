@@ -10,10 +10,14 @@ package org.dexpace.build
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -39,6 +43,7 @@ import java.io.File
  *      must carry `@get:JvmSynthetic` and `@set:JvmSynthetic` (unless `private set` or annotated
  *      explicitly on its accessors).
  */
+@CacheableTask
 public abstract class VerifyKotlinConventionsTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -52,13 +57,23 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
     @get:Optional
     public abstract val compiledClassesDirs: ConfigurableFileCollection
 
+    @get:Internal
+    public abstract val projectPath: Property<String>
+
+    @get:Internal
+    public abstract val rootDirPath: Property<String>
+
+    @get:OutputFile
+    public abstract val reportFile: RegularFileProperty
+
     @TaskAction
     public fun verify() {
         val violations = ArrayList<String>()
         val sourceFiles = kotlinSources.files.filter { it.isFile && it.name.endsWith(".kt") }.sorted()
+        val rootPath = File(rootDirPath.get()).toPath()
 
         for (file in sourceFiles) {
-            val relPath = project.rootDir.toPath().relativize(file.toPath()).toString()
+            val relPath = rootPath.relativize(file.toPath()).toString()
             val text = file.readText(Charsets.UTF_8)
             checkAddSuppressed(relPath, text, violations)
             if (checkInternalVisibility.get()) {
@@ -84,13 +99,17 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
             }
         }
 
+        val marker = reportFile.get().asFile
         if (violations.isNotEmpty()) {
+            marker.delete()
             val report = violations.joinToString(separator = "\n  - ", prefix = "  - ")
             throw GradleException(
-                "Kotlin convention verification failed for ${project.path} " +
+                "Kotlin convention verification failed for ${projectPath.get()} " +
                     "(${violations.size} violation(s)):\n$report",
             )
         }
+        marker.parentFile?.mkdirs()
+        marker.writeText("ok\n", Charsets.UTF_8)
     }
 
     private fun checkAddSuppressed(
@@ -368,13 +387,13 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
         private val out = ArrayList<Token>()
 
         fun tokenize(): List<Token> {
-            scanUntil(stopAtClosingBrace = false)
+            scanUntil(stopAtBraceDepth = -1)
             return out
         }
 
         private fun isTopLevel(): Boolean = braceDepth == 0 && parenDepth == 0 && bracketDepth == 0
 
-        private fun scanUntil(stopAtClosingBrace: Boolean) {
+        private fun scanUntil(stopAtBraceDepth: Int) {
             val len = src.length
             while (pos < len) {
                 val c = src[pos]
@@ -394,12 +413,11 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
                         pos++
                     }
                     c == '}' -> {
-                        if (stopAtClosingBrace) {
-                            pos++
-                            return
-                        }
                         if (braceDepth > 0) braceDepth--
                         pos++
+                        if (stopAtBraceDepth >= 0 && braceDepth == stopAtBraceDepth) {
+                            return
+                        }
                     }
                     c == '(' -> {
                         parenDepth++
@@ -470,7 +488,7 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
                         pos += 2
                         val savedBrace = braceDepth
                         braceDepth++
-                        scanUntil(stopAtClosingBrace = true)
+                        scanUntil(stopAtBraceDepth = savedBrace)
                         braceDepth = savedBrace
                     }
                     c == '"' -> {
@@ -499,7 +517,7 @@ public abstract class VerifyKotlinConventionsTask : DefaultTask() {
                         pos += 2
                         val savedBrace = braceDepth
                         braceDepth++
-                        scanUntil(stopAtClosingBrace = true)
+                        scanUntil(stopAtBraceDepth = savedBrace)
                         braceDepth = savedBrace
                     }
                     c == '"' && pos + 2 < src.length && src[pos + 1] == '"' && src[pos + 2] == '"' -> {

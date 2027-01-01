@@ -87,7 +87,7 @@ CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
 - The Logging slot emits structured `http.request` / `http.response` log events and wraps
   observed response bodies when body logging is enabled.
 - The Decompression slot requests `gzip`/`deflate` when the caller did not set `Accept-Encoding`
-  (and skips `Range` and SSE requests), decodes compressed responses lazily, and strips
+  (and skips `HEAD`, `Range`, and SSE requests), decodes compressed responses lazily, and strips
   `Content-Encoding` / `Content-Length` before `Logging` sees the plaintext body.
 - `TransportStage` sends a single wire exchange. An asynchronous call awaits
   `HttpTransport.executeAsync(request, call)` when the transport is non-blocking; a blocking call,
@@ -342,7 +342,7 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 | `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. A handler that must see or sign what `Auth` writes is an `Authenticator` registered last: hooks run before `Auth`, while the authenticators registered after the one that answers a `401` run again on its replay. |
 | `Tracing` | `"dexpace.tracing"` | No | Tracing slot. Starts one call span per call and one child attempt span per transport attempt, wrapping `Logging` for MDC correlation (`trace.id`, `span.id`). |
 | `Logging` | `"dexpace.logging"` | No | Logging slot. Emits structured `http.request`/`http.response` logs with redaction and observes response bodies via `ObservedResponseBody`. |
-| `Decompression` | `"dexpace.decompression"` | No | Decompression slot. Injects `Accept-Encoding: gzip, deflate` when unset (skipping `Range` and SSE requests), inflates `gzip`/`deflate` response bodies lazily, and strips `Content-Encoding` and `Content-Length`. |
+| `Decompression` | `"dexpace.decompression"` | No | Decompression slot. Injects `Accept-Encoding: gzip, deflate` when unset (skipping `HEAD`, `Range`, and SSE requests), inflates `gzip`/`deflate` response bodies lazily, and strips `Content-Encoding` and `Content-Length`. |
 | `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
 | `HttpErrorMapping` | `"dexpace.http-error-mapping"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB into `ErrorResponse`, closes original body, throws typed `HttpException`). |
 | `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (preserving existing headers by default). |

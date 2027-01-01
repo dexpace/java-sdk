@@ -44,7 +44,7 @@
 
 # Request / Response and their nested builders are constructed and read reflectively by
 # serializers and assertion frameworks; preserving every member keeps the public surface
-# (factories, builder fluents, component accessors) callable after shrinking.
+# (factories, builder fluents, property accessors) callable after shrinking.
 -keep class org.dexpace.sdk.core.http.request.Request { *; }
 -keep class org.dexpace.sdk.core.http.request.Request$Builder { *; }
 -keep class org.dexpace.sdk.core.http.request.RequestBody { *; }

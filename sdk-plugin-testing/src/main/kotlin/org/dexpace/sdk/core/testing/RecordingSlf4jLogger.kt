@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.testing
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.slf4j.Logger
 import org.slf4j.Marker
@@ -461,6 +462,7 @@ public class RecordingSlf4jLogger(
  * `requestAdapter.logger` field so transport tests can assert on emitted structured log events
  * without wiring a custom SLF4J backend.
  */
+@InternalDexpaceApi
 public fun injectTransportLogger(
     transport: Any,
     loggerName: String,

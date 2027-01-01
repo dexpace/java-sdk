@@ -213,11 +213,6 @@ public final class org/dexpace/sdk/core/testing/RecordingSlf4jLogger$PlainMessag
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class org/dexpace/sdk/core/testing/RecordingSlf4jLoggerKt {
-	public static final fun injectTransportLogger (Ljava/lang/Object;Ljava/lang/String;Lorg/slf4j/event/Level;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger;
-	public static synthetic fun injectTransportLogger$default (Ljava/lang/Object;Ljava/lang/String;Lorg/slf4j/event/Level;ILjava/lang/Object;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger;
-}
-
 public final class org/dexpace/sdk/core/testing/RecordingSpan : org/dexpace/sdk/core/instrumentation/Span {
 	public fun end ()V
 	public fun end (Ljava/lang/Throwable;)V
@@ -336,10 +331,6 @@ public final class org/dexpace/sdk/plugin/testing/DelayedHeadersTestServer : jav
 	public final fun getAbortedBeforeHeaders ()Ljava/util/concurrent/atomic/AtomicBoolean;
 	public final fun getBodyWriteFailed ()Ljava/util/concurrent/atomic/AtomicBoolean;
 	public final fun url (Ljava/lang/String;)Ljava/net/URL;
-}
-
-public final class org/dexpace/sdk/plugin/testing/DroppedHeaderLoggingAssertionsKt {
-	public static final fun assertDroppedHeaderLoggingModes (Lmockwebserver3/MockWebServer;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V
 }
 
 public abstract class org/dexpace/sdk/plugin/testing/HttpPluginContract {

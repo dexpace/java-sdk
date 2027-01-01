@@ -25,6 +25,9 @@ val verifyKotlinConventions =
             },
         )
         checkInternalVisibility.set(false)
+        projectPath.set(project.path)
+        rootDirPath.set(project.rootDir.absolutePath)
+        reportFile.set(layout.buildDirectory.file("reports/kotlin-conventions/verified.txt"))
     }
 
 pluginManager.withPlugin("dexpace.published-module") {
