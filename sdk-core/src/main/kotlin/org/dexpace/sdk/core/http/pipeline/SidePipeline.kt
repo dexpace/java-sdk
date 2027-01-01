@@ -48,6 +48,7 @@ internal object SidePipeline {
      * Compiles the side [CallPlan] from [mainPlan] on first use. Pure and idempotent so a lost
      * publication race simply discards its copy without side effects (SD-52).
      */
+    @JvmSynthetic
     internal fun compileSidePlan(mainPlan: CallPlan): CallPlan {
         val sideStages = ArrayList<Stage>(mainPlan.stages.size)
         for (stage in mainPlan.stages) {
@@ -101,6 +102,7 @@ internal object SidePipeline {
      * Executes a bound side request via `call.sendSubrequest(request)` (SD-21, SD-27, SD-52, CALL-14).
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun sendBound(
         parent: Call,
         request: Request,
@@ -127,6 +129,7 @@ internal object SidePipeline {
      * Creates an unbound [Sender] carrying [originCall]'s trusted set and ancestor secret registry
      * for work that outlives [originCall], such as shared token fetches (SD-52, CALL-14).
      */
+    @JvmSynthetic
     internal fun createSideSender(originCall: Call): Sender {
         val mainPlan =
             checkNotNull(originCall.plan) {
@@ -144,6 +147,7 @@ internal object SidePipeline {
      * returning `null` when [originCall] has no parent or no ancestor adds overrides (zero
      * allocation on non-nested calls).
      */
+    @JvmSynthetic
     internal fun collectAncestorSideOverrides(originCall: Call): AncestorSideOverrides? {
         if (originCall.parent == null) {
             return null
@@ -163,6 +167,7 @@ internal object SidePipeline {
      * caching the derived plan in [cachedOverridePlan] via lock-free CAS so repeated calls on the
      * same side sender do not re-allocate [CallPlan].
      */
+    @JvmSynthetic
     internal fun resolveEffectiveSidePlan(
         mainPlan: CallPlan?,
         ancestorOverrides: AncestorSideOverrides?,
@@ -195,6 +200,7 @@ internal object SidePipeline {
     }
 
     @Suppress("LongParameterList")
+    @JvmSynthetic
     internal fun newSideCall(
         effectivePlan: CallPlan,
         mergedOptions: RequestOptions,

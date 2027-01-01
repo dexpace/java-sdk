@@ -53,6 +53,7 @@ internal object UrlResolver {
      * references, relative-path references, query-only references (`?…`), and fragment-only
      * references (`#…`) — follow RFC 3986 §5.2.2–§5.2.4 exactly.
      */
+    @JvmSynthetic
     internal fun resolveReference(
         base: URL,
         reference: String,
@@ -84,6 +85,7 @@ internal object UrlResolver {
      * 5. When [transport] is non-null, [HttpTransport.canSend] returns `true` for the stripped URL.
      */
     @Suppress("ReturnCount")
+    @JvmSynthetic
     internal fun resolveHttpTarget(
         base: URL,
         reference: String,
@@ -201,6 +203,7 @@ internal object UrlResolver {
      * costs only the segment it consumes: a server sends the path, in a `Location` or `Link`, and
      * copying the remainder at each step made a 256 KiB one take tens of seconds.
      */
+    @JvmSynthetic
     internal fun removeDotSegments(path: String): String {
         if (path.indexOf('.') < 0) {
             return path

@@ -57,6 +57,7 @@ internal class CallPlan(
      * Returns the lazily built side-pipeline [CallPlan], published via lock-free `compareAndSet`
      * without monitors so virtual-thread carriers are never pinned (SD-52).
      */
+    @JvmSynthetic
     internal fun sidePlan(): CallPlan {
         val existing = sidePlanRef.get()
         if (existing != null) {
@@ -74,8 +75,10 @@ internal class CallPlan(
      * Deliberate internal test seam verifying lazy side-pipeline compilation (SD-52) without
      * triggering [sidePlan] itself.
      */
+    @JvmSynthetic
     internal fun hasCompiledSidePlan(): Boolean = sidePlanRef.get() != null
 
+    @JvmSynthetic
     internal fun withAncestorOverrides(
         origins: Array<Origin> = trustedOrigins,
         headers: Array<HttpHeaderName> = secretHeaders,

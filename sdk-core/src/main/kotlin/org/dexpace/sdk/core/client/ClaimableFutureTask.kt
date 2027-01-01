@@ -54,6 +54,7 @@ internal open class ClaimableFutureTask<T>(
      * Attempts to claim this task if it has not yet started or been cancelled, running it inline
      * on the calling thread if claimed. Returns `true` if this call ran the task.
      */
+    @JvmSynthetic
     internal fun claimAndRunInline(): Boolean = executeIfClaimed(inlineClaim = true)
 
     override fun get(): T {
@@ -167,6 +168,7 @@ internal open class ClaimableFutureTask<T>(
         private const val STATE_FINISHED = 2
         private const val STATE_CANCELLED = 3
 
+        @JvmSynthetic
         internal fun <T> submit(
             executor: Executor,
             task: Callable<T>,

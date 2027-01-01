@@ -27,6 +27,7 @@ internal const val IO_CHUNK_BYTES_INT: Int = 8192
  * @throws IOException if the underlying read fails or returns `0` for a positive [byteCount].
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun Source.readStrict(
     sink: Buffer,
     byteCount: Long,

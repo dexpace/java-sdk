@@ -51,6 +51,7 @@ internal object AsyncDriver {
      * propagator that throws fails the returned future, as any other user code of the call does,
      * instead of the caller (ASYNC-2).
      */
+    @JvmSynthetic
     internal inline fun capturing(
         plan: CallPlan,
         forCaller: Boolean = true,
@@ -74,6 +75,7 @@ internal object AsyncDriver {
         return send(captured)
     }
 
+    @JvmSynthetic
     internal fun start(
         call: Call,
         executor: Executor,
@@ -269,6 +271,7 @@ internal class CallFuture(
      * so it is aborted here too and no handler of an expired call runs; whichever abort comes second does
      * nothing, and the future fails on whichever of the two threads gets to it first.
      */
+    @JvmSynthetic
     internal fun runExpired() {
         call.cancel(byDeadline = true)
         if (call.isCancelled) {
@@ -290,6 +293,7 @@ internal class CallFuture(
     }
 
     /** Fails the future of a call whose deadline passed before [executor] ran it. */
+    @JvmSynthetic
     internal fun completeExpired() {
         fail(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
     }
@@ -388,6 +392,7 @@ internal class CallFuture(
      * one it already started stops there and sends nothing more, and its unwinding reports this
      * failure, as a call whose resumption the executor failed does.
      */
+    @JvmSynthetic
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)

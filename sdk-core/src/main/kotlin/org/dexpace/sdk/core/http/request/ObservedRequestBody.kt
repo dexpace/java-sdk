@@ -155,6 +155,7 @@ internal class ObservedRequestBody internal constructor(
     }
 
     /** Total bytes written to the transport sink on the most recent [writeTo] call. */
+    @get:JvmSynthetic
     internal val totalBytesWritten: Long
         get() = capture.totalBytesWritten
 
@@ -178,12 +179,14 @@ internal class ObservedRequestBody internal constructor(
      * Returns an independent copy of the bytes captured so far. Empty array before [writeTo] has
      * been called.
      */
+    @JvmSynthetic
     internal fun snapshot(): ByteArray = capture.snapshot()
 
     /**
      * Returns up to [maxBytes] bytes captured so far without disturbing the internal preview
      * buffer. Clamps [maxBytes] to [Buffer.MAX_BYTE_ARRAY_SIZE].
      */
+    @JvmSynthetic
     internal fun snapshot(maxBytes: Int): ByteArray {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         return capture.snapshot(minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE))
@@ -193,6 +196,7 @@ internal class ObservedRequestBody internal constructor(
      * Atomically captures both up to [maxBytes] preview bytes and a consistent [totalBytesWritten]
      * count (`totalBytes >= preview.size` even while [writeTo] is still executing on another thread).
      */
+    @JvmSynthetic
     internal fun snapshotWithTotal(maxBytes: Int): Pair<ByteArray, Long> {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         return capture.snapshotWithTotal(minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE))

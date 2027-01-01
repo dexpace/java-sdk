@@ -130,7 +130,9 @@ public class MultipartBody private constructor(
      * Construct parts through the [companion object][Part.Companion] factories rather than directly.
      */
     public class Part private constructor(
+        @get:JvmSynthetic
         internal val headers: List<Pair<String, String>>,
+        @get:JvmSynthetic
         internal val body: RequestBody,
     ) {
         public companion object {

@@ -59,6 +59,7 @@ public interface Clock {
 }
 
 /** The longest single sleep, so a duration of any length is slept in parts that `toMillis` holds. */
+@get:JvmSynthetic
 internal val maxSleepSlice: Duration = Duration.ofDays(365)
 
 private class SystemClock : Clock {

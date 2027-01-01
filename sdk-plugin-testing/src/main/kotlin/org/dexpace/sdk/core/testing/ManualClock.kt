@@ -84,6 +84,7 @@ public class ManualClock
         }
 
         /** Advances [current] so [nanoTime] reaches at least [targetMonotonicNanos]. */
+        @JvmSynthetic
         internal fun advanceMonotonicTo(targetMonotonicNanos: Long) {
             lock.withLock {
                 val nowNanos = Duration.between(start, currentInstant).toNanos()

@@ -26,7 +26,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [closed] is atomic only so that a `close()` on one thread is observable elsewhere; the
  * sink itself is single-threaded.
  */
-internal class OkioBufferedSink(internal val delegate: okio.BufferedSink) : BufferedSink {
+internal class OkioBufferedSink(
+    @get:JvmSynthetic
+    internal val delegate: okio.BufferedSink,
+) : BufferedSink {
     /**
      * Tracks whether [close] has been called. Every mutating operation checks this and throws
      * [IOException] if it has, mirroring the `OkioBufferedSource` closed-flag pattern.

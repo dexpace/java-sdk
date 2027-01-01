@@ -138,6 +138,7 @@ internal object PipelineCompiler {
         val handlerDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
     )
 
+    @JvmSynthetic
     internal fun compile(
         snapshot: BuilderSnapshot,
         runningSdkVersion: String,

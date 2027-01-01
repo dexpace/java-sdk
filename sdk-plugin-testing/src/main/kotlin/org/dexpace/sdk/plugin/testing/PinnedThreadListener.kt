@@ -164,6 +164,7 @@ internal object PinnedThreadCapture {
         tee?.drain()
     }
 
+    @JvmSynthetic
     internal fun isTraceHeader(line: String): Boolean = PinnedThreadTraceBuffer.isTraceHeader(line)
 }
 

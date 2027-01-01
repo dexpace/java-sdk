@@ -14,16 +14,19 @@ import org.slf4j.MDC
  */
 internal object MdcPropagator {
     /** The built-in MDC [ContextPropagator]. */
+    @get:JvmSynthetic
     internal val instance: ContextPropagator = Slf4jMdcPropagator
 
     /**
      * Shared [ContextSnapshot] returned when the caller's MDC was empty (zero per-call allocation).
      */
+    @get:JvmSynthetic
     internal val emptyRestorer: ContextSnapshot = Slf4jMdcPropagator.emptyRestorer
 
     /**
      * Activates [span] on the current thread, pushing `trace.id`/`span.id` onto SLF4J MDC.
      */
+    @JvmSynthetic
     internal fun activateSpan(span: Span): TracingScope = span.makeCurrentWithMdc()
 }
 

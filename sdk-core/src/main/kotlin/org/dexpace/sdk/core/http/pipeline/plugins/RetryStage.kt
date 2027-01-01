@@ -133,6 +133,7 @@ internal class RetryStage(
         io: IOException,
     ): ArrayList<Throwable> = (existing ?: ArrayList()).apply { add(io) }
 
+    @JvmSynthetic
     internal fun attemptNumberFor(retriesUsed: Int): Int =
         if (retriesUsed == Int.MAX_VALUE) Int.MAX_VALUE else retriesUsed + 1
 

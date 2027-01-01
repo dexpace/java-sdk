@@ -49,6 +49,7 @@ internal class OmittingSerializerModifier(
 }
 
 /** Why `@JsonUnwrapped` on the [wrapper] property [name] is rejected. */
+@JvmSynthetic
 internal fun unwrappedMessage(
     wrapper: Class<*>,
     name: String,

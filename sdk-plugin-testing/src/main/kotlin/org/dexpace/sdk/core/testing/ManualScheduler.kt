@@ -170,6 +170,7 @@ public class ManualScheduler
             unit: TimeUnit,
         ): Boolean = lock.withLock { closed }
 
+        @JvmSynthetic
         internal fun cancelTask(task: ScheduledTask): Boolean =
             lock.withLock {
                 if (task.cancelled) {

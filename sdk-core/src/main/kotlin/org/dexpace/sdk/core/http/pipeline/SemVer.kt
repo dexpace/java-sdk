@@ -92,6 +92,7 @@ internal class SemVer private constructor(
          * Parses [input] as a strict SemVer 2.0.0 version string, returning `null` if [input] is
          * malformed.
          */
+        @JvmSynthetic
         internal fun parseOrNull(input: String): SemVer? {
             val beforeBuild = stripAndValidateBuildMetadata(input) ?: return null
             val preReleaseList =

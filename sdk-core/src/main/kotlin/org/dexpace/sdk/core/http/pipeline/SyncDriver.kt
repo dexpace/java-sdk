@@ -72,6 +72,7 @@ internal class SyncDriver(
 
     /** Starts [Call.runCall] synchronously on this thread, parking only if it suspends. */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun runCall(): Response {
         val scope = enterFirstSegment()
         var outcome: Any? = null
@@ -139,6 +140,7 @@ internal class SyncDriver(
 
     /** Drives downstream stages synchronously for a nested [Chain.proceed] call (SD-24). */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun runNested(
         stage: Stage.PositionStage,
         nextStage: Int,

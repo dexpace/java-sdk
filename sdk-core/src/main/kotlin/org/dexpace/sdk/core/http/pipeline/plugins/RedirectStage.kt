@@ -49,6 +49,7 @@ internal class RedirectStage(
     private val logger: ClientLogger,
     private val blockCrossOriginBodyResend: Boolean = false,
 ) : SlotStage {
+    @JvmSynthetic
     internal fun forSidePipeline(): RedirectStage =
         if (blockCrossOriginBodyResend) {
             this

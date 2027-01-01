@@ -98,6 +98,7 @@ internal class TeeSink internal constructor(
     private var mirrored: Long = 0L
 
     /** Total bytes written through this tee into [primary], regardless of [effectiveTapLimit]. */
+    @get:JvmSynthetic
     internal var totalBytesWritten: Long = 0L
         private set
 

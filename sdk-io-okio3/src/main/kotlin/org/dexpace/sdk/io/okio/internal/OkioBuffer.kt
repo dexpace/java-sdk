@@ -32,7 +32,10 @@ import java.nio.charset.Charset
  * After [close], reads and writes continue to work because Okio's in-memory [okio.Buffer] is
  * not closeable in any meaningful way — its [okio.Buffer.close] is effectively a no-op.
  */
-internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : Buffer {
+internal class OkioBuffer(
+    @get:JvmSynthetic
+    internal val delegate: okio.Buffer = okio.Buffer(),
+) : Buffer {
     override val size: Long get() = delegate.size
 
     override fun snapshot(): ByteArray {

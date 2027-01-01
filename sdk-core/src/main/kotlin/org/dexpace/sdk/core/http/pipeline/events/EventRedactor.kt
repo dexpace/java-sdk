@@ -28,14 +28,17 @@ internal object EventRedactor {
     internal const val REDACTED_VALUE: String = "REDACTED"
 
     /** The secret check's built-in secret headers, so events redact what it strips. */
+    @get:JvmSynthetic
     internal val defaultSecretHeaderNames: Set<String> =
         OutboundSecretFilter.builtInHeaders.mapTo(HashSet()) { it.canonicalName }
 
+    @JvmSynthetic
     internal fun redactUrl(
         call: Call,
         url: URL,
     ): String = redactUrl(call, url, call.effectiveSecretQueryParamNames())
 
+    @JvmSynthetic
     internal fun redactUrl(
         call: Call,
         url: URL,
@@ -45,6 +48,7 @@ internal object EventRedactor {
         return UrlRedactor.redactPreNormalized(url, allowedQuery, secretQueryParamNames)
     }
 
+    @JvmSynthetic
     internal fun redactHeaders(
         call: Call,
         headers: Headers,

@@ -405,9 +405,11 @@ internal object DefaultRetryPredicate : RetryPredicate {
         return classifyRetryableError(error)
     }
 
+    @JvmSynthetic
     internal fun isTerminalForRetry(call: Call): Boolean =
         TransportFailures.isCancelledOrInterrupted(call) || call.isCallDeadlineExceededNow()
 
+    @JvmSynthetic
     internal fun classifyRetryableError(error: Throwable): Boolean =
         findRetryableCapability(error) ?: RetryClassifier.isRetryable(error)
 

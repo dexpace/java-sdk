@@ -112,6 +112,7 @@ internal class FetchBoundSender private constructor(
     override fun executor(): Executor = directExecutor
 
     /** Cancels all in-flight side calls and refuses any new sends on this sender. */
+    @JvmSynthetic
     internal fun cancelAll() {
         val callsToCancel: List<Call>
         val futuresToCancel: List<CompletableFuture<Response>>
@@ -205,6 +206,7 @@ internal class FetchBoundSender private constructor(
     }
 
     internal companion object {
+        @JvmSynthetic
         internal fun create(
             starterCall: Call,
             boundCall: Call?,

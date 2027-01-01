@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * later [close] from reaching [delegate.close].
  */
 internal class OkioBufferedSource private constructor(
+    @get:JvmSynthetic
     internal val delegate: okio.BufferedSource,
     /**
      * Shared closed-state passed DOWN to peek views so they can detect parent closure.

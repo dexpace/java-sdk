@@ -114,6 +114,8 @@ internal interface TimerTarget {
  */
 internal class LeafTimerTask(
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var leaf: TimerTarget?,
     private val isDeadlineExpiry: Boolean,
     private val isCallDeadline: Boolean,
@@ -151,6 +153,7 @@ internal object Suspensions {
      * inline to avoid starvation on single-threaded executors (SD-26).
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal suspend fun <T> awaitStage(
         call: Call,
         stage: CompletionStage<T>,
@@ -197,6 +200,7 @@ internal object Suspensions {
      * through [Call.sleep] inside a blocking region using the pipeline clock.
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal suspend fun delay(
         call: Call,
         duration: Duration,
@@ -341,6 +345,7 @@ internal object Suspensions {
     }
 
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun <T> finalizeStageValue(
         call: Call,
         value: T?,
@@ -359,6 +364,7 @@ internal object Suspensions {
         return value as T
     }
 
+    @JvmSynthetic
     internal fun finalizeStageFailure(
         call: Call,
         error: Throwable,
@@ -479,6 +485,7 @@ internal object Suspensions {
             NetworkException(ATTEMPT_DEADLINE_EXCEEDED, cause)
         }
 
+    @JvmSynthetic
     internal fun mapStageThrowable(
         call: Call,
         error: Throwable,
@@ -518,6 +525,7 @@ internal object Suspensions {
      * thread awaits one, and the thread it learns of the failure on is whichever completed the stage or
      * runs the executor's task, so that thread's interrupt flag says nothing about the call.
      */
+    @JvmSynthetic
     internal fun classifyStageIo(
         call: Call,
         io: IOException,
@@ -529,6 +537,7 @@ internal object Suspensions {
         return classified
     }
 
+    @JvmSynthetic
     internal fun clearActiveLeafIfSelf(
         call: Call,
         leaf: Any,

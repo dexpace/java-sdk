@@ -69,6 +69,7 @@ public object Futures {
  * Routes the close through [closeSuppressing] with [primary] so a secondary close failure, including
  * another [VirtualMachineError], never replaces the primary failure being rethrown.
  */
+@JvmSynthetic
 internal fun closeUndeliveredResult(
     future: CompletableFuture<*>,
     primary: Throwable,

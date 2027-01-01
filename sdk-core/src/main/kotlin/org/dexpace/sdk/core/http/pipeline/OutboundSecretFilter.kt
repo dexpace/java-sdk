@@ -40,6 +40,7 @@ internal object OutboundSecretFilter {
      * Built-in secret header names stripped from untrusted requests and shared with `Paginator`
      * (SD-41, SD-44).
      */
+    @get:JvmSynthetic
     internal val builtInHeaders: Set<HttpHeaderName> =
         Collections.unmodifiableSet(
             LinkedHashSet(
@@ -64,6 +65,7 @@ internal object OutboundSecretFilter {
      * lightweight name scan runs first and defers rebuild allocations until a secret parameter
      * actually matches.
      */
+    @JvmSynthetic
     internal fun check(
         request: Request,
         call: Call,
@@ -180,6 +182,7 @@ internal object OutboundSecretFilter {
      * when the request URL has a malformed authority/path boundary (fused non-slash path or
      * authority-embedded delimiters), even without secrets or query parameters. Never throws.
      */
+    @JvmSynthetic
     internal fun stripUntrusted(
         request: Request,
         call: Call,

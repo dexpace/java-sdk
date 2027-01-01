@@ -176,6 +176,7 @@ internal class RequestAdapter(
             }
 
         // Headers the JDK client rejects (`DISALLOWED_HEADERS_SET`) or recomputes for framing.
+        @get:JvmSynthetic
         internal val RESTRICTED_HEADERS: Set<String> =
             setOf(
                 "connection",
@@ -191,6 +192,7 @@ internal class RequestAdapter(
          * boundary, converts cleanly to [URI] with a non-null host, and carries a port of at most
          * 65535 (SD-29, TRANSPORT-38).
          */
+        @JvmSynthetic
         internal fun canSend(url: URL): Boolean {
             if (!UrlSyntax.isHttpScheme(url.protocol) || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
                 return false

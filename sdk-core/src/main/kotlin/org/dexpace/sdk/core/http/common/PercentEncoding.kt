@@ -42,6 +42,7 @@ internal object PercentEncoding {
      * Percent-encodes a single URL component to the RFC 3986 unreserved set: space → `%20`,
      * literal `+` → `%2B`, `/` → `%2F`, `*` → `%2A`; the unreserved `~` is left as `~`.
      */
+    @JvmSynthetic
     internal fun encodeComponent(component: String): String =
         URLEncoder.encode(component, UTF_8)
             .replace("+", "%20")
@@ -53,6 +54,7 @@ internal object PercentEncoding {
      * Malformed percent-encoding falls back to the raw text rather than throwing, so a legacy
      * URL a transport already accepted cannot break parsing.
      */
+    @JvmSynthetic
     internal fun decodeComponent(component: String): String {
         if ('%' !in component) {
             return component

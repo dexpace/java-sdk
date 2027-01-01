@@ -42,5 +42,6 @@ public enum class Method(public val permitsRequestBody: Boolean) {
  * replayable request body. Single canonical source read by the inherent replay-safety gate in
  * `RetryStage` (HTTP-9, RETRY-5). `linkedSetOf` fixes a stable iteration order.
  */
+@get:JvmSynthetic
 internal val IDEMPOTENT_METHODS: Set<Method> =
     linkedSetOf(Method.GET, Method.HEAD, Method.OPTIONS, Method.PUT, Method.DELETE)

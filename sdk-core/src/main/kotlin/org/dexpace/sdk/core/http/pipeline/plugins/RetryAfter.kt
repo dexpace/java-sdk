@@ -121,6 +121,7 @@ internal object RetryAfter {
      * Walks [headerNames] in order and returns the first parseable pacing delay from [headers],
      * reading [clock] lazily only when an HTTP-date or `X-RateLimit-Reset` branch needs an instant.
      */
+    @JvmSynthetic
     internal fun parse(
         headers: Headers,
         headerNames: List<HttpHeaderName>,
@@ -163,6 +164,7 @@ internal object RetryAfter {
     }
 
     /** Clamps [duration] into `[Duration.ZERO, maxPacingDelay]`. */
+    @JvmSynthetic
     internal fun clampPacingDelay(duration: Duration): Duration =
         when {
             duration.isNegative -> Duration.ZERO
@@ -174,6 +176,7 @@ internal object RetryAfter {
      * Parses an RFC 9110 §5.6.7 HTTP-date (IMF-fixdate, RFC 850 with the 50-year two-digit-year
      * rule relative to [now], or ANSI C `asctime()`) into an [Instant], or `null` if malformed.
      */
+    @JvmSynthetic
     internal fun parseHttpDateInstant(
         value: String,
         now: Instant,

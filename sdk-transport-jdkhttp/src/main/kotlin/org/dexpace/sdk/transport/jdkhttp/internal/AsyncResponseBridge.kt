@@ -35,6 +35,7 @@ import org.dexpace.sdk.core.http.response.Response as SdkResponse
  *  3. **No leaked body** — any response arriving after the returned future has already settled
  *     (cancelled or completed) is closed immediately so its connection returns to the pool.
  */
+@JvmSynthetic
 internal fun bridgeAsyncResponse(
     inFlight: CompletableFuture<HttpResponse<InputStream>>,
     call: Call,
@@ -93,6 +94,7 @@ internal fun bridgeAsyncResponse(
  * through [TransportFailures] or [Futures.unwrap] (TRANSPORT-18). Otherwise, an interrupt of this thread
  * is the caller's own and ends the call (TRANSPORT-32).
  */
+@JvmSynthetic
 internal fun classifyExecutionFailure(
     error: ExecutionException,
     call: Call,
