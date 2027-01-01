@@ -10,9 +10,9 @@
 // production modules can apply them by id instead of duplicating configuration.
 //
 // `build-logic` deliberately depends on nothing from the version catalog: its convention plugins
-// (`dexpace.published-module` and `dexpace.jdk21-tests`) wire only core Gradle plugins
-// (`maven-publish`, `signing`, and `java`), which ship with Gradle itself and therefore need no
-// version. Keeping the included build catalog-free avoids extra
+// (`dexpace.published-module`, `dexpace.jdk21-tests`, and `dexpace.kotlin-conventions`) wire core
+// Gradle plugins (`maven-publish`, `signing`, and `java`) plus ASM pinned literally in
+// `build-logic/build.gradle.kts`. Keeping the included build catalog-free avoids extra
 // `dependencyResolutionManagement { versionCatalogs { ... } }` plumbing and the associated
 // classpath coupling between the main build and its own build logic.
 

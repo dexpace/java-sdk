@@ -26,6 +26,13 @@ repositories {
     gradlePluginPortal()
 }
 
+dependencies {
+    // ASM inspects compiled class files in `verifyKotlinConventions` to detect non-synthetic
+    // internal methods (`$org_dexpace_`). Version is pinned literally to keep `build-logic`
+    // catalog-free (see `settings.gradle.kts`).
+    implementation("org.ow2.asm:asm:9.9.1")
+}
+
 // Pin the toolchain so this included build compiles reproducibly regardless of the JDK running
 // the Gradle daemon. This is plugin code for the build JVM, not shipped bytecode, so the version
 // only needs to be recent enough for `kotlin-dsl`.

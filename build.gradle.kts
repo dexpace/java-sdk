@@ -37,6 +37,10 @@ plugins {
 
     // detekt performs static analysis across all source sets.
     alias(libs.plugins.detekt)
+
+    // Bring `build-logic`'s Kotlin conventions plugin onto the root classpath so every Kotlin
+    // subproject applies it automatically below.
+    id("dexpace.kotlin-conventions") apply false
 }
 
 // `group` and `version` are set once in `gradle.properties` and applied by Gradle to the root
@@ -165,6 +169,8 @@ allprojects {
             // inaccessible against 13.0. compileOnly keeps it out of the published POM and ABI.
             add("compileOnly", libs.jetbrains.annotations)
         }
+
+        apply(plugin = "dexpace.kotlin-conventions")
     }
 
     plugins.withId("java") {
