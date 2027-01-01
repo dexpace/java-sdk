@@ -82,6 +82,7 @@ class RedactedToStringTest {
         private val COVERED_TREE_CLASSES: Set<String> =
             setOf(
                 "org.dexpace.sdk.core.auth.ApiKeyAuthenticator",
+                "org.dexpace.sdk.core.auth.ClientCredentialsGrant",
                 "org.dexpace.sdk.core.auth.HttpBasicAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpBearerAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpDigestAuthenticator",
@@ -345,6 +346,29 @@ class RedactedToStringTest {
         val apiKeyCookie = ApiKeyAuthenticator.cookie("apiKeyCookie", "sid", PLANTED_COOKIE)
         val basicAuth = HttpBasicAuthenticator("basic", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
         val digestAuth = HttpDigestAuthenticator("digest", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val dummySerde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = org.dexpace.sdk.core.http.common.CommonMediaTypes.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = Unit
+
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
+            }
+        val grantBuilder =
+            org.dexpace.sdk.core.auth.ClientCredentialsGrant.builder()
+                .tokenUrl("https://u:$PLANTED_USERINFO_PASS@auth.example/token?k=$PLANTED_QUERY")
+                .clientId(PLANTED_API_KEY)
+                .clientSecret(PLANTED_AUTH)
+                .parameter("audience", PLANTED_COOKIE)
+                .serde(dummySerde)
+        val grant = grantBuilder.build()
         val bearerAuth =
             HttpBearerAuthenticator(
                 "bearer",
@@ -389,6 +413,8 @@ class RedactedToStringTest {
             "ApiKeyAuthenticator.cookie" to apiKeyCookie.toString(),
             "HttpBasicAuthenticator" to basicAuth.toString(),
             "HttpDigestAuthenticator" to digestAuth.toString(),
+            "ClientCredentialsGrant" to grant.toString(),
+            "ClientCredentialsGrant.Builder" to grantBuilder.toString(),
             "HttpBearerAuthenticator" to bearerAuth.toString(),
             "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),

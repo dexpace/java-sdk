@@ -60,6 +60,42 @@ public final class org/dexpace/sdk/core/auth/BearerToken {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class org/dexpace/sdk/core/auth/ClientAuthentication : java/lang/Enum {
+	public static final field BASIC Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+	public static final field REQUEST_BODY Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+	public static fun values ()[Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+}
+
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant : org/dexpace/sdk/core/auth/TokenCredential {
+	public static final field Companion Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Companion;
+	public synthetic fun <init> (Ljava/net/URL;Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$ClientCredentials;Lorg/dexpace/sdk/core/serde/Serde;Ljava/util/List;Ljava/time/Duration;Lorg/dexpace/sdk/core/config/Clock;Lorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun getToken (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Lorg/dexpace/sdk/core/auth/BearerToken;
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder : org/dexpace/sdk/core/SdkBuilder {
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant;
+	public final fun clientAuthentication (Lorg/dexpace/sdk/core/auth/ClientAuthentication;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clientId (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clientSecret (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clock (Lorg/dexpace/sdk/core/config/Clock;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun defaultLifetime (Ljava/time/Duration;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun parameter (Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun serde (Lorg/dexpace/sdk/core/serde/Serde;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun toString ()Ljava/lang/String;
+	public final fun tokenUrl (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+}
+
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+}
+
 public final class org/dexpace/sdk/core/auth/HttpBasicAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
