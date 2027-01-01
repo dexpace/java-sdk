@@ -129,49 +129,25 @@ where `BeforeRequest` throws bypass `AfterError`).
 
 ### WU-2: Typed HttpException hierarchy
 
-**Status: shipped.** The hierarchy lives in `sdk-core/.../http/response/exception` — `HttpException`,
-the per-status subclasses in `HttpExceptions.kt`, `NetworkException`, and `HttpExceptionFactory`.
-One change from the original sketch: `retryable` is **derived**, not hand-set per subclass. The
-base class computes `retryable = RetryUtils.isRetryable(status.code)` once at construction, so the
-flag can never drift from the live retry policy. That single source of truth also fixes two codes
-the original per-subclass table got wrong: **408 is retryable** (it has its own
-`RequestTimeoutException`) and **501 / 505 are not**.
+**Status: shipped, later superseded.** The hierarchy now lives in `org.dexpace.sdk.core.errors`
+(`SdkException`, `HttpException` with `HttpException.from(response)`, `ErrorResponse`,
+`ClientErrorException`, `ServerErrorException`, the per-status subclasses in `HttpExceptions.kt`,
+`TransportException`, `CallTimeoutException`, and `CallCancelledException`), while the SPI
+`NetworkException` and `DeadlineExceededException` live in `org.dexpace.sdk.core.client`. See
+[docs/http.md](http.md).
 
 **Dependencies:** none.
 
-**Files (create):**
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpException.kt` — abstract base. Fields: `status: Status`, `headers: Headers`, `body: ResponseBody?`, `retryable: Boolean` (derived from `RetryUtils.isRetryable(status.code)`), `cause: Throwable?`.
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptions.kt` — concrete subclasses, one per common status (none sets its own `retryable`; the base derives it):
-  - `BadRequestException` (400)
-  - `UnauthorizedException` (401)
-  - `ForbiddenException` (403)
-  - `NotFoundException` (404)
-  - `MethodNotAllowedException` (405)
-  - `RequestTimeoutException` (408, retryable)
-  - `ConflictException` (409)
-  - `GoneException` (410)
-  - `PayloadTooLargeException` (413)
-  - `UnsupportedMediaTypeException` (415)
-  - `UnprocessableEntityException` (422)
-  - `TooManyRequestsException` (429, retryable)
-  - `InternalServerErrorException` (500, retryable)
-  - `BadGatewayException` (502, retryable)
-  - `ServiceUnavailableException` (503, retryable)
-  - `GatewayTimeoutException` (504, retryable)
-  - `ClientErrorException` / `ServerErrorException` — generic 4xx / 5xx fallbacks.
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/NetworkException.kt` — sibling type (no status; for connect/read failures; always retryable).
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt` — `fun fromResponse(response): HttpException` switch.
-
-**Files (modify):**
+**Original sketch (superseded):**
+- `HttpException` base carrying a connection-free `ErrorResponse` snapshot and concrete subclasses
+  per canonical status (`BadRequestException` 400, `UnauthorizedException` 401,
+  `ForbiddenException` 403, `NotFoundException` 404, `MethodNotAllowedException` 405,
+  `RequestTimeoutException` 408, `ConflictException` 409, `GoneException` 410,
+  `PayloadTooLargeException` 413, `UnsupportedMediaTypeException` 415,
+  `UnprocessableEntityException` 422, `TooManyRequestsException` 429,
+  `InternalServerErrorException` 500, `BadGatewayException` 502, `ServiceUnavailableException` 503,
+  `GatewayTimeoutException` 504, plus `ClientErrorException` / `ServerErrorException` bases).
 - `docs/http.md` — document the hierarchy.
-
-**Acceptance criteria:**
-- `HttpExceptionFactory.fromResponse(response)` returns the correct subclass for each canonical status.
-- Unknown status falls back to either `ClientErrorException` (4xx) or `ServerErrorException` (5xx) generic class.
-- `retryable` is read-only and derived at construction from `RetryUtils.isRetryable(status.code)`, so it always mirrors the live retry policy.
-- Body is exposed as `ResponseBody?` (lazy stream), **not** eagerly buffered into a string.
-- `@JvmOverloads` on public constructors.
-- Unit tests for factory dispatch + retryable flag values.
 
 **Estimated complexity:** Low-Medium. ~1.5-2 days.
 
@@ -179,26 +155,23 @@ the original per-subclass table got wrong: **408 is retryable** (it has its own
 
 ### WU-3: Retry pipeline step
 
-**Status: shipped.** `RetrySettings`, `RetryRecovery`, `BackoffCalculator`, and `RetryAfterParser`
-are all in `sdk-core/.../pipeline/step/retry`.
+**Status: shipped, later superseded by the plugin pipeline.** The original step-based retry types
+were replaced by the built-in `Retry` plugin (`Retry`, `RetryStage`, `RetryBackoff`, `RetryAfter`)
+in `org.dexpace.sdk.core.http.pipeline.plugins`. See [docs/pipelines.md](pipelines.md).
 
 **Goal.** Build the best-in-class retry step combining Square's `Retry-After` /
 `X-RateLimit-Reset` parsing with gax's per-attempt shrinking deadline algorithm.
 
-**Dependencies:** WU-1 (uses `ResponseRecoveryStep`), WU-2 (uses `HttpException.retryable`).
+**Dependencies:** WU-1, WU-2.
 
-**Files (create):**
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetrySettings.kt` — immutable settings via Builder: `totalTimeout`, `initialDelay`, `delayMultiplier`, `maxDelay`, `maxAttempts`, `jitter` (fraction 0.0..1.0), `retryableStatuses: Set<Int>`, `retryableMethods: Set<Method>`.
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetryRecovery.kt` — implements both `ResponseRecoveryStep` (decide retry on failure) and a `RequestPipelineStep` (records attempt start). Uses `ScheduledExecutorService` for delay (never `Thread.sleep`).
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/pipeline/step/retry/BackoffCalculator.kt` — exponential backoff + symmetric jitter; deadline-shrinking cap (per gax).
-- `sdk-core/src/main/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetryAfterParser.kt` — `Retry-After` (numeric seconds OR HTTP date) + `X-RateLimit-Reset` (Unix epoch) parsing. Precedence: `Retry-After` numeric > `Retry-After` HTTP-date > `X-RateLimit-Reset` > exponential fallback.
-
-**Files (modify):**
+**Original sketch (superseded):**
+- `RetrySettings` / `Retry` plugin with `RetryBackoff` (exponential backoff + symmetric jitter)
+  and `RetryAfter` (`Retry-After` numeric seconds or HTTP-date + `X-RateLimit-Reset`).
 - `docs/architecture.md` — Cancellation section: cross-reference retry.
 
 **Critical rules:**
 - **Idempotency-aware.** Retry only when (a) request method is in `retryableMethods` (default: GET/HEAD/OPTIONS/PUT/DELETE), OR (b) request body's `isReplayable()` returns true.
-- **No `Thread.sleep`.** Use `ScheduledExecutorService` injected via settings (default = lazily-created single-thread scheduler).
+- **No `Thread.sleep`.** Use `ScheduledExecutorService` when supplied on async pipelines.
 - **Interrupt-respect.** If interrupted while waiting for next attempt: restore flag via `Thread.currentThread().interrupt()`, throw `InterruptedIOException`.
 - **Deadline shrinkage.** Each attempt's effective timeout = min(per-attempt-timeout, totalTimeout - elapsed - nextDelay). Don't let the last attempt exceed the user's total budget.
 
@@ -374,13 +347,13 @@ defaults (per Square: `FAIL_ON_UNKNOWN_PROPERTIES=false`, `WRITE_DATES_AS_TIMEST
 
 ### WU-9: Pagination primitives
 
-> Superseded by #30 (pagination unification): `Page` now exposes the raw per-page `Response` and is `Closeable` (materialized `items` and derived `statusCode` / `headers` / `request` survive `close()`), strategies return `PageInfo` (`nextRequest == null` = end of stream), and `SimplePage` was removed.
+> Superseded: `Page<T>` is now a plain detached value (not `Closeable`; the walk closes each response immediately after `PaginationStrategy.parse` returns), `Paginator<T, P>` implements `Iterable<T>` directly alongside `pages()` and `pagesFrom(...)`, and `AsyncPaginator<T, P>` is the non-blocking counterpart.
 
-**Status: shipped.** `Page`, `Paginator`, `PaginationStrategy`, and the three strategies
-(`Cursor` / `PageNumber` / `LinkHeader`) are in `sdk-core/.../pagination`, alongside the
-helper type `RequestRebuilder`. `Paginator` gained a `maxPages` safety cap
-(default `Long.MAX_VALUE`) beyond the original sketch, to bound runaway iteration against servers
-that never advance their cursor.
+**Status: shipped, later unified.** `Page`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`,
+and the three strategies (`Cursor` / `PageNumber` / `LinkHeader`) live in
+`sdk-core/.../pagination`, using `RequestExtensions.withQueryParameter` in `http.request`.
+`Paginator` carries a `maxPages` safety cap (default `Long.MAX_VALUE`) and stops or fails on
+non-advancing cursors.
 
 **Goal.** Add a generic pagination primitive set sized to cover the common cursor / page-number /
 link-header strategies without over-engineering. Sync first; async adapter follow-up.
@@ -409,19 +382,17 @@ link-header strategies without over-engineering. Sync first; async adapter follo
 
 ### WU-10: auth (shipped in `sdk-core`, not a separate module)
 
-**Status: shipped, but not as the `sdk-auth` module this WU sketched.** Auth landed inside
-`sdk-core` rather than a standalone module, and the type names differ from the sketch below — the
-abstractions are credential-and-challenge-shaped instead of `AuthProvider`-shaped:
+**Status: shipped in `sdk-core`, later unified onto the `Auth` plugin.** Auth landed inside
+`sdk-core` rather than a standalone module:
 
-- **Credentials** (`sdk-core/.../auth`): a sealed `Credential` interface with `BearerToken`
-  (plus `BearerTokenProvider` for rotation) and `KeyCredential` / `NamedKeyCredential`. No
-  `AuthProvider` / `BasicAuthProvider` / `OAuth2ClientCredentialsProvider` types — the planned
-  OAuth client-credentials flow did **not** ship.
-- **Challenge handling** (RFC 7235): `AuthChallengeParser` + `AuthenticateChallenge`, with
-  `BasicChallengeHandler`, `DigestChallengeHandler`, and `CompositeChallengeHandler`.
-- **Pipeline steps** (`sdk-core/.../http/pipeline/steps`): an abstract `AuthStep` pillar at
-  `Stage.AUTH`, with concrete `BearerTokenAuthStep` and `KeyCredentialAuthStep`. The challenge
-  retry hook lives on `AuthStep` itself rather than in a separate `UnauthorizedRecoveryStep`.
+- **Authenticators & credentials** (`sdk-core/.../auth`): `Authenticator`,
+  `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator` (backed by
+  `TokenCredential`, `ClientCredentialsGrant`, `BearerToken`, and internal `BearerTokenCache`),
+  `HttpDigestAuthenticator` (RFC 7616 challenge-response with nonce caching),
+  `SecurityRequirement`, and `AuthChallengeParser` / `AuthChallenge`.
+- **Pipeline plugin** (`sdk-core/.../http/pipeline/plugins/Auth.kt`): the `Auth` slot plugin
+  dispatches configured authenticators by `SecurityRequirement` on trusted HTTPS origins and
+  handles `401` challenge replays.
 
 The remaining body of this WU is the original sketch, kept for the design rationale; the type
 names and module layout above are authoritative.
@@ -467,9 +438,9 @@ names and module layout above are authoritative.
 Out of scope for the phases above. Two of the original four have since shipped:
 
 - **WU-11: webhook-signature verification** — HMAC-SHA256/SHA1 verifier with constant-time compare + replay protection (Square's `WebhooksHelper` done right). **Still unbuilt.**
-- **WU-12: metrics seam** — **shipped** in `sdk-core/.../instrumentation/metrics` (`Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter`), distinct from the tracing vocabulary.
+- **WU-12: metrics seam** — replaced by `Monitor` + `CoreEvents` (`sdk-core` carries no metrics SPI; see `README.md` for the OpenTelemetry `Meter` recipe).
 - **Configuration Settings → Context resolution split** — gax's `StubSettings` → `ClientSettings` → `ClientContext` pattern adapted. **Still unbuilt.**
-- **Streaming responses (SSE)** — **shipped** as the `sdk-core/.../http/sse` package (`ServerSentEvent`, `ServerSentEventReader`, `ServerSentEventListener`); the Reactor adapter exposes the SSE → `Flux` backpressure path.
+- **Streaming responses (SSE)** — **shipped** as the `sdk-core/.../http/sse` package (`ServerSentEvent`, `ServerSentEventReader`, `EventStream`, `IncompleteEvent`, `SseMapper`); the coroutines and Reactor adapters expose `Flow` and `Flux` SSE streams.
 
 ## Execution Protocol
 
@@ -499,7 +470,7 @@ When dispatching a subagent for a work unit, the briefing should include:
 You are implementing WU-X: <title>.
 
 ## Context
-- Repo: /Users/omar/IdeaProjects/dexpace/java-sdk
+- Repo: <repo-root>
 - Branch: phase-N/wu-X (create from <base-branch>)
 - Plan reference: docs/implementation-plan.md § WU-X
 

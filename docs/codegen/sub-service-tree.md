@@ -95,11 +95,11 @@ Each service node has a single implementation class. Its raw tier is an inner cl
 // GENERATED: illustrative target output (outline; see service-method-tiers.md).
 internal class ModelServiceImpl(
     private val sender: Sender,
-    serde: Serde,
+    private val serde: Serde,
     private val baseUrl: String,
 ) : ModelService {
     private val retrieveHandler: ResponseHandler<Model> =
-        successOnly(ResponseHandler { it.deserialize(serde, Model::class.java) })
+        ResponseHandler.decoding(serde, TypeRef.of(Model::class.java))
 
     // Eager, not lazy: stateless, cheap, and every cooked call goes through it.
     private val raw: WithRawResponseImpl = WithRawResponseImpl()
@@ -115,10 +115,8 @@ internal class ModelServiceImpl(
         override fun retrieve(
             params: ModelRetrieveParams,
             options: RequestOptions,
-        ): ParsedResponse<Model> {
-            val callOptions = withOperationName(options, params.operationName)
-            return sender.send(params.toRequest(baseUrl), callOptions).parseWith(retrieveHandler)
-        }
+        ): ParsedResponse<Model> =
+            sender.send(params.toRequest(baseUrl, serde), options).parseWith(retrieveHandler)
     }
 }
 ```
@@ -178,20 +176,20 @@ every raw method without another tree of interfaces and accessors.
   side-effect free (references plus stateless handlers), which the `PUBLICATION` choice relies on,
   and the whole graph shares one pipeline and one serde.
   The serde is typed as the core `Serde` all the way down, because the generated handlers decode
-  through `Response.deserialize(serde, …)` and never name a codec type (see
-  [service-method-tiers.md](service-method-tiers.md)). No node downcasts it. An operation with a
-  parametric success type such as `List<Model>` needs the configured `Serde` to resolve generics,
-  as `JacksonSerde` does. That is a requirement on the serde the client is configured with, not on
-  the node types.
+  through `ResponseHandler.decoding(serde, …)` (`Response.decode`) and never name a codec type (see
+  [service-method-tiers.md](service-method-tiers.md)). No node downcasts it. Every `Serde`
+  implementation resolves full generic `TypeRef` targets (`SERDE-3`, `SERDE-13`).
   The async tree mirrors this over the same `Sender` via `Sender.sendAsync`, with no separate
   async pipeline or client SPI. That pipeline likewise excludes `HttpErrorMapping`, or the root
   rejects or strips it.
 
-- **Nodes hold no per-call state.** Per-call `RequestOptions` (including `operationName`) arrive as
-  a method argument (see [service-method-tiers.md](service-method-tiers.md)). The runtime creates a
-  single per-call `Call` object for every `send` / `sendAsync` (`CALL-1`) and passes it to hooks,
-  interceptors, authenticators, and transports; there is no context chain or process-wide call
-  store. Generated operations assemble requests with `OperationRequest.toRequest(baseUrl)`.
+- **Nodes hold no per-call state.** Per-operation defaults (`operationName`, `security`, timeouts)
+  ride on `OperationRequest.options` onto `Request.options`, and per-call `RequestOptions` arrive
+  as a method argument and layer on top (see [service-method-tiers.md](service-method-tiers.md)).
+  The runtime creates a single per-call `Call` object for every `send` / `sendAsync` (`CALL-1`)
+  and passes it to hooks, interceptors, authenticators, and transports; there is no context chain
+  or process-wide call store. Generated operations assemble requests with
+  `OperationRequest.toRequest(baseUrl, serde)`.
 
 ## Runtime references
 

@@ -79,16 +79,16 @@ case's result on both trees.
 ## Check each crossing of an auth scheme's optional inputs, its header set on a Request
 `auth-scheme-input-crossings`
 
-- **Rule.** A scheme handler change
-  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt`,
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandler.kt`) is read against
+- **Rule.** An auth scheme change
+  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/HttpDigestAuthenticator.kt`,
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestSessions.kt`,
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/HttpBasicAuthenticator.kt`) is read against
   RFC 7616 or RFC 7617 and AUTH-14 to AUTH-22 in `docs/product-spec.md` at each crossing of its
-  optional inputs: `-sess` with and without `qop`, and `isProxy` with origin-form, absolute-form
-  and `CONNECT` targets, where #338 records AUTH-16, AUTH-17 and AUTH-22 contradicting RFC 7616;
-  `charset` with non-ASCII username, realm and password; a credential holding the delimiter (a
-  Basic user-id's `:`). Each crossing's test sets the header on a `Request`, whose validation a
-  string assertion skips.
+  optional inputs: `-sess` with and without `qop`; `charset` with non-ASCII username, realm and
+  password; `userhash=true`; and a credential holding the delimiter (a Basic user-id's `:`). Each
+  crossing's test sets the header on a `Request`, whose validation a string assertion skips.
 - **Why.** `MD5-sess` without `qop` hashed a `cnonce` it never sent (#288); a `CONNECT` challenge
   rendered `/` as its `uri` (#290); `José` yielded a header `Request` rejects (#251).
-- **Probe.** At `941cb74`, `DigestChallengeHandler("user", "pw")` answers a `qop`-less `MD5-sess`
-  challenge with no `cnonce`, and two identical calls differ in `response`.
+- **Probe.** Pass a `qop`-less `MD5-sess` challenge and a UTF-8 username through
+  `HttpDigestAuthenticator` inside `Auth`: the former is declined (`AUTH-16`) and the latter sends
+  RFC 8187 `username*` (`AUTH-22`) on a validated `Request`.

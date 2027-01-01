@@ -1,9 +1,11 @@
 # I/O Module — Pluggable Stream Contracts
 
 This document covers the design of the `org.dexpace.sdk.core.io` package: a small set of
-interface contracts in `sdk-core` plus an `IoProvider` seam that lets the SDK sit on top of
-any streams library. The current implementation is `sdk-io-okio3` (Okio 3.x); additional
-adapters (Okio 2, plain `java.io`, custom) can be added by implementing one interface.
+interface contracts in `sdk-core`, a built-in JDK implementation used by default, and an
+`IoProvider` seam that lets consumers swap in another streams library. An optional Okio 3.x
+adapter ships in `sdk-io-okio3` (`Io.installProvider(OkioIoProvider)`); additional adapters can
+be added by implementing one interface and verified against `IoProviderContract` in
+`sdk-plugin-testing`.
 
 ## Table of Contents
 
@@ -14,29 +16,30 @@ adapters (Okio 2, plain `java.io`, custom) can be added by implementing one inte
     - [Buffer](#buffer)
     - [IoProvider](#ioprovider)
     - [Io](#io)
+- [Replayability](#replayability)
+- [FileRequestBody and transports](#filerequestbody-and-transports)
+- [MAX_BYTE_ARRAY_SIZE](#max_byte_array_size)
 - [Lifecycle Integration](#lifecycle-integration)
 - [Body Logging](#body-logging)
 - [Writing an Adapter](#writing-an-adapter)
+- [Performance](#performance)
 - [Design Decisions](#design-decisions)
 
 ---
 
 ## Why This Shape
 
-The SDK does not implement memory streams itself. Building a from-scratch segment pool gets
-in the way of three goals:
+The SDK separates its stream contracts from any third-party I/O dependency for three reasons:
 
-1. **Keep `sdk-core` zero-dep.** A purpose-built segment pool means a lot of internal code
-   that has to ship in every consumer's jar whether they want it or not.
-2. **Let consumers pick the I/O lib.** Some consumers want Okio 3.x. Some are stuck on Okio
-   2.x because of transitive constraints. Some want plain `java.io` for the smallest
-   classpath. The SDK should not force this choice.
-3. **Keep contracts small.** HTTP needs byte arrays, UTF-8 strings, lines, peek, and `java.io`
+1. **Keep `sdk-core` free of third-party I/O dependencies.** `sdk-core` ships an internal
+   JDK-backed `IoProvider` (`JdkIoProvider`) so callers need no extra I/O module out of the box
+   and take on zero extra runtime dependencies.
+2. **Let consumers opt into another I/O library.** Consumers that already depend on Okio 3.x
+   can add `sdk-io-okio3` and install `OkioIoProvider` once at startup via
+   `Io.installProvider(OkioIoProvider)`.
+3. **Keep contracts small.** HTTP needs byte arrays, UTF-8/charset strings, peek, and `java.io`
    bridges. It does not need varints, hex, or binary numerics. The contract reflects what
    the HTTP layer actually calls.
-
-So `sdk-core/io/` ships **interfaces only**. The HTTP layer consumes the interfaces; an
-adapter module (`sdk-io-okio3`) wires a real implementation in once at startup.
 
 ## Contracts
 
@@ -64,23 +67,19 @@ The HTTP-pragmatic typed surface. This is what request/response body code actual
 
 ```kotlin
 interface BufferedSource : Source {
-    val buffer: Buffer
     fun isExhausted(): Boolean
     fun readByte(): Byte
     fun readByteArray(): ByteArray
     fun readByteArray(byteCount: Long): ByteArray
     fun readUtf8(): String
     fun readUtf8(byteCount: Long): String
-    fun readUtf8Line(): String?
     fun readString(charset: Charset): String
     fun peek(): BufferedSource
     fun inputStream(): InputStream
     fun skip(byteCount: Long)
-    fun slice(offset: Long, byteCount: Long): BufferedSource
 }
 
 interface BufferedSink : Sink {
-    val buffer: Buffer
     fun write(source: ByteArray): BufferedSink
     fun write(source: ByteArray, offset: Int, byteCount: Int): BufferedSink
     fun writeAll(source: Source): Long
@@ -88,16 +87,14 @@ interface BufferedSink : Sink {
     fun writeUtf8(string: String, beginIndex: Int, endIndex: Int): BufferedSink
     fun writeString(string: String, charset: Charset): BufferedSink
     fun outputStream(): OutputStream
-    fun emit(): BufferedSink
 }
 ```
 
-The surface is intentionally small — fluent chains return `BufferedSink`, reads are
-exception-on-EOF for typed forms (`readByte`, `readUtf8(byteCount)`) and null-on-EOF for
-line reads, matching the Okio convention so adapters can pass through cheaply. `peek()` and
-`slice(offset, byteCount)` both return non-consuming views — `peek()` over the whole
-remaining source, `slice` over a length-bounded window — so logging and signing can read
-the same bytes without advancing the primary cursor.
+The surface is intentionally small — fluent chains return `BufferedSink`, and typed fixed-length
+reads (`readByte`, `readByteArray(byteCount)`, `readUtf8(byteCount)`, `skip`) throw
+`EOFException` on premature EOF. `peek()` returns an independent non-consuming view over the
+remaining source so logging and inspection can read bytes without advancing the primary cursor.
+Callers needing line-by-line reading wrap `inputStream()` in a `BufferedReader`.
 
 ### Buffer
 
@@ -109,16 +106,15 @@ interface Buffer : BufferedSource, BufferedSink {
     fun snapshot(): ByteArray            // immutable copy
     fun clear()
     fun copyTo(out: Buffer, offset: Long = 0, byteCount: Long = size - offset): Buffer
-    override val buffer: Buffer get() = this
 }
 ```
 
-Buffers are cheap; the adapter decides whether to pool internally. Calling
+Buffers are cheap; the adapter decides how to segment or pool internally. Calling
 `IoProvider.buffer()` always returns a fresh instance from the adapter's perspective.
 
 ### IoProvider
 
-The single factory seam between `sdk-core` and the adapter.
+The single factory seam between `sdk-core` and a concrete I/O implementation.
 
 ```kotlin
 interface IoProvider {
@@ -131,58 +127,58 @@ interface IoProvider {
 }
 ```
 
-Replaces what was previously two `ServiceLoader`-backed companion factories. One interface,
-explicit installation, no global magic.
+One interface, built-in default in `sdk-core`, optional explicit override, no classpath discovery
+magic.
 
 ### Io
 
 ```kotlin
 object Io {
-    val provider: IoProvider                          // explicit install, then ServiceLoader; throws if 0 or >1
+    val provider: IoProvider                          // installed provider, or built-in JDK provider; never throws
     fun installProvider(provider: IoProvider)
 }
 ```
 
-An explicit `Io.installProvider(OkioIoProvider)` always wins. When no explicit provider has been
-installed, `Io.provider` auto-discovers a single `IoProvider` on the classpath via
-`ServiceLoader` (checking the thread-context classloader first), caches it process-wide, and
-throws `IllegalStateException` with an actionable message when zero or multiple providers are
-found.
+By default, `Io.provider` returns `sdk-core`'s built-in JDK provider (`JdkIoProvider`) and never
+throws. Applications that want another provider (such as `OkioIoProvider` from `sdk-io-okio3`)
+install it explicitly once at startup via `Io.installProvider(OkioIoProvider)`. Installing a
+provider still succeeds even if `Io.provider` was already read with the built-in default (`IO-33`).
 
 `installProvider` is idempotent for the same instance: re-installing the provider that is
-already installed is a no-op, while installing a *different* provider over an existing one
-throws `IllegalStateException` rather than silently overwriting. For scoped overrides — the
+already installed is a no-op, while installing a *different* provider over an already-installed
+one throws `IllegalStateException` rather than silently overwriting. For scoped overrides — the
 test pattern of swapping in a fake for the duration of a block — use
-`org.dexpace.sdk.core.testing.withIoProvider`, shipped in the `sdk-core` test-fixtures
-artifact. It saves the current provider, installs the fake, runs the block, and restores
-the original even on exception, all over the same `internal` swap seam.
+`org.dexpace.sdk.core.testing.withIoProvider`, shipped in `sdk-plugin-testing`. It saves the
+current provider, installs the fake, runs the block, and restores the original even on exception,
+all over the same `@InternalDexpaceApi` swap seam (`Io.swapProvider`).
 
 ## Replayability
 
-`RequestBody` exposes `isReplayable()` and `toReplayable(provider)`. The pipeline's retry,
-redirect, and auth-replay slots check `isReplayable()` and never buffer a single-use body
-automatically; callers that may need to resend a single-use body call `toReplayable()` before
-sending to get a body whose `writeTo` can be invoked any number of times producing identical bytes.
+`RequestBody` exposes `isReplayable()` and the final method `toReplayable(maxBytes: Long)`. The
+pipeline's retry, redirect, and auth-replay slots check `isReplayable()` and never buffer a
+single-use body automatically; callers that may need to resend a single-use body call
+`toReplayable(maxBytes)` before sending to get a replayable in-memory copy bounded by `maxBytes`
+(throwing `BodyTooLargeException` if the declared length or streamed byte count exceeds
+`maxBytes`).
 
 Built-in bodies and their replayability:
 
-| Factory                                  | `isReplayable()` | Replay strategy                                                |
-|------------------------------------------|------------------|----------------------------------------------------------------|
-| `create(bytes: ByteArray, …)`            | true             | Reuses the same array                                          |
-| `create(content: String, …)`             | true             | Encodes once, reuses the byte array                            |
-| `create(formData: Map, …)`               | true             | Pre-encodes the form payload as bytes                          |
-| `create(buffer: Buffer, …)`              | true             | Non-consuming `peek()` per write                               |
-| `create(file: Path, …)` / `FileRequestBody` | true          | Re-reads the file per write, in chunks of at most 64 KiB       |
-| `create(input: InputStream, length, …)` when `markSupported()` and `length <= MAX_BYTE_ARRAY_SIZE` | true | `mark()` at construction; `reset()` per write — zero memory copy |
-| `create(input: InputStream, length, …)` otherwise | false   | Single-use; `toReplayable` drains into an in-memory buffer     |
-| `create(source: BufferedSource, …)`      | false            | Single-use; `toReplayable` drains into an in-memory buffer     |
+| Factory                                      | `isReplayable()` | Replay strategy                                                                  |
+|----------------------------------------------|------------------|----------------------------------------------------------------------------------|
+| `RequestBody.create(bytes: ByteArray, …)`    | true             | Reuses the same array                                                            |
+| `RequestBody.create(content: String, …)`     | true             | Strictly encodes once using `mediaType`'s charset (UTF-8 default), reuses bytes  |
+| `RequestBody.form(fields: QueryParams)`      | true             | Pre-encodes the `application/x-www-form-urlencoded` payload in insertion order   |
+| `RequestBody.encoded(serde, value, type, …)` | true             | Encodes eagerly through `serde` into a byte array                                |
+| `RequestBody.create(file: Path, …)` / `FileRequestBody` | true  | Re-reads the file per write, in chunks of at most 64 KiB                         |
+| `RequestBody.create(input: InputStream, contentLength, …)` | false | Always single-use (ignores `markSupported()`); `toReplayable(maxBytes)` buffers  |
 
-The default `toReplayable` on the base class drains `writeTo` once into `provider.buffer()`
-and returns a buffer-backed body. Already-replayable bodies short-circuit to `return this`,
-so the cost of calling `toReplayable` on a byte-array body is zero.
+`toReplayable(maxBytes)` on an already-replayable body short-circuits to `return this`, so the
+cost of calling it on a byte-array, string, form, encoded, or file body is zero. For a
+single-use body, it drains `writeTo` once through a capping sink into `Io.provider.buffer()`
+and returns a byte-array-backed body.
 
-After `toReplayable` returns on a non-replayable body, **the original body is consumed** —
-its underlying source has been drained. Continue with the returned value.
+After `toReplayable(maxBytes)` runs on a non-replayable body, **the original body is consumed** —
+its underlying stream has been drained. Continue with the returned value.
 
 ## FileRequestBody and transports
 
@@ -200,18 +196,18 @@ transport's sink from the interrupting thread while it is still in use.
 `Buffer.MAX_BYTE_ARRAY_SIZE` (`Int.MAX_VALUE - 8`) is the JVM's effective single-byte-array
 limit. `Buffer.snapshot()` throws `IllegalStateException` with an actionable message when
 the buffer exceeds it; callers should stream via `inputStream()` or `copyTo(out)` instead.
-`Response.buffer(maxBytes)` and `Response.peek(maxBytes)` enforce bounds within
-`0..Buffer.MAX_BYTE_ARRAY_SIZE`.
+`Response.buffer(maxBytes)`, `Response.peek(maxBytes)`, and `RequestBody.toReplayable(maxBytes)`
+enforce bounds within `0..Buffer.MAX_BYTE_ARRAY_SIZE`.
 
 ## Lifecycle Integration
 
 **Request side.** `RequestBody.writeTo(sink: BufferedSink)` is the integration point.
 Body implementations call typed write methods (`writeUtf8`, `write(byteArray)`, `writeAll`)
 on the sink — they never touch the provider directly. The transport layer constructs the
-sink via `Io.provider.sink(outputStream)` and passes it in. The form-body factory
-(`RequestBody.create(formData, charset)`) percent-encodes the payload into a byte array
-once at construction, so the resulting body is replayable and needs no provider lookup at
-send time.
+sink via `Io.provider.sink(outputStream)` and passes it in. `RequestBody.form(QueryParams)`
+percent-encodes the payload into a byte array once at construction, so the resulting body is
+replayable and needs no provider lookup at send time. `TransferProgress` wraps a `RequestBody`
+or `ResponseBody` with a `ProgressListener` to observe uploaded and downloaded byte counts.
 
 **Response side.** `ResponseBody.source(): BufferedSource` is the integration point. The
 transport layer wraps the response `InputStream` via `Io.provider.source(inputStream)`
@@ -246,27 +242,26 @@ To add a new I/O implementation:
 3. Implement `IoProvider`. The whole surface is six methods.
 4. Expose a single public type (recommended: a Kotlin `object` named `<Library>IoProvider`).
 5. Mark every adapter class `internal` so callers see only the contracts.
-6. Register the provider via `META-INF/services/org.dexpace.sdk.core.io.IoProvider` for
-   `ServiceLoader` auto-discovery and document `Io.installProvider(YourProvider)` in your README.
+6. Verify conformance by subclassing `IoProviderContract` from `sdk-plugin-testing`, and document
+   `Io.installProvider(YourProvider)` in your README.
 
-`sdk-io-okio3` is the reference implementation — see `OkioIoProvider.kt` and the
+`sdk-io-okio3` is the reference adapter implementation — see `OkioIoProvider.kt` and the
 `internal/` package next to it.
 
 ## Performance
 
-The contract is shaped so adapters can implement the hot paths with **no per-call byte
-copies** when both sides of an operation use the same adapter. With the bundled
-`sdk-io-okio3` provider:
+The contract is shaped so providers can implement the hot paths with **no per-call byte
+copies** when both sides of an operation use the same provider (both the built-in segmented
+`JdkIoProvider` and the optional `sdk-io-okio3` provider do):
 
 - **`BufferedSink.write(source: Buffer, byteCount: Long)`** — segment ownership transfer.
   Bytes leave the source buffer and enter the sink buffer in O(segments), not O(bytes).
-- **`Buffer.copyTo(out: Buffer, offset, byteCount)`** — segment reference share. The
-  destination buffer gains read access to the source's segments by ref-count increment.
-- **`BufferedSink.writeAll(source: Source)`** — when the source is also Okio-backed,
-  delegates directly to `okio.BufferedSink.writeAll(okio.Source)` which drains in a single
-  segment-transferring loop.
-- **`BufferedSource.peek()`** — non-consuming view backed by segment refs. Multiple previews of
-  a buffered source cost O(viewers), not O(bytes × viewers).
+- **`Buffer.copyTo(out: Buffer, offset, byteCount)`** — segment copy/share without allocating
+  a flat intermediate array across the whole buffer.
+- **`BufferedSink.writeAll(source: Source)`** — drains directly in a segmented loop (and in
+  `sdk-io-okio3`, delegates directly to `okio.BufferedSink.writeAll(okio.Source)` when both
+  sides are Okio-backed).
+- **`BufferedSource.peek()`** — non-consuming view over the underlying buffered segments.
 
 The HTTP integration code is built to use these fast paths:
 
@@ -282,7 +277,7 @@ The HTTP integration code is built to use these fast paths:
   whereas `write(ByteArray)` and `OutputStream` writes mirror directly into the tap and forward
   directly to `primary` without staging. Once `tapLimit` is reached, mirroring stops and
   `ObservedRequestBody`'s tap bypasses the lock to update only an `AtomicLong` byte counter.
-- `RequestBody.create(formData, …)` percent-encodes the payload into a byte array at
+- `RequestBody.form(QueryParams)` percent-encodes the payload into a byte array at
   construction, so the send path is a plain `write(bytes)` with no provider lookup at all.
 
 ### Bounded previews
@@ -298,7 +293,7 @@ If you're writing a new `IoProvider`:
 
 - Implement `Source.read(sink: Buffer, byteCount)` with an `is`-check fast path for your
   own concrete `Buffer` type. Use a byte-array fallback only when the destination is a
-  foreign adapter.
+  foreign provider.
 - Same for `Sink.write(source: Buffer, byteCount)` — fast path when source is your buffer.
 - Cache adapter wrappers across calls when bridging foreign primitives — Okio reuses the
   same buffer reference across a buffered consumer's lifetime, so the wrapper allocation
@@ -310,14 +305,14 @@ If you're writing a new `IoProvider`:
 
 ## Design Decisions
 
-### Explicit override with ServiceLoader fallback
+### Built-in default provider with explicit opt-in override
 
-Earlier versions relied on bare `ServiceLoader` discovery alone (silent failures and
-non-deterministic `.first()` selection when multiple providers were present). `Io.provider` now
-combines both: an explicit `Io.installProvider(...)` always wins, and when none is installed,
-`ServiceLoader` resolves a single provider on the classpath and fails loudly with
-`IllegalStateException` if zero or multiple providers are found. Tests use `withIoProvider(...)`
-for scoped overrides.
+Earlier versions relied on classpath discovery, which required consumers to add an extra I/O
+adapter module and could fail under shaded jars, custom classloaders, or conflicting classpath
+entries. `sdk-core` now ships an internal JDK-backed `IoProvider` (`JdkIoProvider`) as the
+default so the SDK works out of the box with no bootstrap call. Applications that want another
+implementation (such as `OkioIoProvider`) install it explicitly with `Io.installProvider(...)`.
+Tests use `withIoProvider(...)` from `sdk-plugin-testing` for scoped overrides.
 
 ### Single IoProvider over separate source/sink factories
 
@@ -333,10 +328,9 @@ adapter still had to stub. Dropping them makes adapter implementations smaller. 
 that wants NIO interop can implement `ReadableByteChannel` separately on its concrete
 class.
 
-### `val buffer: Buffer` on Buffered* interfaces
+### No public internal staging `buffer` property
 
-Every `BufferedSource` and `BufferedSink` exposes a `buffer` property. This is the
-adapter's *internal* staging buffer — for `Buffer` it's `this`; for an Okio-backed source
-it wraps `okio.BufferedSource.buffer`. The legitimate use is fast-path transfer in
-`writeAll(source)` when both sides happen to be the same kind of adapter (avoids extra
-copies). Mutating the returned buffer directly is undefined behavior.
+`BufferedSource` and `BufferedSink` intentionally omit a public `buffer` accessor. Exposing an
+adapter's internal staging buffer invites callers to mutate internal state out of band, while
+same-provider fast paths (`writeAll`, `copyTo`, `read`) can inspect their own internal types
+directly without enlarging the public contract.

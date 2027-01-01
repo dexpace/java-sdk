@@ -10,30 +10,30 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 ## Reject at build() what no call can honour, and drop nothing silently
 `builder-rejects-unusable-settings`
 
-- **Rule.** `build()` rejects a setting that would make each call throw or that a transport cannot
-  apply, with an `IllegalArgumentException` naming it: a zero or negative timeout, a negative count,
-  a proxy type it cannot route. A positive timeout under the native unit clamps up to it, never
-  truncating to zero. A value dropped for a fallback the spec names is logged at WARN, as
-  `JdkHttpTransport` logs `ProxyOptions.challengeHandler` (`docs/product-spec.md` HTTP-35,
-  TRANSPORT-6, TRANSPORT-30).
-- **Why.** A negative `maxRetries` meant "use the default" until #209;
-  `responseTimeout(Duration.ZERO)` builds and every request throws, and OkHttp drops a
-  sub-millisecond timeout (#329); a SOCKS proxy on the JDK transport goes direct, unlogged (#278).
-- **Probe.** At `941cb74`, the JDK transport built with `responseTimeout(Duration.ZERO)` throws
-  `IllegalArgumentException: Invalid duration: PT0S` from `execute`; built with a
-  `ProxyOptions.Type.SOCKS5` proxy, its private `client`'s `proxy()` is empty.
+- **Rule.** `build()` rejects a setting no call can honour or a transport cannot apply with
+  `IllegalArgumentException`: a zero or negative timeout, a negative count, or an unusable option.
+  A positive sub-unit timeout clamps up, never to zero. A value dropped for a fallback the spec
+  names logs at WARN (`docs/product-spec.md` HTTP-35, TRANSPORT-6, TRANSPORT-30, CFG-22).
+- **Why.** Negative `maxRetries` meant "default" until #209; `responseTimeout(Duration.ZERO)` built
+  and every request threw, and OkHttp dropped sub-millisecond timeouts (#329); an unsupported proxy
+  scheme on JDK went direct unlogged (#278).
+- **Probe.** At `941cb74`, JDK transport built with `responseTimeout(Duration.ZERO)` threw
+  `IllegalArgumentException: Invalid duration: PT0S` from `execute`, and an unsupported proxy
+  scheme went direct unlogged.
 
 ## Encode and decode body text in the charset its media type declares
 `charset-from-the-media-type`
 
-- **Rule.** Code turning text into body bytes, or body bytes into text, uses `mediaType?.charset`,
-  falls back to UTF-8 only when none is declared or it is unknown, and names the charset it used in
-  any `Content-Type` it emits (`docs/product-spec.md` HTTP-42, OBS-38).
+- **Rule.** Text written as a request body is encoded strictly in `mediaType?.charset` (UTF-8 when
+  none is declared), throwing `IllegalArgumentException` on an unknown charset or unencodable
+  character (`docs/product-spec.md` HTTP-42). Response body text and log previews decode using
+  `mediaType?.charset`, falling back to UTF-8 when absent or unrecognized (`OBS-38`).
 - **Why.** Log previews decoded every body as UTF-8 until #99 (#25);
-  `RequestBody.create(String, MediaType)` encodes UTF-8 under a Latin-1 `Content-Type` (#299).
+  `RequestBody.create(String, MediaType)` previously encoded UTF-8 under a Latin-1 `Content-Type`
+  (#299).
 - **Probe.** `git grep -n 'UTF_8' -- 'sdk-core/src/main/*.kt'` lists the sites; each with a media
   type in reach takes its charset. At `941cb74`,
-  `RequestBody.create("héllo", MediaType.parse("text/plain; charset=ISO-8859-1"))` writes 6 bytes,
+  `RequestBody.create("héllo", MediaType.parse("text/plain; charset=ISO-8859-1"))` wrote 6 bytes,
   the UTF-8 form, not Latin-1's 5.
 
 ## Reject `.` and `..` as a value placed in a URL path
@@ -41,13 +41,13 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 
 - **Rule.** Code placing a caller- or server-supplied value into a URL path rejects a value equal to
   `.` or `..` with `IllegalArgumentException`. Percent-encoding the dots is no defence: OkHttp's
-  `HttpUrl` treats `%2e%2e` as `..`. Where `%` passes through unescaped, as a reserved expansion
+  `HttpUrl` treats `%2e%2e` as `..`. Where `%` passes through unescaped, as `{+name}` expansion
   would, the encoded spellings are rejected too.
-- **Why.** `OperationRequestAssembler` turns `id=".."` under `/accounts/{id}/statements` into
-  `/accounts/../statements`, which OkHttp normalises to `/v1/statements`, another resource (#267;
-  `docs/product-spec.md` SEAM-27).
+- **Why.** `OperationRequestAssembler` previously turned `id=".."` under `/accounts/{id}/statements`
+  into `/accounts/../statements`, which OkHttp normalised to `/v1/statements`, another resource
+  (#267; `docs/product-spec.md` SEAM-27).
 - **Probe.** An `OperationRequest` with that template and `pathParams()` of `mapOf("id" to "..")`,
-  then `"."`: `toRequest("https://host/v1")` throws for each.
+  then `"."`: `toRequest("https://host/v1", serde)` throws for each.
 
 ## Map a value from outside the SDK with a branch for unknown values
 `total-mapping-of-foreign-values`
@@ -58,11 +58,11 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   passing an unlisted value. It never throws `NoWhenBranchMatchedException` or rejects an
   unregistered code (`docs/product-spec.md` TRANSPORT-24).
 - **Why.** `Status.fromCode` threw on vendor codes such as 499 and 520–526 until #8; the JDK
-  transport's `toSdkProtocol` throws `NoWhenBranchMatchedException` for `HTTP_3` on JDK 27, though
-  its KDoc promises HTTP/1.1 (#280).
+  transport's `toSdkProtocol` threw `NoWhenBranchMatchedException` for `HTTP_3` on JDK 27, though
+  its KDoc promised HTTP/1.1 (#280).
 - **Probe.** At `941cb74`,
   `git grep -n -A8 'fun toSdkProtocol' -- 'sdk-transport-*/src/main/*' | grep -E 'toSdkProtocol|else ->'`
-  prints an `else ->` under the OkHttp mapping only.
+  printed an `else ->` under the OkHttp mapping only.
 
 ## Make arithmetic on outside numbers saturate, clamp, fail soft, or wrap as a requirement says
 `outside-numbers-cannot-overflow`
@@ -92,11 +92,11 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   (TRANSPORT-12). Each checked exception carries `@Throws`, constructors included; a category
   exception is the supertype of the specific ones it covers.
 - **Why.** OkHttp's `IllegalArgumentException` for a body-less POST escaped `execute` until #82;
-  `catch (ServerErrorException)` misses a 500, as `InternalServerErrorException` extends
-  `HttpException` (#250); Java cannot catch the `NoSuchFileException` `FileRequestBody`'s
-  constructor throws (#298).
+  `catch (ServerErrorException)` previously missed a 500 when `InternalServerErrorException`
+  extended `HttpException` directly (#250); Java could not catch the `NoSuchFileException`
+  `FileRequestBody`'s constructor threw (#298).
 - **Probe.** At `941cb74`, `JdkHttpTransport.builder().build().execute(Request.get(server.url("/search").toString() + "?q=a b"))`
-  against `MockWebServer` throws `java.net.URISyntaxException`, which `catch (IOException)` misses.
+  against `MockWebServer` threw `java.net.URISyntaxException`, which `catch (IOException)` missed.
 
 ## Fail the send when a request body's write fails
 `body-write-failure-aborts`
@@ -110,7 +110,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   failing after 8 KiB reached the server chunked as 8 KiB and `execute` returned 200 (#229, fixed by
   #141).
 - **Probe.** At `941cb74`, send that body, replayable so the piped path runs, through
-  `JdkHttpTransport` to `MockWebServer`: the call returns 200 and the server records 8192 bytes.
+  `JdkHttpTransport` to `MockWebServer`: the call returned 200 and the server recorded 8192 bytes.
 
 ## Close each Response a path drops, and leave open the one it returns
 `close-what-you-abandon`
@@ -130,16 +130,17 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 ## Release a resource-holding view on every exit, a short-circuited Stream included
 `views-release-on-every-exit`
 
-- **Rule.** An `Iterable`, `Iterator` or `Stream` over closeable pages, responses or events
-  releases what it holds at exhaustion, on a failure, and on an early `break` or short-circuit
-  terminal (`findFirst`, `limit`, `anyMatch`) followed by close. A `Stream` built over it registers
-  that release with `onClose`, so try-with-resources on the `Stream` alone releases it.
-- **Why.** `PagedIterable.byPage()` leaked a connection on partial consumption (#30, fixed by #202);
-  `byPage().stream().findFirst()` stranded the held page because the `Stream` had no `onClose`
-  (#203, fixed by #207); `docs/product-spec.md` PAGE-11, PAGE-12.
-- **Probe.** Replace `stream.onClose(onClose)` with `stream` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt`:
-  `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.pagination.PaginatorCloseTest'` reddens.
+- **Rule.** An `Iterable`, `Iterator` or `Stream` over closeable responses or events releases what
+  it holds at exhaustion, on a failure, and on an early `break` or short-circuit terminal
+  (`findFirst`, `limit`, `anyMatch`) followed by close. A `Stream` built over it registers that
+  release with `onClose`, so try-with-resources on the `Stream` alone releases it
+  (`docs/product-spec.md` SSE-23, SSE-25).
+- **Why.** The old live-response page view leaked a connection on partial consumption (#30, fixed
+  by #202) and stranded the held page under `stream().findFirst()` because the `Stream` had no
+  `onClose` (#203, fixed by #207).
+- **Probe.** Remove `.onClose { close() }` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/sse/EventStream.kt`:
+  `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.http.sse.EventStreamTest'` reddens.
   A new view needs a close-counting resource and a test per exit.
 
 ## Set a close-once guard whether or not the close throws, on every close path
@@ -166,7 +167,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   one ending on `0` truncates. A test's zero-read source is a `BufferedSource` itself, as
   `Io.provider.bufferedSource` reads a wrapped `0` as `-1`.
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
-  drain spun until #80 (#14); `bufferErrorBody`'s and `ResponseHandler`'s loops spun until
+  drain spun until #80 (#14); error-body buffering and `ResponseHandler`'s loops spun until
   `readNonZero`, now `readStrict`, replaced them (#476).
 - **Probe.** `git grep -n 'readStrict' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
   and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists any remaining raw `read(`
@@ -191,15 +192,14 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 
 - **Rule.** A path that may send a `Request` more than once (retry, redirect, auth replay, the next
   page, a transport's fallback or re-subscription) writes its body again only if `isReplayable()`,
-  else declines (BODY-4, TRANSPORT-18), never buffering it whole by `toReplayable()`, which #319
-  allows only for a paginator's template body. A one-shot body is written at most once
+  else declines (BODY-4, PAGE-36, TRANSPORT-18), never buffering it implicitly via
+  `toReplayable(maxBytes)`. A one-shot body is written at most once
   (`docs/product-spec.md` TRANSPORT-17, XCUT-10).
 - **Why.** Retries re-sent one-shot PUT bodies and masked the 503 with `IllegalStateException`
-  (#13); the JDK transport's fallback re-drove a consumed body (#82); every pagination strategy
-  sends the initial one-shot body again for page 2 (#319).
-- **Probe.** At `941cb74`, a `Paginator` with `CursorPaginationStrategy` over a POST whose body is
-  `RequestBody.create(stream, 1L)` on a stream without mark support, against a client writing each
-  body, fails page 2 with `IllegalStateException: OneShotInputStreamRequestBody.writeTo was already called`.
+  (#13); the JDK transport's fallback re-drove a consumed body (#82); pagination strategies
+  previously re-sent an initial one-shot body on page 2 until constructors rejected them (#319).
+- **Probe.** Constructing a `Paginator` or `AsyncPaginator` over a `POST` with
+  `RequestBody.create(stream, 1L)` throws `IllegalArgumentException` eagerly before any send.
 
 ## Check a Java implementation's return for null inside the scope that releases the resource
 `java-null-inside-the-release-scope`
@@ -210,13 +210,12 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   the implementation. Kotlin inserts no null check on such a return, so the
   `NullPointerException` or `NoWhenBranchMatchedException` is thrown outside that scope and the
   resource stays open.
-- **Why.** A Java `SseEventMapper` returning `null` failed with `NoWhenBranchMatchedException` and
-  left the stream open (#309); a Java `PaginationStrategy` returning `null` threw
+- **Why.** A Java SSE mapper returning `null` previously failed with `NoWhenBranchMatchedException`
+  and left the stream open (#309); a Java `PaginationStrategy` returning `null` threw
   `NullPointerException` and leaked the page response (#477).
-- **Probe.** At `941cb74`, an `SseEventMapper` built by `java.lang.reflect.Proxy` to return `null`,
-  over `SseStream.from(source, Closeable { closes.incrementAndGet() })`:
-  `TypedSseStream(stream, mapper).iterator().hasNext()` fails with `NoWhenBranchMatchedException`
-  and `closes` stays 0.
+- **Probe.** Pass a Java `SseMapper` returning `null` into `response.events(mapper)` over a
+  close-counting `Response`: `iterator().hasNext()` fails naming the mapper and closes the
+  response once.
 
 ## Attach a failure raised while handling another to the original, never in its place
 `secondary-failure-keeps-the-original`
@@ -224,7 +223,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Rule.** Attach any failure in cleanup, close, fallback, retry trail or error-body read to the
   in-flight failure or HTTP error as suppressed, letting the original propagate (bar fatal `Error`,
   RETRY-25). Use Kotlin's `t.addSuppressed(x)` (skips `x === t`), never `t::addSuppressed`, which
-  throws on self (#508).
+  throws on self and is rejected in `src/main` by `verifyKotlinConventions` (#508).
 - **Why.** A re-driven one-shot body's `IllegalStateException` hid `IOException` (#16, #82);
   `exception::addSuppressed` in the old retry step threw on a reused exception (#222); a failed
   error-body read surfaced `IOException`, not `NotFoundException` (#255).
@@ -275,32 +274,26 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `bound-maps-keyed-by-remote-input`
 
 - **Rule.** A map or set held by an `object`, a companion or a shared instance and keyed by header
-  names, nonces, URLs or other remote input has a hard cap and drains back under it in a loop after
-  each insert, as `nonceCounters` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt` does
+  names, nonces, URLs or other remote input has a hard cap and evicts back under it on each insert,
+  as `byOrigin` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestSessions.kt` does
   (`docs/product-spec.md` XCUT-14).
 - **Why.** `HttpHeaderName.fromString` interned every response header name seen by the old logging
   steps without bound (#302); the Digest nonce map stayed over its cap after concurrent bursts until #8.
 - **Probe.** `git grep -n -E 'ConcurrentHashMap|newKeySet\(' -- 'sdk-*/src/main/*.kt'` lists the
   candidates; read each insert site for a cap. At `941cb74`, 10,000 calls of
-  `HttpHeaderName.fromString("x-amz-meta-probe-$it")` grow its private `INTERN` map, read by
-  reflection, by 10,000.
+  `HttpHeaderName.fromString("x-amz-meta-probe-$it")` grew its private `INTERN` map by 10,000.
 
 ## Bound each buffer and loop that a caller's stream or a server's response sizes
 `bound-what-callers-and-servers-size`
 
 - **Rule.** A buffer filled from a caller's stream or a server's body holds at most a constant cap,
-  never the declared length: `mark(length)` on a `BufferedInputStream` grows its array to that
-  length. A loop a server advances stops when the server stops advancing, as on a repeated cursor
-  or link, or at a finite cap.
+  never the declared length (`docs/product-spec.md` BODY-8, BODY-3). A loop a server advances stops
+  when the server stops advancing, as on a repeated cursor or link, or at a finite cap (`PAGE-10`).
 - **Why.** Body logging buffered whole bodies until #13 capped capture at `bodyPreviewMaxBytes`;
-  `RequestBody.create(BufferedInputStream, length)` buffers a whole upload in memory (#240;
-  `docs/product-spec.md` BODY-9); a server repeating one cursor pages forever under the default
-  `maxPages` (#321; PAGE-10). #338 records both requirements as contradictions.
-- **Probe.** Subclass `BufferedInputStream` to expose `buf.size`, and write a 4 MiB
-  `RequestBody.create(probe, length)` into `Io.provider.buffer()`; serve `PagedIterable` one
-  repeated `nextLink`. At `941cb74` the array grows to 4,194,304 bytes and paging runs past 1,000
-  fetches.
+  `RequestBody.create(BufferedInputStream, length)` previously buffered uploads via `mark(length)`
+  (#240); a server repeating one cursor paged forever under the default `maxPages` (#321).
+- **Probe.** Stream-backed bodies are always one-shot (`RequestBody.create(stream, length)` never
+  calls `mark`); a `Paginator` receiving a repeated cursor stops rather than looping infinitely.
 
 ## Send no credential with a request re-aimed off the trusted origins by a response
 `credentials-stay-with-trusted-origins`
@@ -323,7 +316,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   and keep folded MDC allow-listed (XCUT-19, TRANSPORT-30 in `docs/product-spec.md`). Unresolvable
   `Location` values (`REDIR-28`) also use `UrlRedactor.redact` — no raw carve-out.
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` (#231); `Headers`, `Request` and
-  `AuthorizationHeader` printed `Authorization`/`Cookie` (#303); `BearerToken.toString()` printed
+  old auth-header types printed `Authorization`/`Cookie` (#303); `BearerToken.toString()` printed
   the token until #8.
 - **Probe.** `git grep -n -E '\.field\("[a-z_.]*url' -- '*/src/main/*'` lists URL log fields (lines
   212, 222 and 234 of `ProxyOptions.kt` at `941cb74` passed raw `url`).

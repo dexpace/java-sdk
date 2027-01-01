@@ -15,11 +15,11 @@ must hold so that the plant has something to redden.
   #207 added the test (#206); the race that leaked the `Response` ran in `NettyTest`'s
   `completing source future after promise is already cancelled does not throw`, which checked no
   close (#270).
-- **Probe.** Replace `response.close()` in `parseOrClose`
-  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt`) with
-  `response.hashCode()`:
+- **Probe.** Remove `response.closeBody()` in `receive`
+  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PageWalk.kt`) or skip
+  `closeSuppressing`:
   `./gradlew --offline :sdk-core:test --tests 'org.dexpace.sdk.core.pagination.PaginatorCloseTest'`
-  fails two tests at `941cb74`.
+  reddens.
 
 ## Test each value of each input a retry or redirect change reads
 `each-axis-the-change-reads`

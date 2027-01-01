@@ -220,18 +220,16 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 
 - **Rule.** A library whose types appear in a non-synthetic signature of a published module's
   `api/<module>.api` (parameter, return type or supertype) is declared `api(...)`, not
-  `implementation(...)`, so it reaches consumers' compile classpath. SLF4J, named only by a
-  synthetic constructor, keeps the scope #473 decides. A dependency only tests reach goes with the
-  code only tests call
-  (`.claude/skills/java-sdk-designing-code/references/design-rules.md#no-declaration-without-a-production-caller`).
-  #510 will hold the scopes; until it lands, check each dependency a change touches by hand.
-- **Why.** No module declares an `api(...)` dependency, so a consumer calling
-  `JacksonSerde.create(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` fails to compile
+  `implementation(...)`, so it reaches consumers' compile classpath (`sdk-core` declares
+  `org.slf4j:slf4j-api` `api`, #473). A dependency only tests reach goes with the code only tests
+  call (`.claude/skills/java-sdk-designing-code/references/design-rules.md#no-declaration-without-a-production-caller`).
+  `:sdk-consumer-test:check` verifies every published library module's consumer classpath (#510).
+- **Why.** Modules previously declared `implementation(...)` alone, so a consumer calling
+  `JacksonSerde.create(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` failed to compile
   without declaring the library itself (#273, #457).
-- **Probe.** `./gradlew :sdk-serde-jackson:generatePomFileForLibraryPublication`, then
-  `grep -rh -A2 --include=pom-default.xml '<artifactId>jackson-module-kotlin' sdk-serde-jackson`
-  prints `<scope>runtime</scope>` while
-  `grep -c fasterxml sdk-serde-jackson/api/sdk-serde-jackson.api` prints 15 at `941cb74`.
+- **Probe.** `./gradlew :sdk-consumer-test:check` compiles each published library module as a
+  consumer's sole dependency (`sdk-consumer-test/build.gradle.kts`), failing if any ABI dependency
+  drops to `implementation`.
 
 ## Give each public value and operation one public name
 `one-public-name`
@@ -240,13 +238,12 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   constant aliasing a public `object`, no second verb that only calls the first, no adapter
   function per spelling. Keep one; make the other `internal` or delete it before a release freezes
   both.
-- **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); the old pipeline's `execute` only
-  called `send`, and each async adapter exported both spellings, as `sendMono` and its `execute`
-  alias (#447).
-- **Probe.** `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
-  prints the alias line, and
-  `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
-  shows the removed `execute` alias.
+- **Why.** `Span` previously kept a companion alias beside `NoopSpan` (#373); the old pipeline's
+  `execute` only called `send`, and each async adapter exported both spellings, as `sendMono` and
+  its `execute` alias (#447).
+- **Probe.** `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
+  shows the removed `execute` alias; `grep -n 'companion object' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
+  prints nothing.
 
 ## Give Java a short call by the declaration's kind, not a companion helper or an overload pair
 `java-short-form-by-kind`

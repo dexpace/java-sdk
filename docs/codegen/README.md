@@ -19,7 +19,7 @@ generated decoding goes through the core `Serde`.
 
 | Doc | Topic |
 |---|---|
-| [service-method-tiers.md](service-method-tiers.md) | Each operation in a raw tier (`ParsedResponse<T>`) and a cooked tier (`T`). The cooked tier delegates to the raw tier. Every handler sits behind one generated 2xx guard built on `Response.throwOnError()`, and JSON decodes through the configured core `Serde` (`Response.deserialize`), not a Jackson-only handler. |
+| [service-method-tiers.md](service-method-tiers.md) | Each operation in a raw tier (`ParsedResponse<T>`) and a cooked tier (`T`). The cooked tier delegates to the raw tier. Built-in `ResponseHandler.decoding`, `ResponseHandler.string()`, and `ResponseHandler.discarding()` enforce 2xx natively, and JSON decodes through the configured core `Serde` (`Response.decode`), not a Jackson-only handler. |
 | [operation-overloads.md](operation-overloads.md) | The curated overload set: a canonical `(params, options)` method, its no-options twin, and at most one convenience pair (bare id, body-first, or no-argument), never the cross-product. |
 | [sub-service-tree.md](sub-service-tree.md) | The lazily built `client.foo().bar()` accessor tree, its lock-free lazy mode, and the dependencies threaded down it. |
 
@@ -36,32 +36,40 @@ sub-service tree) from [openai-java-deep-dive.md](../openai-java-deep-dive.md). 
 from the deep-dive (B9's default arguments; B10's default `by lazy`, root-level raw view, and
 type-count claim), these docs supersede it.
 
-Typed page classes (#56) are not designed here. The codegen-facing pagination shape is being
-decided in #461 and #462.
+Typed page classes (#56) are not designed here; `sdk-core` provides the open `Page<T>` base type
+and generic `Paginator<T, P>` / `AsyncPaginator<T, P>` drivers that generated typed page
+subclasses build on.
 
-## Runtime contract and open decisions
+## Runtime contract
 
-Settled by the plugin pipeline runtime:
+Settled by `sdk-core`:
 
 - **Services hold a `Sender`.** `HttpPipeline` implements `Sender` (`send(request, options)` and
   `sendAsync(request, options)`). Generated async mirrors use `Sender.sendAsync` directly — there
   is no separate async pipeline or async transport SPI.
-- **No context promotion chain.** Generated operations call `OperationRequest.toRequest(baseUrl)`
-  and carry `operationName` via `RequestOptions.Builder.operationName(...)`.
+- **Assembly carries `Serde` and per-operation options.** Generated operations call
+  `OperationRequest.toRequest(baseUrl, serde)`, which encodes bodies against the client's `Serde`
+  and attaches `OperationRequest.options` (operation name, security requirement, retry budget,
+  timeouts, attributes) onto `Request.options`. Per-call `RequestOptions` passed to `Sender.send`
+  / `sendAsync` layer on top without a separate context-promotion chain.
+- **Built-in 2xx enforcement.** `Response.decode`, `ResponseHandler.decoding`,
+  `ResponseHandler.string()`, and `ResponseHandler.discarding()` all reject any status outside 2xx
+  with `HttpException.from(response)` and close the response on every path, so generated services
+  need no separate status guard.
 - **Root pipeline constraints.** A root client's pipeline must not install `HttpErrorMapping`
   (otherwise raw-tier errors become eager). Closing a transport is the root client's own
   responsibility; `HttpPipeline` is not `Closeable` and never closes the underlying transport.
 - **Per-call redirect control.** An operation that declares a 1xx/3xx success stays unsupported
   until per-call options can opt out of redirect following.
 
-Still open:
-
-| Decision | What it affects here |
-|---|---|
-| #466: Serde-encoded body at assembly, per-operation metadata | Whether body encoding moves out of the params class into assembly against the client's `Serde` (`toRequest(baseUrl, serde)`). That changes the generated dispatch line, not the public tier or overload shape |
-
 ## Settled decisions
 
+- **Generated models tie a generated SDK to one codec.** Although generated service methods
+  dispatch against the core `Serde` interface (never naming a codec-specific handler), generated
+  DTO models carry codec-specific annotations (property naming, polymorphic discriminator
+  metadata, creator annotations) and expect that codec's `Tristate` / `JsonField` / `OpenEnum`
+  module support. Choosing a JSON codec is therefore a generator-target choice, not a runtime
+  drop-in swap on pre-generated models.
 - **Optional fields in params classes stay `Tristate`.** `Tristate` is the PATCH write model
   (product spec §14.5). The four-state `JsonField` and its `JsonValue` tree (SERDE-38 to SERDE-46) are
   the response read model, and SERDE-41 makes their interop one-way: a `Tristate` lifts into a

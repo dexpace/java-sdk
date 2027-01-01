@@ -15,11 +15,10 @@ design rules.
   Declare shared values once in the narrowest scope both reach (`internal const`,
   `gradle/libs.versions.toml`).
 - **Why.** The two retry stacks drifted on defaults, jitter and 408 until #97 (#38);
-  `HttpExceptionFactory` kept 20 private `SC_*` constants beside `Status` (#339); the 8 KiB pump
-  size is declared across several modules (#348).
+  the old exception factory kept 20 private `SC_*` constants beside `Status` (#339); the 8 KiB pump
+  size was declared across several modules (#348).
 - **Probe.** At `941cb74`,
-  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt | grep -c 'private const val SC_'`
-  prints 20, and `git grep -nE '= *(8 \* 1024|8192L?)$' 941cb74 -- 'sdk-*/src/main/**.kt'` lists
+  `git grep -nE '= *(8 \* 1024|8192L?)$' 941cb74 -- 'sdk-*/src/main/**.kt'` lists
   seven pump-size declarations beside two 8 KiB limits across three modules.
 
 ## Decide once the precedence of the keys a log event merges from several sources
@@ -45,14 +44,13 @@ design rules.
   `docs/product-spec.md` XCUT-18, HTTP-7, HTTP-17), and a malformed or relative URL (SHOULD:
   HTTP-47). A check at one path holds at every other: `add`, `set`, `addAll`, `headers(Headers)`
   carrying an inbound `addInbound` value, each `url` overload, `ETag.parse`. Transports keep
-  the TRANSPORT-11 and TRANSPORT-12 drops. Until #455's suite lands, a test builds each bad value
-  through each path.
+  the TRANSPORT-11 and TRANSPORT-12 drops. A test builds each bad value through each path.
 - **Why.** CR/LF header names (#140) and a GET body (#135) built, then OkHttp threw where the JDK
   transport dropped them; non-ASCII headers built and both transports dropped them (#207).
 - **Probe.** At `941cb74`,
   `Request.builder().url("https://h.example/").headers(Headers.builder().addUnsafeNonAscii("X-Name", "é").build()).build()`
-  builds while `addHeader("X-Name", "é")` throws, and `Request.get("https://api.example/search?q=a b")`
-  builds.
+  built while `addHeader("X-Name", "é")` threw, and `Request.get("https://api.example/search?q=a b")`
+  built.
 
 ## Decide whether the SDK or the native client owns each native default
 `native-defaults-pinned`
@@ -64,11 +62,11 @@ design rules.
   match. Test each as
   `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#transport-test-at-the-wire`
   says.
-- **Why.** A managed `OkHttpTransport` re-sends a POST after a 503 with `Retry-After: 0` (#274); a
-  gzip body reaches callers decoded on OkHttp, raw on the JDK transport (#212).
+- **Why.** A managed `OkHttpTransport` re-sent a POST after a 503 with `Retry-After: 0` (#274); a
+  gzip body reached callers decoded on OkHttp, raw on the JDK transport (#212).
 - **Probe.** Against `MockWebServer` at `941cb74`, through `OkHttpTransport.builder()`, a POST
-  answered 503 with `Retry-After: 0`, then 200, reaches the server twice; a gzip body of
-  `hello` reads as 5 bytes through `OkHttpTransport` and 25 through `JdkHttpTransport`.
+  answered 503 with `Retry-After: 0`, then 200, reached the server twice; a gzip body of
+  `hello` read as 5 bytes through `OkHttpTransport` and 25 through `JdkHttpTransport`.
 
 ## Write once, in sdk-core, the logic and helpers both transport modules need
 `shared-transport-logic-in-core`
@@ -78,9 +76,8 @@ design rules.
   and a case both must pass is tested as
   `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#transport-test-at-the-wire`
   says. A helper `references/deciding-once.md#decide-each-policy-once` finds in the other
-  transport, or `internal` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal`, where it
-  stops at its module, moves to or is widened in `sdk-core` with `apiDump`, never copied (#455
-  proposes the shape).
+  transport, or `internal` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal`, moves to
+  `@InternalDexpaceApi` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal`, never copied.
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sat beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal/Closeables.kt` (#396); both transports
