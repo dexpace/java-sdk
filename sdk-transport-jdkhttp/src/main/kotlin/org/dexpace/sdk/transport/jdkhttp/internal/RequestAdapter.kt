@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 import org.dexpace.sdk.core.internal.UrlSyntax
+import java.lang.reflect.InvocationTargetException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
@@ -131,11 +132,16 @@ internal class RequestAdapter(
     ) {
         when (request.method) {
             Method.GET -> builder.GET()
-            Method.HEAD -> builder.method("HEAD", HttpRequest.BodyPublishers.noBody())
+            Method.HEAD -> attachHead(builder)
             Method.TRACE -> builder.method("TRACE", HttpRequest.BodyPublishers.noBody())
             Method.POST -> builder.POST(JdkRequestBodyAdapter.adaptBody(request.body))
             Method.PUT -> builder.PUT(JdkRequestBodyAdapter.adaptBody(request.body))
-            Method.DELETE -> builder.method("DELETE", JdkRequestBodyAdapter.adaptBody(request.body))
+            Method.DELETE ->
+                if (request.body == null) {
+                    builder.DELETE()
+                } else {
+                    builder.method("DELETE", JdkRequestBodyAdapter.adaptBody(request.body))
+                }
             Method.PATCH -> builder.method("PATCH", JdkRequestBodyAdapter.adaptBody(request.body))
             Method.OPTIONS -> builder.method("OPTIONS", JdkRequestBodyAdapter.adaptBody(request.body))
             Method.CONNECT -> throw IllegalArgumentException(
@@ -145,8 +151,29 @@ internal class RequestAdapter(
         }
     }
 
+    private fun attachHead(builder: HttpRequest.Builder) {
+        val method = HEAD_METHOD
+        if (method != null) {
+            try {
+                method.invoke(builder)
+                return
+            } catch (e: InvocationTargetException) {
+                throw e.cause ?: e
+            }
+        }
+        builder.method("HEAD", HttpRequest.BodyPublishers.noBody())
+    }
+
     internal companion object {
         private const val MAX_PORT: Int = 65535
+
+        /** `HttpRequest.Builder.HEAD()` added in JDK 18; `null` on JDK 11–17. */
+        private val HEAD_METHOD: java.lang.reflect.Method? =
+            try {
+                HttpRequest.Builder::class.java.getMethod("HEAD")
+            } catch (_: NoSuchMethodException) {
+                null
+            }
 
         // Headers the JDK client rejects (`DISALLOWED_HEADERS_SET`) or recomputes for framing.
         internal val RESTRICTED_HEADERS: Set<String> =

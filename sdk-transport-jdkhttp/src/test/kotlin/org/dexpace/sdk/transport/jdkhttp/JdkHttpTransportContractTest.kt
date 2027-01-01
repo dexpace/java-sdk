@@ -1551,11 +1551,19 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         assertTrue(interruptedAfter, "submitting thread interrupt flag must remain untouched")
         val thrown = awaitAsyncFailure(stage.toCompletableFuture())
-        assertSame(
-            rawCause,
-            thrown,
-            "active executeAsync call with ambient interrupt must surface raw body IOException unchanged, got $thrown",
+        assertFalse(
+            thrown is InterruptedIOException,
+            "active executeAsync call must ignore submitting thread interrupt, got $thrown",
         )
+        assertInstanceOf(
+            NetworkException::class.java,
+            thrown,
+            "active executeAsync eager body IOException must classify as NetworkException, got $thrown",
+        )
+        val net = thrown as NetworkException
+        assertTrue(net.isRetryable, "plain eager body IOException must be retryable")
+        assertFalse(net.mayHaveReachedServer, "eager body copy runs before dispatch")
+        assertSame(rawCause, net.cause, "classified NetworkException must preserve original IOException cause")
     }
 
     private fun eagerFailingPost(

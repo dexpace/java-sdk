@@ -10,10 +10,21 @@ package org.dexpace.sdk.transport.okhttp.internal
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okio.BufferedSink
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.client.RetryClassifiable
+import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.errors.CallCancelledException
+import org.dexpace.sdk.core.errors.CallTimeoutException
+import org.dexpace.sdk.core.errors.SdkException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 import org.dexpace.sdk.core.io.Io
 import java.io.FilterOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.net.SocketTimeoutException
 import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
 
 /**
@@ -42,6 +53,13 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * `IllegalStateException`; reporting the body as one-shot lets OkHttp fail the call cleanly
  * instead, leaving retry/replay decisions to the SDK pipeline. Replayable bodies report
  * `false`, so OkHttp may safely retransmit them.
+ *
+ * Because bytes may already be on the wire when a streamed [writeTo] fails, any [IOException]
+ * (or wire-failure [SdkException] from a nested send) thrown during [writeTo] — other than a
+ * non-timeout [InterruptedIOException], which passes through as-is — is wrapped in a
+ * [NetworkException] with `mayHaveReachedServer = true` and `isRetryable` determined by
+ * [TransportFailures]'s classification table and cause chain. Non-I/O failures (such as a
+ * serializer's `IllegalStateException`) propagate unchanged (TRANSPORT-18).
  */
 internal class SdkRequestBodyAdapter(
     private val sdkBody: SdkRequestBody,
@@ -58,8 +76,38 @@ internal class SdkRequestBodyAdapter(
         // OkHttp closes its sink itself once this returns. Closing it earlier ends an HTTP/2 request normally, so a
         // server would take what it received of a failed body of unknown length for the whole one (TRANSPORT-17).
         val sdkSink = Io.provider.sink(CloseShieldOutputStream(sink.outputStream()))
-        sdkBody.writeTo(sdkSink)
-        sdkSink.close()
+        try {
+            sdkBody.writeTo(sdkSink)
+            sdkSink.close()
+        } catch (io: IOException) {
+            throw wrapStreamedBodyIo(io)
+        } catch (e: SdkException) {
+            val wireIo = extractWireFailure(e) ?: throw e
+            throw wrapStreamedBodyIo(wireIo)
+        }
+    }
+
+    private fun extractWireFailure(error: SdkException): IOException? =
+        when (error) {
+            is TransportException, is CallTimeoutException, is CallCancelledException -> error.cause as? IOException
+            else -> null
+        }
+
+    private fun wrapStreamedBodyIo(io: IOException): IOException {
+        if (io is InterruptedIOException && io !is SocketTimeoutException) {
+            return io
+        }
+        if (io is NetworkException && io.mayHaveReachedServer) {
+            return io
+        }
+        val classified = TransportFailures.classifyAsync(io, Call.NONE)
+        val isRetryable = (classified as? RetryClassifiable)?.isRetryable ?: false
+        return NetworkException(
+            message = io.message ?: "Request body write failed",
+            cause = io,
+            isRetryable = isRetryable,
+            mayHaveReachedServer = true,
+        )
     }
 
     /**

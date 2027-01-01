@@ -9,9 +9,11 @@ package org.dexpace.sdk.transport.jdkhttp
 
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
@@ -30,6 +32,7 @@ import org.dexpace.sdk.transport.jdkhttp.internal.bridgeAsyncResponse
 import org.dexpace.sdk.transport.jdkhttp.internal.classifyExecutionFailure
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
@@ -88,7 +91,21 @@ import java.util.concurrent.atomic.AtomicInteger
  * **Request bodies and the JDK's own resends.** Any body of at most 64 KiB is copied once before
  * dispatch; replayable bodies above that threshold stream fresh on each subscription; one-shot
  * bodies above that threshold cannot be resent and fail with a [NetworkException] if the JDK
- * attempts a native resend (such as a plaintext-proxy 407 or an HTTP/2 `GOAWAY`).
+ * attempts a native resend (such as a plaintext-proxy 407 or an HTTP/2 `GOAWAY`). On both paths,
+ * a known-length body whose written byte count disagrees with its declared length fails with a
+ * non-retryable [NetworkException] (callers see a non-retryable `TransportException`), and any
+ * non-[IOException] thrown by the body's own `writeTo` propagates unchanged (TRANSPORT-18).
+ *
+ * **Native re-sends.** `java.net.http.HttpClient` performs several retries with no per-client
+ * switch (TRANSPORT-2): a failed TCP connect (`ConnectException`) is retried at most once across
+ * JDK 11–27 (disabled JVM-wide via `-Djdk.httpclient.disableRetryConnect=true`); an expired pooled
+ * connection (`ConnectionExpiredException`) is retried on idempotent methods (`GET`/`HEAD`, or all
+ * methods when `-Djdk.httpclient.enableAllMethodRetry=true`) at most once on JDK 11–21 and up to
+ * `jdk.httpclient.redirects.retrylimit` (default 5 attempts) on JDK 27; HTTP/2 unprocessed
+ * requests (`isUnprocessedByPeer`, such as `GOAWAY`/`REFUSED_STREAM`) are retried for any method
+ * from JDK 17 onward, at most once on JDK 17–21 and up to `jdk.httpclient.redirects.retrylimit`
+ * (default 5 attempts) on JDK 27; and JDK 27 additionally retries HTTP/2 `StreamLimitException` up
+ * to `jdk.httpclient.retryOnStreamlimit` (default 5).
  *
  * **Uploads an HTTP/2 server answers early.** The client returns a response only once it has sent the
  * whole request body or the server has ended the stream. JDK 11's client, and that of older updates of 17
@@ -271,30 +288,45 @@ public class JdkHttpTransport private constructor(
         try {
             requestAdapter.adapt(request, if (supportsNativeCancel) null else headersTimeout)
         } catch (e: IOException) {
-            if (!isCallAbortedOrExpired(call, async)) {
-                throw e
-            }
-            throw if (async) {
-                TransportFailures.classifyAsync(e, call)
-            } else {
-                TransportFailures.classify(e, call)
-            }
+            throw classifyEagerFailure(e, call, async)
         }
 
-    private fun isCallAbortedOrExpired(
+    private fun classifyEagerFailure(
+        error: IOException,
         call: Call,
         async: Boolean,
-    ): Boolean =
-        try {
+    ): IOException {
+        val classified =
             if (async) {
-                TransportFailures.checkBeforeSendAsync(call)
+                TransportFailures.classifyAsync(error, call) as IOException
             } else {
-                TransportFailures.checkBeforeSend(call)
+                TransportFailures.classify(error, call)
             }
-            false
-        } catch (_: IOException) {
-            true
+        val alreadyReached = error is NetworkException && error.mayHaveReachedServer
+        return when {
+            classified is NetworkException && classified.mayHaveReachedServer && !alreadyReached ->
+                NetworkException(
+                    message = classified.message,
+                    cause = classified.cause ?: error,
+                    isRetryable = classified.isRetryable,
+                    mayHaveReachedServer = false,
+                )
+            classified !is NetworkException &&
+                classified !is DeadlineExceededException &&
+                classified !is InterruptedIOException &&
+                classified !is RetryClassifiable ->
+                // TransportFailures returned a plain IOException because its cause chain holds a
+                // non-retryable RetryClassifiable. Wrap as non-retryable NetworkException with
+                // mayHaveReachedServer = false because nothing was dispatched yet.
+                NetworkException(
+                    message = classified.message,
+                    cause = classified,
+                    isRetryable = false,
+                    mayHaveReachedServer = false,
+                )
+            else -> classified
         }
+    }
 
     /**
      * Returns `true` because this transport provides a non-blocking [executeAsync] implementation.
@@ -463,10 +495,14 @@ public class JdkHttpTransport private constructor(
          * with a retryable [NetworkException] (#562). An unanswered `CONNECT` 407 is returned as a `407`
          * [Response] with an empty body and its `Proxy-Authenticate` header intact (#563).
          *
-         * `java.net.http` also natively re-sends an idempotent request (such as `GET`) when a
-         * pooled connection closes before any response byte arrives, and re-sends after a 407 an
-         * origin returns inside a tunnel when an authenticator is installed; neither is controlled
-         * by a client setting.
+         * `java.net.http` also performs native re-sends that no per-client setting controls
+         * (see the class documentation for exact JDK 11–27 limits): a failed TCP connect (once,
+         * disabled JVM-wide via `jdk.httpclient.disableRetryConnect`), an expired pooled
+         * connection (idempotent methods unless `jdk.httpclient.enableAllMethodRetry`, once on
+         * JDK 11–21, up to `jdk.httpclient.redirects.retrylimit` default 5 on JDK 27), HTTP/2
+         * unprocessed requests (any method from JDK 17, once on JDK 17–21, up to 5 on JDK 27),
+         * HTTP/2 `StreamLimitException` on JDK 27 (`jdk.httpclient.retryOnStreamlimit`, default 5),
+         * and a 407 an origin returns inside a tunnel when an authenticator is installed.
          * @throws IllegalArgumentException if [client] follows redirects (`followRedirects() != NEVER`)
          *   or [readTimeout] is negative.
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
