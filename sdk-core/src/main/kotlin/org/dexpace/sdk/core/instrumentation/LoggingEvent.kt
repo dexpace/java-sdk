@@ -58,12 +58,7 @@ public class LoggingEvent internal constructor(
     public fun field(
         key: String,
         value: String?,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value ?: NULL_PLACEHOLDER)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     // Primitive overloads: dispatched at call-site by Kotlin so callers writing `field("n", 1L)`
     // do not pass through the `Any?` overload (which would box on the Kotlin side regardless of
@@ -74,45 +69,25 @@ public class LoggingEvent internal constructor(
     public fun field(
         key: String,
         value: Long,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     /** Attaches an `Int`-valued field. Primitive overload — avoids Kotlin call-site boxing. */
     public fun field(
         key: String,
         value: Int,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     /** Attaches a `Boolean`-valued field. Primitive overload — avoids Kotlin call-site boxing. */
     public fun field(
         key: String,
         value: Boolean,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     /** Attaches a `Double`-valued field. Primitive overload — avoids Kotlin call-site boxing. */
     public fun field(
         key: String,
         value: Double,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     /**
      * Attaches an arbitrarily-typed field. Throwables, arrays, collections, and maps receive
@@ -125,12 +100,7 @@ public class LoggingEvent internal constructor(
     public fun field(
         key: String,
         value: Any?,
-    ): LoggingEvent {
-        if (!enabled) return this
-        require(key.isNotEmpty()) { "field key must not be empty" }
-        putField(key, value)
-        return this
-    }
+    ): LoggingEvent = if (enabled) put(key, value) else this
 
     /**
      * Sets the structured event-name tag emitted under the [EVENT_KEY] key. An empty name
@@ -185,7 +155,9 @@ public class LoggingEvent internal constructor(
         // user's `"event"` key (if any) passes through normally.
         val eventNameTag = eventName
         val reservedEventKey = if (eventNameTag != null) EVENT_KEY else null
-        if (eventNameTag != null) warnOnDroppedEventField(logger, eventNameTag)
+        if (eventNameTag != null && fields?.containsKey(EVENT_KEY) == true) {
+            logger.warnDroppedEventFieldOnce(eventNameTag)
+        }
 
         val gc = logger.globalContext
         emitGlobalContext(builder, gc, reservedEventKey)
@@ -260,36 +232,14 @@ public class LoggingEvent internal constructor(
         }
     }
 
-    /**
-     * Surfaces the one case where the authoritative event-name tag silently swallows a caller
-     * value: a per-event `field(EVENT_KEY, …)` whose key collides with the name tag. That field is
-     * dropped by [emitFields], so the caller's value never reaches the backend. An ambient
-     * `EVENT_KEY` from the global context or MDC is expected to defer to the tag and is *not*
-     * flagged — only the explicit `field(...)` collision is.
-     *
-     * The actual DEBUG emission, and its once-per-logger throttle, live on [ClientLogger] —
-     * [LoggingEvent] is single-shot, so the "already warned" state has to outlive it. See
-     * [ClientLogger.warnDroppedEventFieldOnce].
-     *
-     * The DEBUG check fronts the field-map probe: when DEBUG is off the diagnostic can never fire,
-     * so the [containsKey] lookup would be pure overhead on the hot path (this runs on every
-     * `log()` that set an event-name tag). DEBUG is the same level
-     * [ClientLogger.warnDroppedEventFieldOnce] re-checks before spending its once-per-logger guard.
-     */
-    private fun warnOnDroppedEventField(
-        logger: ClientLogger,
-        eventNameTag: String,
-    ) {
-        if (!logger.isEnabled(LogLevel.DEBUG)) return
-        if (fields?.containsKey(EVENT_KEY) == true) logger.warnDroppedEventFieldOnce(eventNameTag)
-    }
-
-    private fun putField(
+    private fun put(
         key: String,
         value: Any?,
-    ) {
+    ): LoggingEvent {
+        require(key.isNotEmpty()) { "field key must not be empty" }
         val map = fields ?: LinkedHashMap<String, Any?>().also { fields = it }
         map[key] = value
+        return this
     }
 
     private fun renderForLog(value: Any?): Any? {
@@ -301,7 +251,6 @@ public class LoggingEvent internal constructor(
             when (value) {
                 null -> NULL_PLACEHOLDER
                 is Throwable -> renderThrowable(value)
-                is String -> truncate(value)
                 is Long, is Int, is Boolean, is Double, is Short, is Byte, is Float, is Char -> value
                 is BooleanArray -> truncate(value.contentToString())
                 is ByteArray -> truncate(value.contentToString())
@@ -368,6 +317,7 @@ public class LoggingEvent internal constructor(
          * Centralising the check here is what makes every `at*()` call site allocation-free
          * on the disabled path.
          */
+        @JvmSynthetic
         internal fun create(
             logger: ClientLogger,
             level: LogLevel,

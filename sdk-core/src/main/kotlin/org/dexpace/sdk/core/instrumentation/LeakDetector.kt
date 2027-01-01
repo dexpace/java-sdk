@@ -221,6 +221,7 @@ internal object LeakDetector {
      */
     internal class Registry(
         private val onStartFailed: () -> Unit = {},
+        private val beforeDequeue: () -> Unit = {},
         private val newThread: (Runnable) -> Thread,
     ) {
         private val queue = ReferenceQueue<Any>()
@@ -341,6 +342,7 @@ internal object LeakDetector {
             clearInheritedMdc()
             while (true) {
                 try {
+                    beforeDequeue()
                     val tracker = queue.remove() as Tracker
                     // Release the referent now: on JDK 8 a phantom referent stays allocated until its
                     // reference is cleared, which would otherwise wait for the next dequeue.

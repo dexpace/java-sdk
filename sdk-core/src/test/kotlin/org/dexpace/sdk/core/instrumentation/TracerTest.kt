@@ -23,13 +23,13 @@ class TracerTest {
     fun `NoopTracer startSpan default attributes returns Span NOOP`() {
         // Single-arg form: covers the default-parameter `attributes = emptyMap()` path.
         val span = NoopTracer.startSpan("op")
-        assertSame(Span.NOOP, span)
+        assertSame(NoopSpan, span)
     }
 
     @Test
     fun `NoopTracer startSpan with explicit attributes returns Span NOOP`() {
         val span = NoopTracer.startSpan("op", mapOf("k" to "v"))
-        assertSame(Span.NOOP, span)
+        assertSame(NoopSpan, span)
     }
 
     @Test
@@ -44,7 +44,7 @@ class TracerTest {
                     attributes: Map<String, Any>,
                 ): Span {
                     captured.add(name to attributes)
-                    return Span.NOOP
+                    return NoopSpan
                 }
             }
 
@@ -116,7 +116,7 @@ class TracerTest {
                 ): Span {
                     lastName = name
                     lastAttrs = attributes
-                    return Span.NOOP
+                    return NoopSpan
                 }
             }
         tracer.startSpan("hello")

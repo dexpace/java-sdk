@@ -69,7 +69,10 @@ internal interface CallSpanLifecycle {
         request: Request,
     ): Span?
 
-    /** Ends [span] once the call ended with [response] or [error]; must never throw. */
+    /**
+     * Ends [span] once the call ended with [response] or [error], letting a throwing tracer's
+     * exception propagate (`OBS-20`).
+     */
     fun finish(
         span: Span,
         response: Response?,

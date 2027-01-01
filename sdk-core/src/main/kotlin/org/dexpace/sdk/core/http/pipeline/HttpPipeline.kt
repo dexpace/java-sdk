@@ -629,6 +629,7 @@ public class HttpPipeline private constructor(
 }
 
 /** Runs each task on the thread that hands it over (PIPE-58), where a call has no executor to run on. */
+@get:JvmSynthetic
 internal val directExecutor: Executor = Executor { it.run() }
 
 private open class BlockingPipelineTransport(

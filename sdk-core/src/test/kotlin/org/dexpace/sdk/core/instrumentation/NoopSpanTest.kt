@@ -23,16 +23,12 @@ class NoopSpanTest {
     @Test
     fun `isRecording is always false`() {
         assertFalse(NoopSpan.isRecording)
-        // Same property reached through the Span.NOOP alias.
-        assertFalse(Span.NOOP.isRecording)
     }
 
     @Test
     fun `traceId and spanId are the W3C all-zero invalid sentinels`() {
         assertEquals("00000000000000000000000000000000", NoopSpan.traceId)
         assertEquals("0000000000000000", NoopSpan.spanId)
-        assertEquals("00000000000000000000000000000000", Span.NOOP.traceId)
-        assertEquals("0000000000000000", Span.NOOP.spanId)
     }
 
     @Test
@@ -89,15 +85,10 @@ class NoopSpanTest {
     }
 
     @Test
-    fun `Span NOOP is the NoopSpan instance`() {
-        assertSame(NoopSpan, Span.NOOP)
-    }
-
-    @Test
     fun `fluent chain via setAttribute then setError then end compiles and works`() {
         // Smoke-tests the full fluent surface as a single chain — verifies no
         // intermediate state is hidden behind these methods.
-        val span: Span = Span.NOOP
+        val span: Span = NoopSpan
         span.setAttribute("a", 1).setError("Boom").end()
         assertEquals(false, span.isRecording)
     }

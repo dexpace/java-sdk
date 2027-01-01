@@ -164,23 +164,15 @@ private fun startAttemptSpan(
     return tracer.startSpan(request.method.name, attrs)
 }
 
-@OptIn(InternalDexpaceApi::class)
 private fun appendServerAddressAttributes(
     attrs: MutableMap<String, Any>,
     url: URL,
 ) {
     val host = url.host
-    if (UrlSyntax.hasMalformedAuthorityOrPath(url) || host.isNullOrEmpty()) {
+    if (host.isNullOrEmpty() || !isSafeServerHost(host)) {
         return
     }
-    if (UrlSyntax.hasAuthorityDelimiter(host) || !isSafeServerHost(host)) {
-        return
-    }
-    val address = stripIpv6Brackets(host)
-    if (address.isEmpty()) {
-        return
-    }
-    attrs["server.address"] = address
+    attrs["server.address"] = stripIpv6Brackets(host)
     val port = if (url.port != -1) url.port else url.defaultPort
     if (port > 0) {
         attrs["server.port"] = port
@@ -190,7 +182,7 @@ private fun appendServerAddressAttributes(
 @OptIn(InternalDexpaceApi::class)
 private fun isSafeServerHost(host: String): Boolean =
     if (host[0] == '[') {
-        host.endsWith(']') && !UrlSyntax.hasInvalidAuthorityColon(host, 0, host.length)
+        host.length > 2 && host.endsWith(']') && !UrlSyntax.hasInvalidAuthorityColon(host, 0, host.length)
     } else {
         '@' !in host && ':' !in host && '[' !in host && ']' !in host
     }

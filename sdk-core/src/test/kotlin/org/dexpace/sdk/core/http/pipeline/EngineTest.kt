@@ -1631,7 +1631,7 @@ class EngineTest {
                 attributes: Map<String, Any>,
             ): org.dexpace.sdk.core.instrumentation.Span {
                 if (!attributes.containsKey("http.request.method")) {
-                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                    return org.dexpace.sdk.core.instrumentation.NoopSpan
                 }
                 val label = "hop=${attributes["hop"]}:attempt=${attributes["attempt"]}"
                 timeline.add("Tracing.startAttempt:$label")

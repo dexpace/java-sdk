@@ -57,6 +57,7 @@ internal class PreparedRequest(
  * @throws IOException if [call] was aborted or the calling thread was interrupted while previewing.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun prepareRequestForLogging(
     call: Call,
     request: Request,
@@ -79,6 +80,7 @@ internal fun prepareRequestForLogging(
     return PreparedRequest(outgoing, replayablePreview = null, wrappedOneShot = wrapped)
 }
 
+@JvmSynthetic
 internal fun resolveCapturedRequestBody(
     prepared: PreparedRequest,
     maxPreviewBytes: Int,

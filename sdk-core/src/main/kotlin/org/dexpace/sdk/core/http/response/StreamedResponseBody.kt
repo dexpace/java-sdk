@@ -18,14 +18,14 @@ import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Shared single-use streaming [ResponseBody] wrapper backing [org.dexpace.sdk.core.http.pipeline.plugins.Decompression]
- * and [org.dexpace.sdk.core.io.withProgress] (CD-31, CD-32).
+ * and [org.dexpace.sdk.core.io.withProgress] (`PLUG-19`).
  *
  * - Lazily applies [transform] to [delegate]'s [BufferedSource] on the first read so discarding a
  *   response without reading never allocates a decoder or native inflater.
  * - Serializes reads under a non-pinning [ReentrantLock] that [close] only tries via `tryLock()`.
  *   If another thread calls [close] while a reader holds the lock, [close] marks the body closed
  *   and invokes [abort] to wake the blocked reader without closing [delegate] or the decoder out
- *   from under it; the reader then releases both once it unlocks (M31, M40, M57).
+ *   from under it; the reader then releases both once it unlocks.
  */
 internal class StreamedResponseBody(
     private val delegate: ResponseBody,

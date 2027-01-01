@@ -326,6 +326,7 @@ internal class LoggingStage(
  * attribute set by an upstream interceptor applies only when strictly lower than the base. Side
  * calls are capped at [HttpLogLevel.HEADERS].
  */
+@JvmSynthetic
 internal fun resolveEffectiveLevel(
     pluginLevel: HttpLogLevel,
     call: Call,
@@ -538,6 +539,7 @@ private fun appendRedactedHeaders(
     }
 }
 
+@JvmSynthetic
 internal fun logInstrumentationError(
     logger: ClientLogger,
     event: String,
@@ -558,6 +560,7 @@ internal fun logInstrumentationError(
     }
 }
 
+@JvmSynthetic
 internal fun elapsedMillis(
     clock: Clock,
     startNanos: Long,

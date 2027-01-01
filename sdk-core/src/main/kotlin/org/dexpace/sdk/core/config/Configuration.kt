@@ -256,22 +256,16 @@ public class Configuration internal constructor(
         public const val DEXPACE_LEAK_DETECTION_CAPTURE_STACK: String = "DEXPACE_LEAK_DETECTION_CAPTURE_STACK"
 
         /** Convert `ACME_MAX_RETRIES` -> `acme.max.retries` for the system-property lookup. */
+        @JvmSynthetic
         internal fun envToProp(name: String): String = name.lowercase(Locale.US).replace('_', '.')
 
-        /**
-         * Parse a duration string; returns `null` on failure. Supports ISO-8601 and shorthand.
-         *
-         * Guard-clause parser with one return per failure mode (empty input, ISO-8601 path,
-         * numeric-parse failure, negative-value reject, terminal when). Collapsing would
-         * require a mutable accumulator and obscure the flow.
-         */
-        @Suppress("ReturnCount")
+        /** Parse a duration string; returns `null` on failure. Supports ISO-8601 and shorthand. */
+        @JvmSynthetic
         internal fun parseDuration(raw: String): Duration? {
-            if (raw.isEmpty()) return null
             // ISO-8601 path: `PT5S`, `P1D`, etc. Reject negative durations (e.g. `PT-5S`) for the
             // same reason the shorthand path does below — downstream consumer (Clock.sleep)
             // assumes a non-negative duration and throws on a negative one.
-            if (raw[0].uppercaseChar() == 'P') {
+            if (raw.isNotEmpty() && raw[0].uppercaseChar() == 'P') {
                 return try {
                     Duration.parse(raw).takeUnless { it.isNegative }
                 } catch (_: Exception) {
@@ -283,18 +277,21 @@ public class Configuration internal constructor(
             val unit = raw.takeLastWhile { !it.isDigit() }
             val numPart = raw.dropLast(unit.length).trim()
             val n = numPart.toLongOrNull() ?: return null
-            if (n < 0) return null
-            return try {
-                when (unit.lowercase(Locale.US).trim()) {
-                    "", "ms" -> Duration.ofMillis(n)
-                    "s" -> Duration.ofSeconds(n)
-                    "m" -> Duration.ofMinutes(n)
-                    "h" -> Duration.ofHours(n)
-                    "d" -> Duration.ofDays(n)
-                    else -> null
-                }
-            } catch (_: ArithmeticException) {
+            return if (n < 0) {
                 null
+            } else {
+                try {
+                    when (unit.lowercase(Locale.US).trim()) {
+                        "", "ms" -> Duration.ofMillis(n)
+                        "s" -> Duration.ofSeconds(n)
+                        "m" -> Duration.ofMinutes(n)
+                        "h" -> Duration.ofHours(n)
+                        "d" -> Duration.ofDays(n)
+                        else -> null
+                    }
+                } catch (_: ArithmeticException) {
+                    null
+                }
             }
         }
     }

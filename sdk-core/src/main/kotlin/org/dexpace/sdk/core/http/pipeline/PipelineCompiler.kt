@@ -664,6 +664,7 @@ internal object PipelineCompiler {
  * JDK 8's `Class.getSimpleName()` throwing `InternalError: Malformed class name` on deeply nested
  * `$`-encoded class names (such as Scala objects).
  */
+@JvmSynthetic
 internal fun describeTransportClass(transportClass: Class<*>): String {
     val simple =
         try {

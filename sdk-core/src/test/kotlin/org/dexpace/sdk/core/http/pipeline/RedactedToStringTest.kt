@@ -488,7 +488,7 @@ class RedactedToStringTest {
                 override fun startSpan(
                     name: String,
                     attributes: Map<String, Any>,
-                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.Span.NOOP
+                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.NoopSpan
 
                 override fun toString(): String = "SecretTracer($PLANTED_API_KEY)"
             }

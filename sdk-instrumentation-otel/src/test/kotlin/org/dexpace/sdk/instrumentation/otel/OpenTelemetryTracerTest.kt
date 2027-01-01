@@ -37,6 +37,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithMdc
@@ -388,9 +389,9 @@ class OpenTelemetryTracerTest {
             assertNull(MDC.get("span.id"))
         }
 
-        assertEquals(TraceId.getInvalid(), Span.NOOP.traceId)
-        assertEquals(OtelSpanId.getInvalid(), Span.NOOP.spanId)
-        Span.NOOP.makeCurrentWithMdc().use {
+        assertEquals(TraceId.getInvalid(), NoopSpan.traceId)
+        assertEquals(OtelSpanId.getInvalid(), NoopSpan.spanId)
+        NoopSpan.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
@@ -688,7 +689,7 @@ class OpenTelemetryTracerTest {
         span.end()
 
         val throwingTracer = OpenTelemetryTracer.create(ThrowingOtelTracer)
-        assertEquals(Span.NOOP, throwingTracer.startSpan("ignored"))
+        assertEquals(NoopSpan, throwingTracer.startSpan("ignored"))
 
         val throwingSpan = OpenTelemetrySpan(ThrowingOtelSpan)
         assertEquals(TraceId.getInvalid(), throwingSpan.traceId)

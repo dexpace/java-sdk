@@ -152,7 +152,7 @@ class DecompressionTest {
             assertContentEquals(rawBytes, resp.body.bytes())
         }
 
-        // (4) gzip, gzip, gzip (> 2 codings, M47): delivered completely untouched.
+        // (4) gzip, gzip, gzip (> 2 codings): delivered completely untouched.
         val tripleGzip = gzipBytes(doubleGzip)
         sendWithEncoding("gzip, gzip, gzip", tripleGzip).use { resp ->
             assertEquals("gzip, gzip, gzip", resp.headers.get(HttpHeaderName.CONTENT_ENCODING))
@@ -349,7 +349,7 @@ class DecompressionTest {
             }
 
         // An ATTEMPT response hook spawns a reader thread on attempt 1's 503 body; then Retry closes
-        // that 503 body from the pipeline thread and proceeds to attempt 2 (M40, M57).
+        // that 503 body from the pipeline thread and proceeds to attempt 2.
         var readerThread: Thread? = null
         val pipeline =
             HttpPipeline.builder(transport)

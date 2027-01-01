@@ -33,7 +33,7 @@ class PermitClockTest {
 
         // Drive arrivals across 200 intervals: each tick brings 2 arrivals (so waiters queue up and
         // ~1 in 3 cancels before its permit falls due, returning its permit to PermitClock) while
-        // every 10th caller first probes expectedWait ahead without mutating state (M43, M54).
+        // every 10th caller first probes expectedWait ahead without mutating state.
         repeat(targetTicks) {
             val now = clock.nanoTime()
             val it = pending.iterator()

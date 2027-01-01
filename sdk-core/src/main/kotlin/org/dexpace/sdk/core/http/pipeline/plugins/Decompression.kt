@@ -248,7 +248,7 @@ internal object DecompressionStage : SlotStage {
 /**
  * Lazily opens up to two decoder layers ([SupportedCoding.GZIP] / [SupportedCoding.DEFLATE]) on the
  * first read, returning EOF directly on a 0-byte body and ensuring every allocated [Inflater] is
- * ended on close or initialization failure (M31, IO-36).
+ * ended on close or initialization failure (`IO-36`).
  */
 private class DecompressingSource(
     private val wireSource: BufferedSource,
@@ -415,7 +415,7 @@ private fun isValidZlibHeader(
 
 /**
  * [InputStream] over [BufferedSource] whose [available] returns `0` only once EOF has been reached
- * so [GZIPInputStream] never drops trailing gzip members delivered in separate chunks (M31), and
+ * so [GZIPInputStream] never drops trailing gzip members delivered in separate chunks, and
  * whose [close] is a no-op so [StreamedResponseBody] owns closing the raw delegate.
  */
 private class NonZeroAvailableSourceInputStream(
@@ -465,7 +465,7 @@ private class NonZeroAvailableSourceInputStream(
 
 /**
  * Wraps an [InputStream] so [available] returns `0` only after [read] has observed `-1`, keeping
- * multi-member [GZIPInputStream] decoding intact across pushback and stacked layers (M31).
+ * multi-member [GZIPInputStream] decoding intact across pushback and stacked layers.
  */
 private class NonZeroAvailableStream(
     private val delegate: InputStream,

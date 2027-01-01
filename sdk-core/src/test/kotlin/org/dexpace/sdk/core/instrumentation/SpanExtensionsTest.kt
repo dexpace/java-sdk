@@ -117,8 +117,8 @@ class SpanExtensionsTest {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
-        val noopScope = Span.NOOP.makeCurrentWithMdc()
-        assertEquals(Span.NOOP.makeCurrent(), noopScope)
+        val noopScope = NoopSpan.makeCurrentWithMdc()
+        assertEquals(NoopSpan.makeCurrent(), noopScope)
         assertNull(MDC.get("trace.id"))
         assertNull(MDC.get("span.id"))
     }

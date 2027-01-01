@@ -47,6 +47,7 @@ import kotlin.coroutines.coroutineContext
  * the call's span ([startCallSpan]); this shell ends it.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal suspend fun Call.runCall(): Response {
     val delivered =
         try {
@@ -63,12 +64,14 @@ internal suspend fun Call.runCall(): Response {
  * Starts the call's span, if its plan has one, on the thread that sends the call, which for `sendAsync`
  * too is the caller's: the span current there is the parent (OBS-44).
  */
+@JvmSynthetic
 internal fun startCallSpan(call: Call) {
     val span = call.requirePlan().callSpanLifecycle?.start(call, call.requireInitialRequest()) ?: return
     call.attachCallSpan(span)
 }
 
 /** Ends the call's span, if it has one, with the status of [delivered] or as [failure]. */
+@JvmSynthetic
 internal fun finishCallSpan(
     call: Call,
     delivered: Response?,
@@ -134,6 +137,7 @@ private fun completeRunCallFinally(
  * any `try`/`catch`, so the Kotlin compiler emits zero continuation frames for `descend`.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal suspend fun Call.descend(
     startIndex: Int,
     initialRequest: Request,
@@ -178,6 +182,7 @@ internal suspend fun Call.descend(
  * [SyncDriver.runNested] for [Chain.proceed]).
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal suspend fun Call.runPositionAfterInterceptors(
     stage: Stage.PositionStage,
     nextStage: Int,
@@ -200,6 +205,7 @@ internal suspend fun Call.runPositionAfterInterceptors(
  * any response held by this position.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal suspend fun Call.runPositionWithPostHooks(
     stage: Stage.PositionStage,
     nextStage: Int,
@@ -364,6 +370,7 @@ private fun runInterceptorBody(
  * The attempt events cost one observation check when no sink takes them.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal suspend fun executeTransportStage(
     call: Call,
     request: Request,
@@ -433,6 +440,7 @@ private suspend fun awaitTransportStageWithEvents(
 }
 
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun executeBlockingTransport(
     transport: HttpTransport,
     call: Call,
@@ -531,6 +539,7 @@ private fun checkUnabortedAfterTransport(call: Call) {
  * transport answered with the same response, has no more part in it. An exchange that call had got the
  * response from is reached by no such hook, so it stays.
  */
+@JvmSynthetic
 internal fun adoptTransportResponse(response: Response): Response {
     when (val handle = response.abortHandle) {
         is Call -> response.abortHandle = null
@@ -563,6 +572,7 @@ private fun runTransportExecute(
  * Once [call] is cancelled, keeps [io] if it already reports the cancellation and otherwise maps it
  * to the call's abort error; before that, returns [io] (SD-22, PIPE-59).
  */
+@JvmSynthetic
 internal fun mapCancelledIo(
     call: Call,
     io: IOException,
@@ -579,6 +589,7 @@ internal fun mapCancelledIo(
  * while matching the engine's pre-send interrupt check and `IOException` classification.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun sendDirectPassthrough(
     transport: HttpTransport,
     request: Request,
@@ -612,6 +623,7 @@ private fun checkDirectPassthroughBeforeSend(forCaller: Boolean) {
  * cannot diverge.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun sendDirectWithCall(
     plan: CallPlan,
     request: Request,
@@ -660,6 +672,7 @@ internal fun sendDirectWithCall(
  * abort error.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun commitCallResponse(
     call: Call,
     response: Response,
@@ -675,9 +688,11 @@ internal fun commitCallResponse(
  * Returns [error], or an I/O error carrying it when it is a cancellation that is not this call's own, so
  * a future failed with it does not read as cancelled by its caller (PIPE-57).
  */
+@JvmSynthetic
 internal fun wrapForeignCancellation(error: Throwable): Throwable =
     if (error is CancellationException) IOException("Foreign cancellation during call", error) else error
 
+@JvmSynthetic
 internal fun normalizeCallFailure(
     call: Call,
     error: Throwable,
@@ -708,6 +723,7 @@ private const val NULL_TRANSPORT_RESPONSE: String = "Transport returned null res
  * outcome" (the Retry slot re-sent without limit) or fail later with an unnamed
  * `NullPointerException`.
  */
+@JvmSynthetic
 internal fun <T : Any> requireNonNullResult(
     value: T?,
     source: String,
@@ -717,4 +733,5 @@ internal fun <T : Any> requireNonNullResult(
  * Widens a value Kotlin types as non-null to nullable, so a null a Java implementation returned
  * can be tested without the compiler calling the test senseless.
  */
+@JvmSynthetic
 internal fun <T : Any> asNullable(value: T?): T? = value

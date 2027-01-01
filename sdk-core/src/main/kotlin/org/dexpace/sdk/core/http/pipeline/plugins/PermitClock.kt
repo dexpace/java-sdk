@@ -27,7 +27,7 @@ internal class Permit(
 
 /**
  * Thread-safe, lock-brief permit pacer handing out monotonic due times spaced [intervalNanos] apart
- * with an initial and idle-recovered [burst] allowance (CD-29).
+ * with an initial and idle-recovered [burst] allowance (`PLUG-20`).
  *
  * Every comparison of two monotonic readings uses subtraction so `nanoTime()` wrap-around is safe.
  * A caller that gives up while waiting returns its unused permit via [giveBack], so the next caller

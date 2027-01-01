@@ -10,9 +10,9 @@ package org.dexpace.sdk.core.instrumentation
 /**
  * No-operation [Span] implementation that records nothing and allocates nothing.
  *
- * Returned from [NoopTracer.startSpan] and exposed as [Span.NOOP]. Every mutating method
- * returns `this`, both `end` overloads are no-ops, and [makeCurrent] reuses a cached
- * [TracingScope] singleton so the disabled-tracing path is allocation-free.
+ * Returned from [NoopTracer.startSpan]. Every mutating method returns `this`, both `end` overloads
+ * are no-ops, and [makeCurrent] reuses a cached [TracingScope] singleton so the disabled-tracing
+ * path is allocation-free.
  */
 public object NoopSpan : Span {
     /** Reused across every [makeCurrent] call so the no-op path allocates no SAM adapter. */

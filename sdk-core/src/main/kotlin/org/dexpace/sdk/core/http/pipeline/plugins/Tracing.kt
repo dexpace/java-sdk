@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.SlotKind
+import org.dexpace.sdk.core.instrumentation.NoopTracer
 import org.dexpace.sdk.core.instrumentation.Tracer
 
 /**
@@ -31,6 +32,8 @@ import org.dexpace.sdk.core.instrumentation.Tracer
  *
  * Fills a slot of its own (PIPE-46), so spans open whatever the level of [Logging], and with no
  * [Logging] installed. SD-62 made the tracer an option of [Logging]; this plugin supersedes that part.
+ * When configured with [NoopTracer], [install] configures neither slot nor call span so tracing
+ * adds zero per-call overhead.
  *
  * When [Logging] is also installed, `Tracing` wraps it so structured request, response, and failure
  * log events correlate with the active attempt span's MDC context (`trace.id`, `span.id`).
@@ -46,6 +49,9 @@ public class Tracing private constructor(
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
+        if (tracer === NoopTracer) {
+            return
+        }
         builder.configureSlot(SlotKind.TRACING, TracingStage(tracer))
         builder.configureCallSpan(TracingCallSpanLifecycle(tracer))
     }

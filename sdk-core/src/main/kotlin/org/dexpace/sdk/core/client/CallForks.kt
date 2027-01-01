@@ -41,8 +41,10 @@ private class ForkFrame(
 
 private val activeForkFrame: ThreadLocal<ForkFrame?> = ThreadLocal()
 
+@JvmSynthetic
 internal fun Call.isCurrentThreadInsideFork(): Boolean = regionState is RegionTable && currentThreadForkOwner() != null
 
+@JvmSynthetic
 internal fun Call.currentThreadForkOwner(): Any? {
     var frame = activeForkFrame.get()
     while (frame != null) {
@@ -106,6 +108,7 @@ internal inline fun <R> Call.withoutForkFrame(block: () -> R): R {
     }
 }
 
+@JvmSynthetic
 internal fun <T> Call.forkInternal(task: Callable<T>): CompletableFuture<T> {
     if (this === Call.NONE) {
         return ClaimableFutureTask(task = task, claimable = true)
@@ -193,6 +196,7 @@ private fun Call.captureContextForFork(): CapturedContext {
     return captured
 }
 
+@JvmSynthetic
 internal fun Call.registerFork(fork: RegisteredFork) {
     val table = BlockingRegions.ensureTable(this)
     table.lock.withLockYielding {
@@ -204,6 +208,7 @@ internal fun Call.registerFork(fork: RegisteredFork) {
     }
 }
 
+@JvmSynthetic
 internal fun Call.unregisterFork(fork: RegisteredFork) {
     val state = regionState
     if (state is RegionTable) {
@@ -217,6 +222,7 @@ internal fun Call.unregisterFork(fork: RegisteredFork) {
  * Marks [owner] as returned under the region table's lock and then cancels all unfinished forks
  * and fork-owned bound calls outside the lock (SD-27, SD-51).
  */
+@JvmSynthetic
 internal fun Call.onForkOwnerReturn(owner: Any) {
     val table = BlockingRegions.ensureTable(this)
     val forksToCancel: List<RegisteredFork>?
@@ -238,6 +244,7 @@ internal fun Call.onForkOwnerReturn(owner: Any) {
  * If `this` is already aborted, ended, or called from a fork whose owner has returned, [child] is
  * cancelled immediately with this call's abort kind (CALL-6) before returning `false`.
  */
+@JvmSynthetic
 internal fun Call.registerBoundCall(child: Call): Boolean {
     val forkOwner = currentThreadForkOwner()
     val table = BlockingRegions.ensureTable(this)
@@ -263,6 +270,7 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
     return true
 }
 
+@JvmSynthetic
 internal fun Call.unregisterBoundCall(child: Call) {
     val state = regionState
     if (state is RegionTable) {
@@ -276,6 +284,7 @@ internal fun Call.unregisterBoundCall(child: Call) {
  * Cancels any remaining forks and bound calls still registered in the region table when `this`
  * transitions to done (`FLAG_DONE`), outside the table lock (SD-27, SD-51).
  */
+@JvmSynthetic
 internal fun Call.cancelRemainingOnCallEnd() {
     val state = regionState
     if (state !is RegionTable) {
@@ -296,6 +305,7 @@ internal fun Call.cancelRemainingOnCallEnd() {
     cancelBoundCallList(boundToCancel, byDeadline = false)
 }
 
+@JvmSynthetic
 internal fun cancelForkList(forks: List<RegisteredFork>?) {
     if (forks != null) {
         for (i in 0 until forks.size) {
@@ -304,6 +314,7 @@ internal fun cancelForkList(forks: List<RegisteredFork>?) {
     }
 }
 
+@JvmSynthetic
 internal fun cancelBoundCallList(
     boundCalls: List<Call>?,
     byDeadline: Boolean,
@@ -316,6 +327,7 @@ internal fun cancelBoundCallList(
 }
 
 /** Returns the exception matching this call's or any bound ancestor's abort flag. */
+@JvmSynthetic
 internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): IOException {
     var cur: Call? = this
     var sawDeadline = false
@@ -344,6 +356,7 @@ internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): IOExce
     }
 }
 
+@JvmSynthetic
 internal fun Call.performCancelActionsInternal(byDeadline: Boolean) {
     val current = Thread.currentThread()
     val table = BlockingRegions.ensureTable(this)

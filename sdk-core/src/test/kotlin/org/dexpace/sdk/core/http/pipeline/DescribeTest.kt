@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -348,7 +349,7 @@ class DescribeTest {
             override fun startSpan(
                 name: String,
                 attributes: Map<String, Any>,
-            ): Span = Span.NOOP
+            ): Span = NoopSpan
         }
         val namedTracer = LocalNamedTracer()
         val anonTracer =
@@ -356,7 +357,7 @@ class DescribeTest {
                 override fun startSpan(
                     name: String,
                     attributes: Map<String, Any>,
-                ): Span = Span.NOOP
+                ): Span = NoopSpan
             }
 
         assertEquals("Tracing.Builder(tracer=none)", Tracing.builder().toString())

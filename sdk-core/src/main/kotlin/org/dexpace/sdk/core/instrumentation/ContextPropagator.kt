@@ -56,6 +56,7 @@ public fun interface ContextScope : AutoCloseable {
  * Closes this scope after a segment that failed with [prior], or did not fail when it is `null`, and
  * returns the failure to report, as [foldFailure] folds in what [ContextScope.close] threw.
  */
+@JvmSynthetic
 internal fun ContextScope.closeAfter(prior: Throwable?): Throwable? =
     try {
         close()
@@ -68,6 +69,7 @@ internal fun ContextScope.closeAfter(prior: Throwable?): Throwable? =
  * Returns the failure to report when [later] follows [prior]: [prior] with [later] attached, or [later]
  * when there was no other, or when it alone is a virtual-machine error, which then carries [prior].
  */
+@JvmSynthetic
 internal fun foldFailure(
     prior: Throwable?,
     later: Throwable,
@@ -79,4 +81,5 @@ internal fun foldFailure(
     }
 
 /** Shared zero-allocation no-op [ContextScope] used when nothing needs restoring on exit. */
+@get:JvmSynthetic
 internal val noopContextScope: ContextScope = ContextScope { }
