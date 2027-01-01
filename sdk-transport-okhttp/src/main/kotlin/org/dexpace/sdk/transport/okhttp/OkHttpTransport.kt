@@ -384,8 +384,9 @@ public class OkHttpTransport private constructor(
     /**
      * Builder for [OkHttpTransport]. The knobs exposed here are the subset of OkHttp's own
      * configuration that the SDK pipeline understands; for anything else (custom
-     * interceptors, dispatcher tuning, TLS configuration, connection pool sizing) construct
-     * an [OkHttpClient] directly and pass it to [OkHttpTransport.create].
+     * interceptors, dispatcher tuning, TLS configuration, connection pool sizing, cookie
+     * storage, response caching) construct an [OkHttpClient] directly and pass it to
+     * [OkHttpTransport.create].
      *
      * Native redirect following, connection-failure retries, and origin authentication are always
      * disabled so the SDK pipeline owns Redirect, Retry, and Auth (TRANSPORT-1, TRANSPORT-2).
