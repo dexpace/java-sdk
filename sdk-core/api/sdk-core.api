@@ -48,21 +48,6 @@ public abstract interface class org/dexpace/sdk/core/auth/Authenticator {
 	public fun onChallengeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
 }
 
-public final class org/dexpace/sdk/core/auth/AuthorizationHeader {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getName ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/auth/BasicChallengeHandler : org/dexpace/sdk/core/auth/ChallengeHandler {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-}
-
 public final class org/dexpace/sdk/core/auth/BearerToken {
 	public fun <init> (Ljava/lang/String;Ljava/time/Instant;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -75,48 +60,40 @@ public final class org/dexpace/sdk/core/auth/BearerToken {
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class org/dexpace/sdk/core/auth/ChallengeHandler {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/ChallengeHandler$Companion;
-	public abstract fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public abstract fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static synthetic fun handleChallenges$default (Lorg/dexpace/sdk/core/auth/ChallengeHandler;Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;ZILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static fun of ([Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/auth/ChallengeHandler;
-}
-
-public final class org/dexpace/sdk/core/auth/ChallengeHandler$Companion {
-	public final fun of ([Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/auth/ChallengeHandler;
-}
-
-public final class org/dexpace/sdk/core/auth/DigestAlgorithm : java/lang/Enum {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/DigestAlgorithm$Companion;
-	public static final field MD5 Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field MD5_SESS Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field SHA_256 Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static final field SHA_256_SESS Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
+public final class org/dexpace/sdk/core/auth/ClientAuthentication : java/lang/Enum {
+	public static final field BASIC Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+	public static final field REQUEST_BODY Lorg/dexpace/sdk/core/auth/ClientAuthentication;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getJcaAlgorithm ()Ljava/lang/String;
-	public final fun getWireName ()Ljava/lang/String;
-	public final fun isSessionVariant ()Z
-	public static final fun parse (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
-	public static fun values ()[Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientAuthentication;
+	public static fun values ()[Lorg/dexpace/sdk/core/auth/ClientAuthentication;
 }
 
-public final class org/dexpace/sdk/core/auth/DigestAlgorithm$Companion {
-	public final fun parse (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/DigestAlgorithm;
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant : org/dexpace/sdk/core/auth/TokenCredential {
+	public static final field Companion Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Companion;
+	public synthetic fun <init> (Ljava/net/URL;Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$ClientCredentials;Lorg/dexpace/sdk/core/serde/Serde;Ljava/util/List;Ljava/time/Duration;Lorg/dexpace/sdk/core/config/Clock;Lorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun getToken (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Lorg/dexpace/sdk/core/auth/BearerToken;
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun toString ()Ljava/lang/String;
 }
 
-public final class org/dexpace/sdk/core/auth/DigestChallengeHandler : org/dexpace/sdk/core/auth/ChallengeHandler {
-	public static final field Companion Lorg/dexpace/sdk/core/auth/DigestChallengeHandler$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder : org/dexpace/sdk/core/SdkBuilder {
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant;
+	public final fun clientAuthentication (Lorg/dexpace/sdk/core/auth/ClientAuthentication;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clientId (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clientSecret (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun clock (Lorg/dexpace/sdk/core/config/Clock;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun defaultLifetime (Ljava/time/Duration;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun parameter (Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public final fun serde (Lorg/dexpace/sdk/core/serde/Serde;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
+	public fun toString ()Ljava/lang/String;
+	public final fun tokenUrl (Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
 }
 
-public final class org/dexpace/sdk/core/auth/DigestChallengeHandler$Companion {
+public final class org/dexpace/sdk/core/auth/ClientCredentialsGrant$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/auth/ClientCredentialsGrant$Builder;
 }
 
 public final class org/dexpace/sdk/core/auth/HttpBasicAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
@@ -135,6 +112,15 @@ public final class org/dexpace/sdk/core/auth/HttpBearerAuthenticator : org/dexpa
 	public fun getScheme ()Ljava/lang/String;
 	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
 	public fun onChallengeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/HttpDigestAuthenticator : org/dexpace/sdk/core/auth/Authenticator, org/dexpace/sdk/core/auth/CredentialOutcome {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun getScheme ()Ljava/lang/String;
+	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public synthetic fun onOutcome (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Z)V
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -238,16 +224,14 @@ public class org/dexpace/sdk/core/client/NetworkException : java/io/IOException,
 
 public final class org/dexpace/sdk/core/client/ProxyOptions {
 	public static final field Companion Lorg/dexpace/sdk/core/client/ProxyOptions$Companion;
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/client/ProxyOptions$Type;Ljava/net/InetSocketAddress;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Lorg/dexpace/sdk/core/auth/ChallengeHandler;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/net/InetSocketAddress;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun bypassesProxy (Ljava/lang/String;)Z
 	public static final fun fromConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public static final fun fromEnvironment ()Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun getAddress ()Ljava/net/InetSocketAddress;
-	public final fun getChallengeHandler ()Lorg/dexpace/sdk/core/auth/ChallengeHandler;
 	public final fun getNonProxyHosts ()Ljava/util/List;
 	public final fun getPassword ()Ljava/lang/String;
-	public final fun getType ()Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
 	public final fun getUsername ()Ljava/lang/String;
 	public final fun isBypassAllHosts ()Z
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
@@ -261,10 +245,8 @@ public final class org/dexpace/sdk/core/client/ProxyOptions$Builder : org/dexpac
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun bypassAllHosts (Z)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
-	public final fun challengeHandler (Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun nonProxyHosts (Ljava/util/List;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun password (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
-	public final fun type (Lorg/dexpace/sdk/core/client/ProxyOptions$Type;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun username (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 }
 
@@ -272,15 +254,6 @@ public final class org/dexpace/sdk/core/client/ProxyOptions$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
 	public final fun fromConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/client/ProxyOptions;
 	public final fun fromEnvironment ()Lorg/dexpace/sdk/core/client/ProxyOptions;
-}
-
-public final class org/dexpace/sdk/core/client/ProxyOptions$Type : java/lang/Enum {
-	public static final field HTTP Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static final field SOCKS4 Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static final field SOCKS5 Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
-	public static fun values ()[Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
 }
 
 public abstract interface class org/dexpace/sdk/core/client/RetryClassifiable {

@@ -185,7 +185,6 @@ class CollectionAccessorsTest {
                 val src = mutableListOf("localhost", "*.internal")
                 val multi =
                     ProxyOptions.builder()
-                        .type(ProxyOptions.Type.HTTP)
                         .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                         .nonProxyHosts(src)
                         .build()
@@ -194,14 +193,12 @@ class CollectionAccessorsTest {
                 assertUnmodifiableList(multi.nonProxyHosts, "evil.example")
                 val single =
                     ProxyOptions.builder()
-                        .type(ProxyOptions.Type.HTTP)
                         .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                         .nonProxyHosts(listOf("localhost"))
                         .build()
                 assertUnmodifiableList(single.nonProxyHosts, "evil.example")
                 val empty =
                     ProxyOptions.builder()
-                        .type(ProxyOptions.Type.HTTP)
                         .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                         .build()
                 assertUnmodifiableList(empty.nonProxyHosts, "evil.example")

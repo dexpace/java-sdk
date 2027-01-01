@@ -179,6 +179,7 @@ class SecurityWireSuiteTest {
                 ApiKeyAuthenticator::class.java,
                 HttpBasicAuthenticator::class.java,
                 HttpBearerAuthenticator::class.java,
+                org.dexpace.sdk.core.auth.HttpDigestAuthenticator::class.java,
             )
         assertEquals(testedCarriers, found, "Update SecurityWireSuiteTest carrier list for new Authenticator types")
     }
@@ -301,6 +302,11 @@ class SecurityWireSuiteTest {
                 CarrierSpec("cookie", ApiKeyAuthenticator.cookie("c", "sid", "PLANTED_C"), "PLANTED_C"),
                 CarrierSpec("basic", HttpBasicAuthenticator("c", "alice", "PLANTED_B"), "PLANTED_B"),
                 CarrierSpec(
+                    "digest",
+                    org.dexpace.sdk.core.auth.HttpDigestAuthenticator("c", "alice", "PLANTED_D"),
+                    "PLANTED_D",
+                ),
+                CarrierSpec(
                     "bearer",
                     HttpBearerAuthenticator("c", TokenCredential { _, _ -> BearerToken("PLANTED_T", null) }),
                     "PLANTED_T",
@@ -336,6 +342,17 @@ class SecurityWireSuiteTest {
         val events = CopyOnWriteArrayList<Any>()
         val urlB = serverB.url("/hop-b?keep=1&TOK=PLANTED_Q1&t%6Fk=PLANTED_Q2").toString()
         val urlAReturn = serverA.url("/return-a").toString()
+        if (carrier.name == "digest") {
+            serverA.enqueue(
+                MockResponse.Builder()
+                    .code(401)
+                    .addHeader(
+                        "WWW-Authenticate",
+                        """Digest realm="api", nonce="wire-n1", qop="auth", algorithm=SHA-256""",
+                    )
+                    .build(),
+            )
+        }
         serverA.enqueue(MockResponse.Builder().code(302).addHeader("Location", urlB).build())
         serverB.enqueue(MockResponse.Builder().code(302).addHeader("Location", urlAReturn).build())
         serverA.enqueue(MockResponse.Builder().code(200).body("back-home").build())
@@ -351,6 +368,11 @@ class SecurityWireSuiteTest {
         val req = Request.builder().get().url(serverA.url("/start-${carrier.name}").toUrl()).build()
         send(pipeline, req, async).use { assertEquals(200, it.status.code) }
 
+        if (carrier.name == "digest") {
+            // Drain initial unauthenticated probe that received the 401 challenge.
+            val probe = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
+            assertNull(probe.headers["Authorization"], "Initial Digest probe must carry no Authorization")
+        }
         val recA1 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
         val recB = requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
         val recA2 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
@@ -372,6 +394,7 @@ class SecurityWireSuiteTest {
                 "query" -> rec.target.contains("api_key=${carrier.secret}")
                 "cookie" -> (rec.headers["Cookie"] ?: "").contains("sid=${carrier.secret}")
                 "basic" -> rec.headers["Authorization"] == Credentials.basic("alice", carrier.secret)
+                "digest" -> rec.headers["Authorization"]?.startsWith("Digest ") == true
                 else -> rec.headers["Authorization"] == "Bearer ${carrier.secret}"
             }
         assertEquals(expected, found, "carrier=${carrier.name} expected=$expected on ${rec.target}")

@@ -145,9 +145,7 @@ public class HttpBearerAuthenticator
         internal fun hasInFlight(scopes: List<String>): Boolean = cache.hasInFlight(scopes)
 
         private fun offersBearerChallenge(response: Response): Boolean =
-            response.headers.values(HttpHeaderName.WWW_AUTHENTICATE).any { value ->
-                AuthChallengeParser.parse(value).any { it.scheme == BEARER_CHALLENGE_SCHEME }
-            }
+            response.challenges().any { it.scheme == BEARER_CHALLENGE_SCHEME }
 
         private companion object {
             private const val DEFAULT_REFRESH_AHEAD_SECONDS = 30L

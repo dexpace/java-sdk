@@ -19,12 +19,10 @@ import okio.Buffer
 import okio.Sink
 import okio.Timeout
 import okio.buffer
-import org.dexpace.sdk.core.auth.BasicChallengeHandler
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.NetworkException
-import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
@@ -717,50 +715,6 @@ class OkHttpTransportTest {
             "expected InterruptedIOException, got ${captured::class}",
         )
         assertTrue(interruptedAfter.get(), "Thread.currentThread().interrupt() should have been re-asserted")
-    }
-
-    // -------- proxy: unsupported challenge handler --------
-
-    @Test
-    fun proxyChallengeHandlerIsAcceptedAndIgnored() {
-        // ProxyOptions.challengeHandler is not honoured by the OkHttp transport. Building a
-        // transport with one set must be accepted (it logs a loud WARNING and falls back to Basic
-        // auth from username/password) rather than throwing. We point the proxy at the
-        // MockWebServer so the built transport still routes a normal request through it, proving
-        // the proxy wiring survived the challenge-handler branch in applyProxy.
-        val proxyOptions =
-            ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
-                .address(server.socketAddress)
-                .username("proxy-user")
-                .password("proxy-pass")
-                .challengeHandler(BasicChallengeHandler("ignored-user", "ignored-pass"))
-                .build()
-        val proxiedTransport =
-            OkHttpTransport.builder()
-                .proxy(proxyOptions)
-                .build()
-
-        server.enqueue(MockResponse.Builder().code(200).body("via-proxy").build())
-        // An HTTP forward proxy receives the request directly; MockWebServer records it.
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(URL("http://downstream.example/resource"))
-                .build()
-        proxiedTransport.execute(request).use { response ->
-            assertEquals(200, response.status.code, "request routed through the configured proxy must succeed")
-            assertEquals("via-proxy", response.body.source().readUtf8())
-        }
-        val recorded = server.takeRequest()
-        // An HTTP forward proxy receives the absolute-form request target; its presence proves the
-        // request was routed through the configured proxy (so the proxy wiring survived the
-        // challenge-handler branch).
-        assertEquals(
-            "http://downstream.example/resource",
-            recorded.target,
-            "request must have been forwarded via the proxy in absolute form",
-        )
     }
 
     // -------- proxy: opt-in proxyFromEnvironment() --------

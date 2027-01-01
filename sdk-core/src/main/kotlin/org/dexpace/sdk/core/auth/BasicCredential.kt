@@ -19,6 +19,7 @@ import java.util.Base64
  *
  * @throws IllegalArgumentException if [user] is empty or contains `:`.
  */
+@JvmSynthetic
 internal fun basicCredential(
     userLabel: String,
     user: String,

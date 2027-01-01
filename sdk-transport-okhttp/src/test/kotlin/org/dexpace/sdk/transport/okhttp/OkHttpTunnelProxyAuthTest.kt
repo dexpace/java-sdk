@@ -51,7 +51,6 @@ class OkHttpTunnelProxyAuthTest {
         withCredentials: Boolean = true,
     ): ProxyOptions =
         ProxyOptions.builder()
-            .type(ProxyOptions.Type.HTTP)
             .address(InetSocketAddress(proxy.hostName, proxy.port))
             .username(if (withCredentials) "proxy-user" else null)
             .password(if (withCredentials) "proxy-password" else null)

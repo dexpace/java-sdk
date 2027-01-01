@@ -1847,40 +1847,6 @@ class JdkHttpTransportTest {
         assertTrue(chain.any { it is UncheckedIOException }, "the read must fail unchecked, chain was: $chain")
     }
 
-    // -------- proxy challengeHandler --------
-
-    @Test
-    fun `proxyChallengeHandlerIsAcceptedAndSurfacedAsUnsupported`() {
-        // ProxyOptions.challengeHandler cannot be honoured by java.net.http (no per-407 hook).
-        // The builder must accept it, log the unsupported warning, and fall back to
-        // username/password negotiation rather than throwing. The slf4j-nop test binding has no
-        // appender, so we assert the accepted-and-functional contract: the transport builds and
-        // dispatches a request without error through the challengeHandler branch of applyProxy.
-        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-        val proxyAddress = InetSocketAddress("127.0.0.1", freePort())
-        val options =
-            ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
-                .address(proxyAddress)
-                .username("u")
-                .password("p")
-                .challengeHandler(NoopChallengeHandler)
-                .bypassAllHosts(true)
-                .build()
-        val proxiedTransport =
-            JdkHttpTransport.builder()
-                .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
-                .proxy(options)
-                .build()
-        // isBypassAllHosts routes every host directly, so the request reaches MockWebServer
-        // without touching the (dead) proxy — proving the builder accepted the
-        // challengeHandler-bearing ProxyOptions and produced a working transport.
-        proxiedTransport.execute(simpleGet("/proxy-challenge")).use { response ->
-            assertEquals(200, response.status.code)
-            assertEquals("ok", response.body.source().readUtf8())
-        }
-    }
-
     // -------- proxy: opt-in proxyFromEnvironment() --------
 
     private fun withProxySystemProperties(
@@ -2351,7 +2317,6 @@ class JdkHttpTransportTest {
             .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
             .proxy(
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(server.hostName, server.port))
                     .username("u")
                     .password("p")
@@ -2832,18 +2797,6 @@ class JdkHttpTransportTest {
         override fun flush() = target.flush()
 
         override fun close() = target.close()
-    }
-
-    /** Minimal [org.dexpace.sdk.core.auth.ChallengeHandler] stub for the proxy challenge-handler acceptance test. */
-    private object NoopChallengeHandler : org.dexpace.sdk.core.auth.ChallengeHandler {
-        override fun handleChallenges(
-            method: Method,
-            uri: java.net.URI,
-            challenges: List<org.dexpace.sdk.core.auth.AuthChallenge>,
-            isProxy: Boolean,
-        ): org.dexpace.sdk.core.auth.AuthorizationHeader? = null
-
-        override fun canHandle(challenges: List<org.dexpace.sdk.core.auth.AuthChallenge>): Boolean = false
     }
 
     /**

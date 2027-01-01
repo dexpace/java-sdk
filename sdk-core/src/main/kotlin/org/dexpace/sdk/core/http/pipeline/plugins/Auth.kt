@@ -8,9 +8,10 @@
 package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.SdkBuilder
-import org.dexpace.sdk.core.auth.AuthChallengeParser
 import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.CredentialOutcome
 import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.challenges
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
@@ -232,6 +233,7 @@ internal class AuthStage(
         checkHttps(request.url, selected)
         val authorized = applyAuthenticators(call, request, selected)
         val response = call.descend(nextStage, authorized, chainAttributes)
+        notifyOutcomes(selected, response, isReplay = false)
 
         if (response.status.code != Status.UNAUTHORIZED.code ||
             response.headers.get(HttpHeaderName.WWW_AUTHENTICATE) == null ||
@@ -430,10 +432,26 @@ internal class AuthStage(
         emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         val prevReplay = call.isReplay
         call.isReplay = true
-        return try {
-            call.descend(nextStage, replay, chainAttributes)
-        } finally {
-            call.isReplay = prevReplay
+        val replayResponse =
+            try {
+                call.descend(nextStage, replay, chainAttributes)
+            } finally {
+                call.isReplay = prevReplay
+            }
+        selected[handling].written = replacement
+        notifyOutcomes(selected, replayResponse, isReplay = true)
+        return replayResponse
+    }
+
+    private fun notifyOutcomes(
+        selected: List<SelectedAuthenticator>,
+        response: Response,
+        isReplay: Boolean,
+    ) {
+        for (i in selected.indices) {
+            val item = selected[i]
+            val outcome = item.authenticator as? CredentialOutcome ?: continue
+            outcome.onOutcome(item.written, response, isReplay)
         }
     }
 
@@ -453,9 +471,7 @@ internal class AuthStage(
         }
     }
 
-    private fun firstChallengeScheme(response: Response): String? =
-        response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
-            .firstNotNullOfOrNull { AuthChallengeParser.parse(it).firstOrNull()?.scheme }
+    private fun firstChallengeScheme(response: Response): String? = response.challenges().firstOrNull()?.scheme
 
     private companion object {
         private const val HTTPS_SCHEME: String = "https"

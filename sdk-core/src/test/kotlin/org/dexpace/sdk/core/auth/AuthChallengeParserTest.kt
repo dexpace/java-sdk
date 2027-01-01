@@ -471,4 +471,42 @@ class AuthChallengeParserTest {
         val challenges = AuthChallengeParser.parse("""Digest realm="\"""")
         assertTrue(challenges.size <= 1)
     }
+
+    @Test
+    fun `empty list elements inside a challenge do not drop later parameters`() {
+        val challenges = AuthChallengeParser.parse("""Digest realm="x",, nonce="abc", , qop="auth"""")
+        assertEquals(
+            listOf(AuthChallenge("digest", mapOf("realm" to "x", "nonce" to "abc", "qop" to "auth"))),
+            challenges,
+        )
+    }
+
+    @Test
+    fun `empty list elements between scheme and first parameter stay in the same challenge`() {
+        val challenges = AuthChallengeParser.parse("""Digest , realm="x"""")
+        assertEquals(listOf(AuthChallenge("digest", mapOf("realm" to "x"))), challenges)
+
+        val multiple = AuthChallengeParser.parse("""Digest , , realm="x", , nonce="y"""")
+        assertEquals(listOf(AuthChallenge("digest", mapOf("realm" to "x", "nonce" to "y"))), multiple)
+    }
+
+    @Test
+    fun `token68 starting with slash parses cleanly`() {
+        val challenges = AuthChallengeParser.parse("Negotiate /w8AAA==")
+        assertEquals(listOf(AuthChallenge("negotiate", mapOf("token68" to "/w8AAA=="))), challenges)
+    }
+
+    @Test
+    fun `unquoted equals in param value does not emit a phantom challenge for following params`() {
+        val challenges = AuthChallengeParser.parse("""Digest nonce=dGVzdA==, realm="x"""")
+        assertEquals(1, challenges.size, "must not emit a phantom challenge for realm: $challenges")
+        assertEquals("digest", challenges[0].scheme)
+        assertTrue(challenges.none { it.scheme == "realm" })
+    }
+
+    @Test
+    fun `bare equals is not accepted as a token68`() {
+        assertTrue(AuthChallengeParser.parse("Negotiate =").isEmpty())
+        assertTrue(AuthChallengeParser.parse("Negotiate ==").isEmpty())
+    }
 }

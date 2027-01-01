@@ -169,4 +169,115 @@ final class AuthJavaInteropTest {
                         IllegalStateException.class, () -> pipeline.send(request));
         assertTrue(thrown.getMessage().contains("null"));
     }
+
+    @Test
+    void digestAuthenticatorWorksFromJava() {
+        HttpDigestAuthenticator digest = new HttpDigestAuthenticator("digest", "alice", "secret");
+        FakeHttpTransport transport =
+                new FakeHttpTransport()
+                        .respond(
+                                (r, c) -> {
+                                    if (r.getHeaders().get(HttpHeaderName.AUTHORIZATION) == null) {
+                                        return Response.builder()
+                                                .request(r)
+                                                .status(Status.UNAUTHORIZED)
+                                                .protocol(Protocol.HTTP_1_1)
+                                                .addHeader(
+                                                        "WWW-Authenticate",
+                                                        "Digest realm=\"api\", nonce=\"n1\", qop=\"auth\", algorithm=SHA-256")
+                                                .build();
+                                    }
+                                    return Response.builder()
+                                            .request(r)
+                                            .status(Status.OK)
+                                            .protocol(Protocol.HTTP_1_1)
+                                            .build();
+                                });
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .install(
+                                Auth.builder()
+                                        .addAuthenticator(digest)
+                                        .defaultSecurity(SecurityRequirement.of("digest"))
+                                        .build())
+                        .build();
+
+        Request request = Request.builder().get().url("https://api.example/items").build();
+        try (Response resp = pipeline.send(request)) {
+            assertEquals(200, resp.getStatus().getCode());
+        }
+        String authHeader =
+                transport.getRequests().get(1).getHeaders().get(HttpHeaderName.AUTHORIZATION);
+        assertTrue(authHeader != null && authHeader.startsWith("Digest "));
+    }
+
+    @Test
+    void clientCredentialsGrantWorksFromJava() {
+        org.dexpace.sdk.core.serde.Serde stubSerde =
+                new org.dexpace.sdk.core.serde.Serde() {
+                    @Override
+                    public org.dexpace.sdk.core.http.common.MediaType getMediaType() {
+                        return org.dexpace.sdk.core.http.common.CommonMediaTypes.APPLICATION_JSON;
+                    }
+
+                    @Override
+                    public <T> void encode(
+                            T value,
+                            org.dexpace.sdk.core.serde.TypeRef<T> type,
+                            java.io.OutputStream output) {}
+
+                    @Override
+                    @SuppressWarnings("unchecked")
+                    public <T> T decode(
+                            java.io.InputStream input, org.dexpace.sdk.core.serde.TypeRef<T> type) {
+                        java.util.Map<String, Object> map = new java.util.LinkedHashMap<>();
+                        map.put("access_token", "java-cc-token");
+                        map.put("token_type", "Bearer");
+                        map.put("expires_in", 3600);
+                        return (T) map;
+                    }
+                };
+        ClientCredentialsGrant grant =
+                ClientCredentialsGrant.builder()
+                        .tokenUrl("https://api.example/oauth/token")
+                        .clientId("java-client")
+                        .clientSecret("java-secret")
+                        .serde(stubSerde)
+                        .clientAuthentication(ClientAuthentication.BASIC)
+                        .parameter("audience", "https://api.example")
+                        .defaultLifetime(java.time.Duration.ofMinutes(30))
+                        .build();
+        HttpBearerAuthenticator bearer = new HttpBearerAuthenticator("oauth", grant);
+        FakeHttpTransport transport =
+                new FakeHttpTransport()
+                        .respond(
+                                (r, c) ->
+                                        Response.builder()
+                                                .request(r)
+                                                .status(Status.OK)
+                                                .protocol(Protocol.HTTP_1_1)
+                                                .body(
+                                                        org.dexpace.sdk.core.http.response.ResponseBody.create(
+                                                                org.dexpace.sdk.core.io.Io.getProvider()
+                                                                        .source("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                                                                org.dexpace.sdk.core.http.common.CommonMediaTypes
+                                                                        .APPLICATION_JSON))
+                                                .build());
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .install(
+                                Auth.builder()
+                                        .addAuthenticator(bearer)
+                                        .defaultSecurity(SecurityRequirement.of("oauth", "read"))
+                                        .build())
+                        .build();
+
+        Request request = Request.builder().get().url("https://api.example/v1/items").build();
+        try (Response resp = pipeline.send(request)) {
+            assertEquals(200, resp.getStatus().getCode());
+        }
+        assertEquals(
+                "Bearer java-cc-token",
+                transport.getRequests().get(1).getHeaders().get(HttpHeaderName.AUTHORIZATION));
+    }
 }
