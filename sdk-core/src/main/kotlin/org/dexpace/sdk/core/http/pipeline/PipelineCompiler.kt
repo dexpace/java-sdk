@@ -531,6 +531,7 @@ internal object PipelineCompiler {
             }
             slots.slots[SlotKind.REDIRECT]?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
             add(Stage.SlotDescriptor(SlotKind.RETRY, slots.slots[SlotKind.RETRY] ?: AttemptDeadlineStage))
+            slots.slots[SlotKind.RATE_LIMIT]?.let { add(Stage.SlotDescriptor(SlotKind.RATE_LIMIT, it)) }
             if (attemptStage != null) {
                 add(attemptStage)
             }

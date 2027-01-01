@@ -26,6 +26,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.RateLimit
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
@@ -66,6 +67,8 @@ internal object ContractDefaults {
     const val POLL_MILLIS: Long = 10L
     const val VIRTUAL_THREAD_CALLS: Int = 8
     const val UNTRUSTED_HOST: String = "untrusted.example"
+    const val CONTRACT_RATE_LIMIT_PERMITS: Int = 1_000
+    const val CONTRACT_RATE_LIMIT_BURST: Int = 128
     const val CONTRACT_SECRET_QUERY: String = "contract_secret"
     const val CONTRACT_SECRET_VALUE: String = "contract-secret-value"
     const val CONTRACT_AUTH_VALUE: String = "Bearer contract-auth-token"
@@ -116,6 +119,10 @@ internal object ContractDefaults {
         listOf(
             Redirect.builder().build(),
             Retry.builder().build(),
+            RateLimit.builder()
+                .permits(CONTRACT_RATE_LIMIT_PERMITS, java.time.Duration.ofSeconds(1))
+                .burst(CONTRACT_RATE_LIMIT_BURST)
+                .build(),
             Auth.builder()
                 .addAuthenticator(
                     ApiKeyAuthenticator.header(

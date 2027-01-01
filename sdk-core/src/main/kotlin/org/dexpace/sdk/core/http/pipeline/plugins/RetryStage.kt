@@ -10,7 +10,9 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
+import org.dexpace.sdk.core.http.pipeline.Stage
 import org.dexpace.sdk.core.http.pipeline.Suspensions
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -59,6 +61,7 @@ internal class RetryStage(
     ): Response {
         val maxRetries = call.options.maxRetries ?: config.maxRetries
         var retriesUsed = 0
+        var lastDiscardedStatus = -1
         var suppressed: ArrayList<Throwable>? = null
 
         try {
@@ -86,11 +89,26 @@ internal class RetryStage(
 
                 val waitDelay =
                     if (response != null) {
+                        val statusCode = response.status.code
                         prepareResponseWait(call, request, response, retriesUsed, maxRetries, suppressed)
+                            ?.also { lastDiscardedStatus = statusCode }
                             ?: return response
                     } else {
                         val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
-                        val delay = prepareErrorWait(call, request, io, retriesUsed, maxRetries, suppressed)
+                        val delay =
+                            try {
+                                prepareErrorWait(call, request, io, retriesUsed, maxRetries, suppressed)
+                            } catch (refused: RateLimitedException) {
+                                if (lastDiscardedStatus > 0) {
+                                    refused.addSuppressed(
+                                        IOException(
+                                            "Retry discarded HTTP $lastDiscardedStatus response " +
+                                                "before rate-limit refusal",
+                                        ),
+                                    )
+                                }
+                                throw refused
+                            }
                         suppressed = appendSuppressed(suppressed, io)
                         delay
                     }
@@ -334,7 +352,19 @@ internal class RetryStage(
     ): Boolean =
         DefaultRetryPredicate.isTerminalForRetry(call) ||
             delay > config.maxWait ||
-            exceedsRemainingDeadline(call, delay)
+            exceedsRemainingDeadline(call, delay) ||
+            findRateLimitStage(call)?.wouldRefuse(call, delay) == true
+
+    private fun findRateLimitStage(call: Call): RateLimitStage? {
+        val stages = call.plan?.stages ?: return null
+        for (i in stages.indices) {
+            val stage = stages[i]
+            if (stage is Stage.SlotDescriptor && stage.kind == SlotKind.RATE_LIMIT) {
+                return stage.stage as? RateLimitStage
+            }
+        }
+        return null
+    }
 
     private fun exceedsRemainingDeadline(
         call: Call,

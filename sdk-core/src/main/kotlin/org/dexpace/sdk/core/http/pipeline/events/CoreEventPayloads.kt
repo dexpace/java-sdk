@@ -596,3 +596,39 @@ public class CallCancelled private constructor(
         ): CallCancelled = CallCancelled(callId, phase, durationNanos)
     }
 }
+
+/**
+ * Payload for [CoreEvents.RATE_LIMIT_WAIT] (SD-70, EVT-4, PLUG-20).
+ *
+ * @property callId Unique identifier of the call.
+ * @property wait Duration the call waits for its permit, or the wait that would have been required
+ *   when [isRefused] is `true`.
+ * @property isRefused `true` when the call was refused instead of waiting.
+ */
+public class RateLimitWait private constructor(
+    public val callId: Long,
+    public val wait: Duration,
+    public val isRefused: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is RateLimitWait &&
+                    callId == other.callId &&
+                    wait == other.wait &&
+                    isRefused == other.isRefused
+            )
+
+    override fun hashCode(): Int = Objects.hash(callId, wait, isRefused)
+
+    override fun toString(): String = "RateLimitWait(callId=$callId, wait=$wait, isRefused=$isRefused)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            wait: Duration,
+            isRefused: Boolean,
+        ): RateLimitWait = RateLimitWait(callId, wait, isRefused)
+    }
+}

@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.RateLimit
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
@@ -102,6 +103,7 @@ internal val builtInPluginClasses: Set<Class<*>> =
         Idempotency::class.java,
         Logging::class.java,
         Monitor::class.java,
+        RateLimit::class.java,
         Redirect::class.java,
         Retry::class.java,
         DateHeader::class.java,

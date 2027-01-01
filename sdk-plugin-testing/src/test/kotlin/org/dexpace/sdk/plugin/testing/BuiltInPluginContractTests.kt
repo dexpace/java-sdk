@@ -24,6 +24,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.RateLimit
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
@@ -36,6 +37,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.RecordingTracer
 import java.net.URL
+import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -237,6 +239,13 @@ class MonitorPluginContractTest : BuiltInPluginContractBase() {
                 seenEvents.incrementAndGet()
             }
         }
+
+    override fun plugin(): HttpPlugin = instance
+}
+
+/** Contract suite for the built-in [RateLimit] plugin (§10.2). */
+class RateLimitPluginContractTest : BuiltInPluginContractBase() {
+    private val instance = RateLimit.builder().permits(1_000, Duration.ofSeconds(1)).burst(128).build()
 
     override fun plugin(): HttpPlugin = instance
 }
