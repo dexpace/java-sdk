@@ -768,7 +768,7 @@ class RequestOptionsTest {
                             .collectAllAsync()
                             .get(5, TimeUnit.SECONDS)
                     } else {
-                        Paginator(outer, initial, strategy).items().toList()
+                        Paginator(outer, initial, strategy).toList()
                     }
 
                 assertEquals(listOf("item1", "item2"), items, "async=$asyncMode")

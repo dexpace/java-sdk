@@ -10,22 +10,22 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.io.IOException
-import java.io.UncheckedIOException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Response-close coverage for the sync [Paginator] that the async mirror already has: the
- * parse-failure release branch, the page-level early-break release, and the stream short-circuit
- * regression (the held page is released when a short-circuited page stream is closed).
+ * Response-close coverage for the sync [Paginator]: parse-failure release, close-failure
+ * conversion, eager close on early break, null strategy/extractor guards, and `canSend` failure.
  */
 class PaginatorCloseTest {
     private fun initialRequest(): Request =
@@ -36,7 +36,7 @@ class PaginatorCloseTest {
 
     private val extractor =
         CursorExtractor<String> { resp ->
-            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
+            val body = resp.body.source().use { it.readUtf8() }
             val itemsLine = body.lineSequence().firstOrNull { it.startsWith("items=") } ?: "items="
             val cursorLine = body.lineSequence().firstOrNull { it.startsWith("cursor=") } ?: "cursor="
             val itemsRaw = itemsLine.removePrefix("items=")
@@ -56,111 +56,69 @@ class PaginatorCloseTest {
             }
 
     @Test
-    fun `sync strategy parse failure surfaces and still closes the response`() {
+    fun `sync strategy parse failure converts IOException to TransportException and closes the response`() {
         val closes = AtomicInteger(0)
         val sender = StubSender()
         sender.on("https://api.example.com/items") { req -> closeRecordingResponse(req, closes, "items=a,b") }
-        val failing = PaginationStrategy<String> { _, _ -> throw IOException("parse exploded") }
+        val failing = PaginationStrategy<Page<String>> { _, _ -> throw IOException("parse exploded") }
         val paginator = Paginator(sender, initialRequest(), failing)
 
         val ex =
-            assertFailsWith<IOException> {
-                paginator.items().iterator().hasNext()
+            assertFailsWith<TransportException> {
+                paginator.iterator().hasNext()
             }
-        assertEquals("parse exploded", ex.message)
+        val cause = assertIs<IOException>(ex.cause)
+        assertEquals("parse exploded", cause.message)
         assertEquals(1, closes.get(), "response must be closed even when parse throws")
     }
 
     @Test
-    fun `sync parse failure attaches a throwing close as suppressed and does not mask the parse error`() {
+    fun `sync parse failure attaches a throwing close as suppressed on the underlying IOException`() {
         val sender = StubSender()
         sender.on("https://api.example.com/items") { req -> closeFailingResponse(req, "items=a,b", "close exploded") }
-        val failing = PaginationStrategy<String> { _, _ -> throw IOException("parse exploded") }
+        val failing = PaginationStrategy<Page<String>> { _, _ -> throw IOException("parse exploded") }
         val paginator = Paginator(sender, initialRequest(), failing)
 
         val ex =
-            assertFailsWith<IOException> {
-                paginator.items().iterator().hasNext()
+            assertFailsWith<TransportException> {
+                paginator.iterator().hasNext()
             }
-        assertEquals("parse exploded", ex.message, "the parse failure must propagate, not the close failure")
-        val suppressed = ex.suppressed.toList()
-        assertEquals(1, suppressed.size, "the close failure must be attached as suppressed, not swallowed or masking")
+        val cause = assertIs<IOException>(ex.cause)
+        assertEquals("parse exploded", cause.message, "the parse failure must propagate, not the close failure")
+        val suppressed = cause.suppressed.toList()
+        assertEquals(1, suppressed.size, "the close failure must be attached as suppressed on the IOException cause")
         assertEquals("close exploded", suppressed.first().message)
     }
 
     @Test
-    fun `byPage stream rethrows a failing page close as UncheckedIOException on stream close`() {
+    fun `sync failing close after successful parse fails the walk with TransportException`() {
         val sender =
             StubSender().on("https://api.example.com/items") { req ->
-                closeFailingResponse(req, "items=a,b\ncursor=abc", "held page close exploded")
+                closeFailingResponse(req, "items=a,b\ncursor=abc", "page close exploded")
             }
         val paginator = Paginator(sender, initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
 
-        val stream = paginator.byPage().stream()
-        stream.findFirst() // pulls page 1, leaves it held open
-        val ex = assertFailsWith<UncheckedIOException> { stream.close() }
-        assertEquals("held page close exploded", ex.cause?.message, "the original IOException must be the cause")
+        val ex = assertFailsWith<TransportException> { paginator.pages().iterator().hasNext() }
+        val cause = assertIs<IOException>(ex.cause)
+        assertEquals("page close exploded", cause.message)
     }
 
     @Test
-    fun `byPage early break without use leaves one page open and close releases it`() {
+    fun `early break from pages loop leaves no connection held open`() {
         val closes = AtomicInteger(0)
-        val paginator =
-            Paginator(twoPageSender(closes), initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
+        val sender = twoPageSender(closes)
+        val paginator = Paginator(sender, initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
 
-        val view = paginator.byPage()
-        val pages = view.iterator()
-        var advanced = 0
-        while (pages.hasNext()) {
-            pages.next()
-            advanced++
-            if (advanced == 2) {
-                break // break while page 2 is still current/open
+        var seen = 0
+        for (page in paginator.pages()) {
+            assertEquals(listOf("a", "b"), page.items)
+            assertEquals(1, closes.get(), "page 1 response must already be closed before page is yielded")
+            if (++seen == 1) {
+                break
             }
         }
-        assertEquals(1, closes.get(), "after breaking on page 2 only page 1 (advanced past) is closed")
-
-        view.close()
-        assertEquals(2, closes.get(), "close() must release the still-held page 2")
-
-        view.close()
-        assertEquals(2, closes.get(), "close() is idempotent — no double-close")
-    }
-
-    @Test
-    fun `byPage hasNext probe without next still releases the prefetched page on close`() {
-        val closes = AtomicInteger(0)
-        val paginator =
-            Paginator(twoPageSender(closes), initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
-
-        val view = paginator.byPage()
-        val pages = view.iterator()
-
-        assertTrue(pages.hasNext())
-        assertEquals(0, closes.get(), "the probed page is still open — not yet closed")
-        assertTrue(pages.hasNext())
-        assertEquals(0, closes.get())
-
-        view.close()
-        assertEquals(1, closes.get(), "close() must release the page fetched by the abandoned hasNext() probe")
-
-        view.close()
-        assertEquals(1, closes.get(), "close() is idempotent — no double-close of the prefetched page")
-    }
-
-    @Test
-    fun `byPage stream short-circuit releases the held page when the stream is closed`() {
-        val closes = AtomicInteger(0)
-        val paginator =
-            Paginator(twoPageSender(closes), initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
-
-        val first: Page<String> =
-            paginator.byPage().stream().use { pages ->
-                pages.findFirst().orElseThrow { AssertionError("expected at least one page") }
-            }
-
-        assertEquals(listOf("a", "b"), first.items, "materialized items survive the page close")
-        assertEquals(1, closes.get(), "closing the short-circuited stream must release the held page")
+        assertEquals(1, sender.callCount, "early break must not fetch page 2")
+        assertEquals(1, closes.get(), "no connection may remain open after early break")
     }
 
     @Test
@@ -170,13 +128,13 @@ class PaginatorCloseTest {
         sender.on("https://api.example.com/items") { req -> closeRecordingResponse(req, closes, "items=a") }
         val ex =
             assertFailsWith<NullPointerException> {
-                Paginator(sender, initialRequest(), NullReturningPaginationStrategy()).items().toList()
+                Paginator(sender, initialRequest(), NullReturningPaginationStrategy()).toList()
             }
         assertTrue(
             ex.message?.contains(NullReturningPaginationStrategy::class.java.name) == true,
             "NPE message must name the strategy class, was: ${ex.message}",
         )
-        assertEquals(1, closes.get(), "response must be closed when a Java strategy returns null (#477)")
+        assertEquals(1, closes.get(), "response must be closed when a Java strategy returns null")
     }
 
     @Test
@@ -192,7 +150,7 @@ class PaginatorCloseTest {
             val sender = StubSender()
             sender.on("https://api.example.com/items") { req -> closeRecordingResponse(req, closes, "items=a") }
             assertFailsWith<NullPointerException> {
-                Paginator(sender, initialRequest(), strategy).items().toList()
+                Paginator(sender, initialRequest(), strategy).toList()
             }
             assertEquals(1, closes.get(), "response must be closed for ${strategy.javaClass.simpleName}")
         }
@@ -224,7 +182,7 @@ class PaginatorCloseTest {
 
         val ex =
             assertFailsWith<IllegalStateException> {
-                paginator.items().toList()
+                paginator.toList()
             }
         assertEquals("canSend exploded", ex.message)
         assertEquals(1, closes.get(), "response must be closed when transport canSend throws (PAGE-13)")

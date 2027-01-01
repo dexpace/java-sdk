@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
 
 /**
  * Items extractor shared by the paging strategies whose next-page state comes from somewhere other
@@ -27,5 +28,6 @@ import org.dexpace.sdk.core.http.response.Response
  */
 public fun interface ItemsExtractor<T> {
     /** Reads the list of items from [response]. Must drain the response body synchronously. */
+    @Throws(IOException::class)
     public fun extract(response: Response): List<T>
 }

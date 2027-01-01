@@ -8,135 +8,141 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.stream.Stream
 
 /**
  * Generic, strategy-driven paginator over a [Sender].
  *
  * A `Paginator` executes [initialRequest] through [sender], delegates response parsing to
- * [strategy], and exposes the result two ways: as a stream of items — [items] (a lazy
- * `Iterable<T>`) / [stream] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
- * [byPage] (an auto-closing [CloseablePages] view), where each [Page] holds the live transport
- * [Response] plus its materialized items and per-page status/headers/request. Pagination state —
- * cursor, page number, link URL — is derived from each response by the strategy; the paginator
- * itself stays stateless.
+ * [strategy], and exposes results either as items — implementing [Iterable]`<T>` directly and
+ * providing [stream] — or as whole pages via [pages] and [pagesFrom]. Pagination state (cursor,
+ * page number, link URL, POST body cursor) is derived from each response by [strategy]; the
+ * paginator itself stays stateless.
  *
- * ## Trust anchor and cross-origin hygiene
+ * ## Options and trust anchor
  *
- * Every page is sent with [initialRequest]'s URL set as the call's internal trust anchor (SD-44,
- * TRUST-9, PAGE-37), so a cross-origin next page is untrusted by the pipeline: Auth skips it and
- * the secret check strips every registered secret. The paginator also strips built-in secret
- * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo itself before
- * dispatching a cross-origin or origin-less page (so even a non-pipeline `Sender` lambda is
- * protected), keeps non-secret headers, and ends the stream on non-`http(s)` targets or targets
- * refused by a pipeline transport's `canSend` (PAGE-19, PAGE-23).
+ * Every page is sent with [initialRequest]'s [Request.options] layered underneath the page
+ * request's own options (including the starting request of [pagesFrom]), so an operation's
+ * security requirement, retry budget, timeouts, and attributes apply to every page even when a
+ * strategy builds the next request from a bare link or from a persisted bookmark. Every page is
+ * also anchored to [initialRequest]'s URL as the call's internal trust anchor (SD-44, TRUST-9,
+ * PAGE-37): a cross-origin next page is untrusted by the pipeline, built-in secret headers
+ * (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo are stripped before
+ * dispatch, and non-`http(s)` targets or targets refused by a pipeline transport's `canSend` end
+ * the stream (or fail [pagesFrom] with [IllegalArgumentException]).
  *
- * ## Laziness
+ * ## Laziness and termination
  *
- * Iteration is page-lazy: a new page is fetched only when the consumer pulls past the
- * last item of the current page. Specifically, exactly one HTTP exchange happens per
- * page yielded. No prefetch, no batch fetch — empty pages count toward the fetch budget,
- * but advancing past a page whose strategy returned a null next request does not trigger a fetch.
+ * Iteration is page-lazy: a new page is fetched only when the consumer pulls past the current
+ * page. The walk terminates cleanly when:
+ * - [strategy] returns a page whose [Page.nextRequest] is `null`,
+ * - [maxPages] pages have been fetched, or
+ * - the next request equals the request just sent, the walk's starting request, or
+ *   [initialRequest] on a page with no items.
  *
- * ## Termination
+ * If a page **with items** leads back to the request just sent, the walk's starting request, or
+ * [initialRequest], that page is delivered first and pulling the next page throws a
+ * [org.dexpace.sdk.core.errors.TransportException] naming the page number so a repeating cursor
+ * never loops forever.
  *
- * The iterator terminates when either:
+ * ## Response lifecycle and errors
  *
- * - the current page's items are exhausted AND the strategy returned a `PageResult` with a
- *   `null` next request (end of stream), or
- * - [maxPages] pages have already been fetched (the safety cap).
- *
- * ## Safety cap
- *
- * [maxPages] defaults to `Long.MAX_VALUE` (effectively unbounded, matching `Iterable`
- * semantics). A misbehaving server that returns the same `rel="next"` link — or any other
- * unchanging paging cursor — on every page would otherwise drive an unbounded fetch loop.
- * **Production callers should set a finite cap.** Once [maxPages] pages have been yielded the
- * iterator stops fetching, even if the strategy still reports a non-null next request. The cap
- * counts pages fetched (HTTP exchanges), not items.
- *
- * ## Response lifecycle
- *
- * Each [Page] retains the live [Response] so callers can inspect raw per-page status/headers
- * via [byPage]. Strategies MUST still read the body synchronously inside `parse(...)` (the body
- * is single-use, so they typically drain it to materialize the page's items) and MUST NOT retain
- * the response or its body past the call. The SDK closes each page's response for you: the item
- * views ([items]/[stream]) eager-close each page after copying its items, and [byPage]
- * returns an auto-closing [CloseablePages] view. The materialized items outlive the response. A
- * response is closed immediately if `parse(...)` throws or returns `null`, so a failing strategy
- * never strands a connection.
+ * Each [Page] is a plain value holding no connection: the walk closes each response immediately
+ * after [PaginationStrategy.parse] returns (and on any parse failure), so breaking out of a loop
+ * early never leaks a connection. Before fetching each page the iterator checks
+ * `Thread.currentThread().isInterrupted` and throws
+ * [org.dexpace.sdk.core.errors.CallCancelledException] (preserving the interrupt flag) if set.
+ * Any wire or stream [IOException] surfaces as an [org.dexpace.sdk.core.errors.SdkException].
  *
  * ## Thread-safety
  *
- * `Paginator` itself is safe to share — it holds only immutable fields. Each call to
- * [items] or [stream] returns an independent iterator with its own state.
- * Concurrent iteration on a single iterator is unsafe; the iterator is intended for use
- * by one thread at a time.
- *
- * ## Java interop
- *
- * Java callers use this class directly:
- * ```
- * Paginator<Item> paginator = new Paginator<>(sender, request, strategy);
- * for (Item item : paginator.items()) { ... }
- * paginator.stream().forEach(...);
- * ```
+ * `Paginator` holds only immutable fields and is safe to share. Each call to [iterator], [pages],
+ * [pagesFrom], or [stream] creates an independent walk; a single iterator is not thread-safe.
  *
  * @param T Element type yielded by the paginator.
- * @property sender Sender used to execute each page request (an `HttpPipeline`, `Sender.of(...)`,
- *   or a custom `Sender`).
- * @property initialRequest Request used to fetch the first page; also passed to the
- *   strategy as a template for building subsequent page requests and used as the trust anchor.
- * @property strategy Strategy that parses each response into a [PageResult].
- * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the iterator
- *   will fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
- * @property options Per-call overrides applied to every page fetch (passed to
- *   `Sender.send(request, options)`). Each page is its own call, so `timeout` bounds each page,
- *   not the walk. Defaults to [RequestOptions.EMPTY].
+ * @param P Concrete [Page] type yielded by [pages] and [pagesFrom].
+ * @property sender Sender used to execute each page request.
+ * @property initialRequest Seed request for page 1, template passed to [strategy], and origin
+ *   trust anchor. Must not carry a one-shot body.
+ * @property strategy Strategy that parses each response into [P].
+ * @property maxPages Safety cap on total pages fetched. Defaults to `Long.MAX_VALUE`. Must be
+ *   positive.
+ * @property options Per-call overrides applied to every page fetch (layered above request
+ *   options). Defaults to [RequestOptions.EMPTY].
  */
-public class Paginator<T>
+public class Paginator<T, P : Page<T>>
     @JvmOverloads
     constructor(
         private val sender: Sender,
         private val initialRequest: Request,
-        private val strategy: PaginationStrategy<T>,
+        private val strategy: PaginationStrategy<P>,
         private val maxPages: Long = Long.MAX_VALUE,
         private val options: RequestOptions = RequestOptions.EMPTY,
-    ) {
+    ) : Iterable<T> {
         private val pageOptions: RequestOptions = anchoredOptions(options, initialRequest)
 
         init {
             requirePositiveMaxPages(maxPages)
+            requireReplayableBody(initialRequest)
         }
 
-        /** Lazy iterable over all items across all pages. Each call restarts pagination. */
-        public fun items(): Iterable<T> = Iterable { walker().items() }
-
-        /** Sequential, ordered, unknown-size [Stream] over all items. */
-        public fun stream(): Stream<T> = walker().itemStream()
+        /** Lazy iterator over all items across all pages. Each call restarts pagination. */
+        override fun iterator(): Iterator<T> =
+            iterator {
+                for (page in pages()) {
+                    yieldAll(page.items)
+                }
+            }
 
         /**
-         * Auto-closing page-level view exposing each page's live [Response] (raw status/headers).
-         * Each call restarts pagination and returns a fresh single-use view; wrap it in `use { }` /
-         * try-with-resources so an early break releases the held page (see [CloseablePages]).
+         * Lazy, re-iterable view of whole pages. Each [Page] is already detached from its HTTP
+         * response before it is yielded, so no closing is required.
          */
-        public fun byPage(): CloseablePages<T> = CloseablePages(walker().pages())
+        public fun pages(): Iterable<P> = Iterable { pageIterator(initialRequest) }
 
-        private fun walker(): PageWalker<T> {
-            var nextRequest: Request? = initialRequest
-            return PageWalker(
-                source = {
-                    val request = nextRequest ?: return@PageWalker null
-                    nextRequest = null
-                    val response = sender.send(request, pageOptions)
-                    val prepared = strategy.parseAndPrepareOrClose(response, initialRequest, sender)
-                    nextRequest = prepared.nextRequest
-                    prepared.page
-                },
-                maxPages = maxPages,
-            )
+        /**
+         * Resumes pagination at a [Page.nextRequest] saved from an earlier walk of this paginator,
+         * anchored to [initialRequest]'s origin trust rules and carrying [initialRequest]'s
+         * [Request.options].
+         *
+         * @throws IllegalArgumentException if [request] carries a one-shot body or targets a URL
+         *   refused by the origin/scheme rules or the pipeline transport's `canSend`.
+         */
+        public fun pagesFrom(request: Request): Iterable<P> {
+            val start = prepareResumeRequest(request, initialRequest, sender)
+            return Iterable { pageIterator(start) }
         }
+
+        /** Sequential, ordered, unknown-size [Stream] over all items. */
+        public fun stream(): Stream<T> = orderedStream(iterator())
+
+        private fun pageIterator(start: Request): Iterator<P> {
+            val walk = PageWalk(initialRequest, strategy, maxPages, sender, start)
+            return iterator {
+                while (true) {
+                    walk.failure?.let { throw it.toSdkException(defaultReached = false) }
+                    val next = walk.nextRequest ?: break
+                    if (Thread.currentThread().isInterrupted) {
+                        throw InterruptedIOException("Page walk interrupted").toSdkException(defaultReached = false)
+                    }
+                    yield(fetchPage(walk, next))
+                }
+            }
+        }
+
+        private fun fetchPage(
+            walk: PageWalk<P>,
+            next: Request,
+        ): P =
+            try {
+                val response = sender.send(walk.prepareOutgoing(next), pageOptions)
+                walk.receive(next, response)
+            } catch (io: IOException) {
+                throw io.toSdkException()
+            }
     }

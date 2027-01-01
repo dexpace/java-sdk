@@ -40,7 +40,6 @@ import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.operation.OperationRequest
 import org.dexpace.sdk.core.pagination.CursorResult
 import org.dexpace.sdk.core.pagination.Page
-import org.dexpace.sdk.core.pagination.PageResult
 import org.dexpace.sdk.core.serde.JsonValue
 import java.io.File
 import java.net.InetSocketAddress
@@ -389,21 +388,12 @@ class CollectionAccessorsTest {
             },
             "org/dexpace/sdk/core/pagination/Page.getItems()" to {
                 val src = mutableListOf("a", "b")
-                val multi = Page(sampleResponse, src)
+                val multi = Page(sampleResponse, src, null)
                 src.add("c")
                 assertEquals(listOf("a", "b"), multi.items)
                 assertUnmodifiableList(multi.items, "c")
-                assertUnmodifiableList(Page(sampleResponse, listOf("a")).items, "c")
-                assertUnmodifiableList(Page(sampleResponse, emptyList<String>()).items, "c")
-            },
-            "org/dexpace/sdk/core/pagination/PageResult.getItems()" to {
-                val src = mutableListOf("a", "b")
-                val multi = PageResult(src, null)
-                src.add("c")
-                assertEquals(listOf("a", "b"), multi.items)
-                assertUnmodifiableList(multi.items, "c")
-                assertUnmodifiableList(PageResult(listOf("a"), null).items, "c")
-                assertUnmodifiableList(PageResult(emptyList<String>(), null).items, "c")
+                assertUnmodifiableList(Page(sampleResponse, listOf("a"), null).items, "c")
+                assertUnmodifiableList(Page(sampleResponse, emptyList<String>(), null).items, "c")
             },
             // ---- Serde ----
             "org/dexpace/sdk/core/serde/JsonValue\$JsonArray.getElements()" to {

@@ -13,26 +13,23 @@ import org.dexpace.sdk.core.http.pipeline.Origin
 import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlSyntax
-import org.dexpace.sdk.core.internal.closeSuppressing
 import java.net.MalformedURLException
-import java.util.Objects
 import java.util.Spliterator
 import java.util.Spliterators
 import java.util.stream.Stream
 import java.util.stream.StreamSupport
 
 /*
- * Shared internal helpers for the `pagination` package, factored out so the sync and async
- * paginators, the walker, and the page-level view do not each re-implement the same one-liners
- * (and cannot silently diverge on the invariants those one-liners encode).
+ * Shared internal helpers for the `pagination` package, factored out so Paginator, AsyncPaginator,
+ * PageWalk, and the built-in strategies enforce identical validation, trust-anchor, and cross-origin
+ * sanitization rules.
  */
 
 /**
- * Rejects a non-positive [maxPages] with the message the public paginator wrappers share. Each
- * wrapper checks eagerly in its own `init` so the failure surfaces when the object is built, not
- * lazily on first walk; centralising the message keeps those checks identical.
+ * Rejects a non-positive [maxPages] eagerly in each paginator constructor so invalid limits fail
+ * when the paginator is built rather than lazily on first walk.
  */
 @JvmSynthetic
 internal fun requirePositiveMaxPages(maxPages: Long) {
@@ -40,55 +37,25 @@ internal fun requirePositiveMaxPages(maxPages: Long) {
 }
 
 /**
- * Adapts [iterator] into a sequential, ORDERED, unknown-size [Stream] — the single home for the
- * iterator→`Stream` boilerplate the pagination views share ([PageWalker.itemStream] and
- * [CloseablePages.stream]). When [onClose] is supplied it is registered as the stream's close
- * handler, so closing the returned `Stream` (try-with-resources / `use { }`) runs it — the seam
- * a page-level view uses to release a page a short-circuiting terminal left held open.
+ * Rejects a pagination request carrying a one-shot body eagerly so a second page never fails
+ * mid-walk with a consume-once error.
  */
 @JvmSynthetic
-internal fun <E> orderedStream(
-    iterator: Iterator<E>,
-    onClose: Runnable? = null,
-): Stream<E> {
-    val stream: Stream<E> =
-        StreamSupport.stream(
-            Spliterators.spliteratorUnknownSize(iterator, Spliterator.ORDERED),
-            false,
-        )
-    return if (onClose == null) stream else stream.onClose(onClose)
+internal fun requireReplayableBody(request: Request) {
+    val body = request.body
+    require(body == null || body.isReplayable()) {
+        "Pagination request body must be replayable; convert a one-shot body with " +
+            "RequestBody.toReplayable(maxBytes)"
+    }
 }
 
-/** A parsed page paired with the sanitized next-page request (`null` at end of stream). */
-internal class PreparedPage<T>(
-    val page: Page<T>,
-    val nextRequest: Request?,
-)
-
-/**
- * Parses [response] with this strategy and prepares the next-page request for [sender], closing
- * [response] and rethrowing if `parse` fails, returns `null` from a Java implementation (#477), or
- * [prepareNextPageRequest] (including a user transport's `canSend`) throws before [Page] ownership
- * is established (PAGE-13, PAGE-27).
- */
+/** Adapts [iterator] into a sequential, ORDERED, unknown-size [Stream]. */
 @JvmSynthetic
-internal fun <T> PaginationStrategy<T>.parseAndPrepareOrClose(
-    response: Response,
-    initialRequest: Request,
-    sender: Sender,
-): PreparedPage<T> =
-    try {
-        val info: PageResult<T> =
-            Objects.requireNonNull(parse(response, initialRequest)) {
-                "PaginationStrategy ${javaClass.name} returned null from parse()"
-            }
-        val nextRequest = prepareNextPageRequest(info.nextRequest, initialRequest, sender)
-        PreparedPage(Page(response, info.items), nextRequest)
-    } catch (t: Throwable) {
-        // Parse or next-page preparation failed -> this response never becomes a Page; release it
-        // now, attaching any close failure as suppressed (or promoting a VirtualMachineError).
-        throw closeSuppressing(response, t)
-    }
+internal fun <E> orderedStream(iterator: Iterator<E>): Stream<E> =
+    StreamSupport.stream(
+        Spliterators.spliteratorUnknownSize(iterator, Spliterator.ORDERED),
+        false,
+    )
 
 /**
  * Derives per-page [RequestOptions] carrying [initialRequest]'s URL as the internal trust anchor
@@ -99,6 +66,26 @@ internal fun anchoredOptions(
     options: RequestOptions,
     initialRequest: Request,
 ): RequestOptions = options.newBuilder().trustAnchor(initialRequest.url).build()
+
+/**
+ * Validates and prepares a saved [request] for resuming a walk via [Paginator.pagesFrom] or
+ * [AsyncPaginator.forEachPageFromAsync], anchored to [initialRequest]'s origin trust rules.
+ *
+ * Refuses one-shot bodies and any target refused by [prepareNextPageRequest] (non-`http(s)` or
+ * rejected by the pipeline transport's `canSend`), throwing [IllegalArgumentException] rather than
+ * silently yielding an empty walk.
+ */
+@JvmSynthetic
+internal fun prepareResumeRequest(
+    request: Request,
+    initialRequest: Request,
+    sender: Sender,
+): Request {
+    requireReplayableBody(request)
+    return requireNotNull(prepareNextPageRequest(request, initialRequest, sender)) {
+        "Cannot resume pagination at refused target '${UrlRedactor.origin(request.url)}'"
+    }
+}
 
 /**
  * Enforces SD-44 / PAGE-19 / PAGE-23 / PAGE-37 / TRUST-9 on a next-page [Request]:

@@ -29,7 +29,7 @@ import java.util.Objects
  *
  * @param T Element type carried in [items].
  * @property items Unmodifiable items on the page, in server-defined order. Never `null`; may be empty.
- * @property nextCursor Opaque cursor to send on the next request, or `null` (or empty) when
+ * @property nextCursor Opaque cursor to send on the next request, or `null` (or blank) when
  *   the response signals end-of-stream.
  */
 public class CursorResult<out T>(

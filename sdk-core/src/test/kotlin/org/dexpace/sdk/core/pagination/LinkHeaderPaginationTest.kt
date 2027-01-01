@@ -60,7 +60,7 @@ class LinkHeaderPaginationTest {
                 }
             }
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(javaStyle))
-        assertEquals(listOf("i1", "i2", "i3", "i4"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2", "i3", "i4"), paginator.toList())
         assertEquals(2, sender.callCount)
     }
 
@@ -85,7 +85,7 @@ class LinkHeaderPaginationTest {
 
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val paginator = Paginator(sender, initialRequest(), strategy)
-        assertEquals(listOf("i1", "i2", "i3", "i4", "i5"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2", "i3", "i4", "i5"), paginator.toList())
         assertEquals(3, sender.callCount)
     }
 
@@ -108,7 +108,7 @@ class LinkHeaderPaginationTest {
 
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val paginator = Paginator(sender, initialRequest(), strategy)
-        assertEquals(listOf("only", "tail"), paginator.items().toList())
+        assertEquals(listOf("only", "tail"), paginator.toList())
         assertEquals(2, sender.callCount)
     }
 
@@ -125,7 +125,7 @@ class LinkHeaderPaginationTest {
         sender.on("https://api.example.com/repo/issues?page=2") { req -> textResponse(req, "y") }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("x", "y"), paginator.items().toList())
+        assertEquals(listOf("x", "y"), paginator.toList())
     }
 
     @Test
@@ -142,7 +142,7 @@ class LinkHeaderPaginationTest {
         sender.on("https://api.example.com/repo/issues?page=2") { req -> textResponse(req, "b") }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("a", "b"), paginator.items().toList())
+        assertEquals(listOf("a", "b"), paginator.toList())
     }
 
     @Test
@@ -157,7 +157,7 @@ class LinkHeaderPaginationTest {
         sender.on("https://api.example.com/repo/issues?page=3") { req -> textResponse(req, "i5") }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("i1", "i2", "i3", "i4", "i5"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2", "i3", "i4", "i5"), paginator.toList())
         assertEquals(3, sender.callCount)
         assertEquals(
             listOf(
@@ -185,7 +185,7 @@ class LinkHeaderPaginationTest {
                 initialRequest("https://api.example.com/v1/items?page=1"),
                 LinkHeaderPaginationStrategy(itemsExtractor),
             )
-        assertEquals(listOf("i1", "i2", "i3"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2", "i3"), paginator.toList())
         assertEquals(
             listOf(
                 "https://api.example.com/v1/items?page=1",
@@ -220,7 +220,7 @@ class LinkHeaderPaginationTest {
         sender.on("https://api.example.com/repo/issues?page=2") { req -> textResponse(req, "i3") }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("i1", "i2", "i3"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2", "i3"), paginator.toList())
         assertEquals(
             listOf(
                 "https://api.example.com/repo/issues",
@@ -238,7 +238,7 @@ class LinkHeaderPaginationTest {
         }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("i1", "i2"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2"), paginator.toList())
         assertEquals(1, sender.callCount)
     }
 
@@ -253,7 +253,7 @@ class LinkHeaderPaginationTest {
         sender.on("https://api.example.com/repo/issues?page=2") { req -> textResponse(req, "q") }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("p", "q"), paginator.items().toList())
+        assertEquals(listOf("p", "q"), paginator.toList())
     }
 
     @Test
@@ -269,7 +269,7 @@ class LinkHeaderPaginationTest {
         }
 
         val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("i1", "i2"), paginator.items().toList())
+        assertEquals(listOf("i1", "i2"), paginator.toList())
         assertEquals(1, sender.callCount)
     }
 
@@ -307,7 +307,7 @@ class LinkHeaderPaginationTest {
                     .build()
             }
             val paginator = Paginator(sender, initialRequest(), strategy)
-            assertEquals(listOf("i1"), paginator.items().toList(), "expected end-of-stream for Link: $linkHeader")
+            assertEquals(listOf("i1"), paginator.toList(), "expected end-of-stream for Link: $linkHeader")
             assertEquals(1, sender.callCount, "sender must be called once for Link: $linkHeader")
         }
     }
@@ -335,7 +335,7 @@ class LinkHeaderPaginationTest {
             }
         val refusedPaginator =
             Paginator(Sender.of(refusingTransport), initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("p1"), refusedPaginator.items().toList())
+        assertEquals(listOf("p1"), refusedPaginator.toList())
         assertEquals(1, refusingBacking.requests.size, "canSend=false must end stream without sending page 2")
 
         val acceptingBacking =
@@ -348,7 +348,7 @@ class LinkHeaderPaginationTest {
             }
         val acceptingPaginator =
             Paginator(Sender.of(acceptingBacking), initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
-        assertEquals(listOf("p1", "p2"), acceptingPaginator.items().toList())
+        assertEquals(listOf("p1", "p2"), acceptingPaginator.toList())
         assertEquals(
             listOf("https://api.example.com/repo/issues", "http://my_host/p2"),
             acceptingBacking.requests.map { it.url.toExternalForm() },
@@ -414,5 +414,16 @@ class LinkHeaderPaginationTest {
         assertNull(next.headers.get("Proxy-Authorization"))
         assertNull(next.headers.get("Cookie"))
         assertEquals("application/json", next.headers.get("Accept"))
+    }
+
+    @Test
+    fun `blank rel next link ends the walk cleanly`() {
+        val sender = StubSender()
+        sender.on("https://api.example.com/repo/issues") { req ->
+            textResponse(req, "i1,i2", extraHeaders = mapOf("Link" to "<   >; rel=\"next\""))
+        }
+        val paginator = Paginator(sender, initialRequest(), LinkHeaderPaginationStrategy(itemsExtractor))
+        assertEquals(listOf("i1", "i2"), paginator.toList())
+        assertEquals(1, sender.callCount)
     }
 }

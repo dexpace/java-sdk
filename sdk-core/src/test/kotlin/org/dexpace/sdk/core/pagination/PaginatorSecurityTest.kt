@@ -107,7 +107,7 @@ class PaginatorSecurityTest {
         sender: Sender,
         initial: Request,
         async: Boolean,
-        strategy: PaginationStrategy<String> = LinkHeaderPaginationStrategy(itemsExtractor),
+        strategy: PaginationStrategy<Page<String>> = LinkHeaderPaginationStrategy(itemsExtractor),
         options: RequestOptions = RequestOptions.EMPTY,
     ): List<String> =
         if (async) {
@@ -115,7 +115,7 @@ class PaginatorSecurityTest {
                 .collectAllAsync()
                 .get(10, TimeUnit.SECONDS)
         } else {
-            Paginator(sender, initial, strategy, options = options).items().toList()
+            Paginator(sender, initial, strategy, options = options).toList()
         }
 
     private fun allBuiltInAuthenticators(): List<Pair<String, Authenticator>> =
@@ -616,7 +616,7 @@ class PaginatorSecurityTest {
                     textResponse(req, "p${seen.size}")
                 }
             val customStrategy =
-                PaginationStrategy<String> { response, initial ->
+                PaginationStrategy<Page<String>> { response, initial ->
                     val items = itemsExtractor.extract(response)
                     val next =
                         when (seen.size) {
@@ -624,7 +624,7 @@ class PaginatorSecurityTest {
                             2 -> initial.newBuilder().url("file:///etc/hosts").build()
                             else -> null
                         }
-                    PageResult(items, next)
+                    Page(response, items, next)
                 }
 
             val items = collectItems(lambda, templateWithBuiltInSecrets(), async, strategy = customStrategy)

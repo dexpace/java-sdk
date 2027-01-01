@@ -10,10 +10,10 @@ package org.dexpace.sdk.core.pagination;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 
-/** A Java strategy that breaks the never-null contract of {@link PaginationStrategy#parse} (#477). */
-public final class NullReturningPaginationStrategy implements PaginationStrategy<String> {
+/** A Java strategy that breaks the never-null contract of {@link PaginationStrategy#parse}. */
+public final class NullReturningPaginationStrategy implements PaginationStrategy<Page<String>> {
     @Override
-    public PageResult<String> parse(Response response, Request initialRequest) {
+    public Page<String> parse(Response response, Request initialRequest) {
         return null;
     }
 
