@@ -283,17 +283,17 @@ public class ClientCredentialsGrant private constructor(
 
         /**
          * Appends an extra form parameter (such as `audience` or `resource`) to the token request.
-         * Refuses blank/empty names and parameter names managed by this grant (`grant_type`,
-         * `scope`, `client_id`, `client_secret`).
+         * Refuses blank names and parameter names managed by this grant (`grant_type`, `scope`,
+         * `client_id`, `client_secret`).
          *
-         * @throws IllegalArgumentException if [name] is empty or reserved.
+         * @throws IllegalArgumentException if [name] is blank or reserved.
          */
         public fun parameter(
             name: String,
             value: String,
         ): Builder =
             apply {
-                require(name.isNotEmpty()) { "parameter name must not be empty" }
+                require(name.isNotBlank()) { "parameter name must not be blank" }
                 require(name !in RESERVED_PARAMETERS) {
                     "parameter '$name' is managed by ClientCredentialsGrant and cannot be set explicitly"
                 }

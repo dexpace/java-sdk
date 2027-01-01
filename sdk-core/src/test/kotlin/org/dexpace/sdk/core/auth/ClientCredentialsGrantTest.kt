@@ -89,8 +89,8 @@ class ClientCredentialsGrantTest {
         assertFailsWith<IllegalArgumentException> { ClientCredentialsGrant.builder().clientId("") }
         assertFailsWith<IllegalArgumentException> { ClientCredentialsGrant.builder().clientSecret("") }
 
-        // Reserved parameter names refused
-        for (reserved in listOf("", "grant_type", "scope", "client_id", "client_secret")) {
+        // Reserved or blank parameter names refused
+        for (reserved in listOf("", "   ", "grant_type", "scope", "client_id", "client_secret")) {
             assertFailsWith<IllegalArgumentException>("Expected refusal for parameter '$reserved'") {
                 ClientCredentialsGrant.builder().parameter(reserved, "x")
             }

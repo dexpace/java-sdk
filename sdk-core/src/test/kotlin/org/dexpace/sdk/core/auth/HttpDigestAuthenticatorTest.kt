@@ -348,8 +348,10 @@ class HttpDigestAuthenticatorTest {
                 """Digest realm="café", nonce="n1", qop="auth"""",
                 """Digest realm="r", nonce="n1é", qop="auth"""",
                 """Digest realm="r", nonce="n1", opaque="opé", qop="auth"""",
-                // AUTH-16: > 4 KiB combined fields
+                // AUTH-16: > 4 KiB combined fields (single oversized field and sum across realm+nonce+opaque)
                 """Digest realm="r", nonce="${"a".repeat(4097)}", qop="auth"""",
+                """Digest realm="${"r".repeat(1500)}", nonce="${"n".repeat(1500)}", """ +
+                    """opaque="${"o".repeat(1097)}", qop="auth"""",
             )
         for (header in unusableHeaders) {
             var call = 0
@@ -392,6 +394,56 @@ class HttpDigestAuthenticatorTest {
                 "Unusable challenge must never become a stored session: $header",
             )
         }
+    }
+
+    @Test
+    fun `challenge at exact 4096 combined bytes across realm, nonce, and opaque is usable`() {
+        val realm = "r".repeat(1500)
+        val nonce = "n".repeat(1500)
+        val opaque = "o".repeat(1096)
+        assertEquals(4096, realm.length + nonce.length + opaque.length)
+        val server =
+            DigestTestServer(
+                username = "alice",
+                password = "secret",
+                realm = realm,
+                opaque = opaque,
+                fixedNonce = nonce,
+            )
+        val transport = FakeHttpTransport().respond { req, _ -> server.handle(req) }
+        val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
+
+        pipeline.send(Request.builder().get().url("https://api.example/exact").build()).use {
+            assertEquals(200, it.status.code)
+        }
+        assertEquals(2, transport.requests.size)
+    }
+
+    @Test
+    fun `Digest challenge split across two WWW-Authenticate header lines authenticates`() {
+        val server = DigestTestServer(username = "alice", password = "secret", fixedNonce = "split-n1")
+        var first = true
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                if (first) {
+                    first = false
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.UNAUTHORIZED)
+                        .addHeader("WWW-Authenticate", """Digest realm="api", algorithm=SHA-256""")
+                        .addHeader("WWW-Authenticate", """nonce="split-n1", qop="auth"""")
+                        .build()
+                } else {
+                    server.verifyOrReject(req, expectedNonce = "split-n1")
+                }
+            }
+        val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
+
+        pipeline.send(Request.builder().get().url("https://api.example/split").build()).use {
+            assertEquals(200, it.status.code)
+        }
+        assertEquals(2, transport.requests.size)
     }
 
     // ---- Alternating fixed nonces (#289) ----
@@ -464,6 +516,15 @@ class HttpDigestAuthenticatorTest {
                 transport.requests.size,
                 "5 calls with wrong password (rotateNonce=$rotateNonce) must send 6 requests (2 + 1 + 1 + 1 + 1)",
             )
+            if (rotateNonce) {
+                // Call 2's declined 401 returned n-3; sessions.accept runs before the guard so Call 3 uses n-3.
+                val call3Nonce =
+                    parseDigestHeader(transport.requests[3].headers.get(HttpHeaderName.AUTHORIZATION)!!)["nonce"]
+                assertEquals("n-3", call3Nonce, "declined challenge nonce must still be stored for the next call")
+                val call4Nonce =
+                    parseDigestHeader(transport.requests[4].headers.get(HttpHeaderName.AUTHORIZATION)!!)["nonce"]
+                assertEquals("n-4", call4Nonce)
+            }
             val levels = logs.eventLevels("http.auth.digest_credentials_rejected")
             assertEquals(listOf(Level.WARN, Level.DEBUG, Level.DEBUG, Level.DEBUG), levels)
             for (record in logs.records) {

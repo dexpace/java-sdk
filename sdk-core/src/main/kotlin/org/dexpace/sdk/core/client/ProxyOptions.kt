@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.PercentEncoding.decodeComponent
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.checkRequired
 import org.dexpace.sdk.core.internal.immutableList
 import java.io.IOException
@@ -302,10 +303,7 @@ public class ProxyOptions private constructor(
                     return null
                 }
 
-            val scheme = uri.scheme
-            if (scheme == null ||
-                (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true))
-            ) {
+            if (!UrlSyntax.isHttpScheme(uri.scheme)) {
                 logger.atWarn()
                     .event("proxy.config.invalid")
                     .log("Proxy URL scheme is not http or https; ignoring proxy configuration, requests will go direct")
