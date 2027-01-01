@@ -85,7 +85,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.stream.Collectors
-import org.dexpace.sdk.core.io.Buffer as SdkBuffer
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
