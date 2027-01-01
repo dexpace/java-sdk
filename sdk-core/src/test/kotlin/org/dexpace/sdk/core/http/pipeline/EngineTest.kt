@@ -692,7 +692,7 @@ class EngineTest {
                         }
                     val builder = HttpPipeline.builder(transport).executor(pool).clock(clock).scheduler(scheduler)
                     if (useDelay) {
-                        builder.remove(Retry.ID).configureRetrySlot(oneHourDelaySlot(barrier))
+                        builder.remove(Retry.ID).withSlot(SlotKind.RETRY, oneHourDelaySlot(barrier))
                     }
                     val pipeline = builder.build()
                     val future =
@@ -891,7 +891,7 @@ class EngineTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .executor(rejectSecond)
-                .configureRetrySlot(retryLikeSlot)
+                .withSlot(SlotKind.RETRY, retryLikeSlot)
                 .onFailure(Position.CALL) { err, _ ->
                     failureHookCount.incrementAndGet()
                     err
@@ -938,7 +938,7 @@ class EngineTest {
                 .remove(Retry.ID)
                 .executor(direct)
                 .scheduler(closedScheduler)
-                .configureRetrySlot(oneHourDelaySlot())
+                .withSlot(SlotKind.RETRY, oneHourDelaySlot())
                 .build()
         val delayEx =
             assertFailsWith<ExecutionException> {
@@ -1147,7 +1147,7 @@ class EngineTest {
             val deadlinePipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never1))
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never1))
                     .build()
             val start = System.nanoTime()
             val ex =
@@ -1167,7 +1167,7 @@ class EngineTest {
             val cancelPipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never2) { entered.countDown() })
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never2) { entered.countDown() })
                     .build()
             val future =
                 cancelPipeline.sendAsync(
@@ -1631,7 +1631,7 @@ class EngineTest {
                 attributes: Map<String, Any>,
             ): org.dexpace.sdk.core.instrumentation.Span {
                 if (!attributes.containsKey("http.request.method")) {
-                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                    return org.dexpace.sdk.core.instrumentation.NoopSpan
                 }
                 val label = "hop=${attributes["hop"]}:attempt=${attributes["attempt"]}"
                 timeline.add("Tracing.startAttempt:$label")
@@ -2293,7 +2293,7 @@ class EngineTest {
                 .build()
 
         val sent = runCatching { pipeline.sendAsync(sampleReq) }
-        val dispatched = runCatching { scheduler.runAll() }
+        val (dispatched, reported) = runCapturingUncaught { scheduler.runAll() }
         // Answer each attempt in flight with a retryable status: a call the executor's
         // failure did not stop would back off and send another attempt.
         var answered = 0
@@ -2309,10 +2309,11 @@ class EngineTest {
                 assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
             assertSame(thrown, failure.cause, row)
         }
+        assertNull(dispatched.exceptionOrNull(), row)
         if (!onFirstTask && kind == "vm") {
-            assertSame(thrown, dispatched.exceptionOrNull(), row)
+            assertSame(thrown, reported, row)
         } else {
-            assertNull(dispatched.exceptionOrNull(), row)
+            assertNull(reported, row)
         }
         val attemptsBefore = if (onFirstTask) 0 else 1
         assertEquals(attemptsBefore + (if (ranTask) 1 else 0), attempts.get(), "$row: no attempt may follow")
@@ -2320,6 +2321,20 @@ class EngineTest {
         val started = !onFirstTask || ranTask
         assertEquals(if (started) 1 else 0, probe.finishedCount.get(), "$row: CallFinished once if started")
         assertEquals(0, scheduler.pendingCount, row)
+    }
+
+    private fun runCapturingUncaught(block: () -> Unit): Pair<Result<Unit>, Throwable?> {
+        val thread = Thread.currentThread()
+        val previousHandler = thread.uncaughtExceptionHandler
+        val reported = AtomicReference<Throwable?>()
+        thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reported.set(e) }
+        val result =
+            try {
+                runCatching(block)
+            } finally {
+                thread.uncaughtExceptionHandler = previousHandler
+            }
+        return result to reported.get()
     }
 
     @Test

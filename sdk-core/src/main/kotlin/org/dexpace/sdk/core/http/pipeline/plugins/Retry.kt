@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.RetryClassifier
@@ -106,7 +107,7 @@ public class Retry private constructor(
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureRetrySlot(stage)
+        builder.configureSlot(SlotKind.RETRY, stage)
     }
 
     /** Returns a new [Builder] pre-populated with this [Retry] plugin's configuration. */

@@ -377,7 +377,7 @@ class OutboundSecretFilterTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .addSecretHeader(xApiKey)
-                .configureAuthSlot(reAimingAuthSlot)
+                .withSlot(SlotKind.AUTH, reAimingAuthSlot)
                 .addEventSink(secretStrippedSink(events))
                 .build()
 

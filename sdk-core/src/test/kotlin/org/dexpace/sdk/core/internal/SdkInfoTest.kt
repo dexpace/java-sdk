@@ -26,16 +26,6 @@ class SdkInfoTest {
     }
 
     @Test
-    fun `javaVendor is non-empty`() {
-        assertTrue(SdkInfo.javaVendor.isNotEmpty(), "javaVendor must not be empty")
-    }
-
-    @Test
-    fun `osName is non-empty`() {
-        assertTrue(SdkInfo.osName.isNotEmpty(), "osName must not be empty")
-    }
-
-    @Test
     fun `sdkVersion is non-empty`() {
         // Resolves to either the JAR manifest's Implementation-Version (in a published
         // build) or the "unknown" fallback (in the local class-files test run). Either

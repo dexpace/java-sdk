@@ -26,7 +26,9 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.instrumentation.NoopTracer
+import org.dexpace.sdk.core.instrumentation.NoopSpan
+import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.instrumentation.Tracer
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Level
@@ -165,18 +167,25 @@ public open class PipelineAllocationBenchmark {
             HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
+        val benchTracer =
+            object : Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): Span = NoopSpan
+            }
         tracingPipeline =
             HttpPipeline.builder(transport)
-                .install(Tracing.create(NoopTracer))
+                .install(Tracing.create(benchTracer))
                 .build()
         tracingLogNonePipeline =
             HttpPipeline.builder(transport)
-                .install(Tracing.create(NoopTracer))
+                .install(Tracing.create(benchTracer))
                 .install(Logging.builder().level(HttpLogLevel.NONE).build())
                 .build()
         tracingLogHeadersPipeline =
             HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
-                .install(Tracing.create(NoopTracer))
+                .install(Tracing.create(benchTracer))
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
         logHeadersDisabledPipeline =

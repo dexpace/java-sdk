@@ -25,7 +25,9 @@ internal class AttemptTraceContext(
     val secretQueryParamNames: Set<String>,
 )
 
+@get:JvmSynthetic
 internal val ATTEMPT_TRACE_CONTEXT_KEY: AttributeKey<AttemptTraceContext> =
     AttributeKey.of("dexpace.internal.attempt-trace", AttemptTraceContext::class.java)
 
+@JvmSynthetic
 internal fun errorTypeOf(t: Throwable): String = t.javaClass.name

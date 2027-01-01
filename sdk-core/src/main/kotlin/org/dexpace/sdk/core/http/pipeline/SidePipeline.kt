@@ -54,7 +54,7 @@ internal object SidePipeline {
             when (stage) {
                 is Stage.SlotDescriptor -> {
                     when (stage.kind) {
-                        SlotKind.AUTH -> Unit
+                        SlotKind.AUTH, SlotKind.RATE_LIMIT, SlotKind.DECOMPRESSION -> Unit
                         SlotKind.REDIRECT -> {
                             val sideStage =
                                 if (stage.stage is RedirectStage) {

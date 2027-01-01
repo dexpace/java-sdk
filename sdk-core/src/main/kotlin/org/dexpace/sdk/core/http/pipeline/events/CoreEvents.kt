@@ -66,4 +66,9 @@ public object CoreEvents {
     @JvmField
     public val CALL_CANCELLED: EventDefinition<CallCancelled> =
         EventDefinition.of("dexpace.call.cancelled", CallCancelled::class.java)
+
+    /** Raised by the RateLimit plugin when a call waits for a permit or is refused. */
+    @JvmField
+    public val RATE_LIMIT_WAIT: EventDefinition<RateLimitWait> =
+        EventDefinition.of("dexpace.rate-limit.wait", RateLimitWait::class.java)
 }

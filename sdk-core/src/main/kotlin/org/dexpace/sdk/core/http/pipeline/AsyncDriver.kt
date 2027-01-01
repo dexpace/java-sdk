@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.applyReachedServer
 import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.client.toSdkException
+import org.dexpace.sdk.core.client.withoutForkFrame
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
@@ -205,12 +206,11 @@ private class QueuedCall(
  *   cancelled and the future failed with what it threw, unless the call already ended, so a call it
  *   already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
  *   the first task, after closing a response its future already holds, which nobody receives
- *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback
- *   or a scheduler's timer task, where `CompletableFuture` or the scheduler catches it and nobody
- *   reads it: the future fails with it unless the call already ended, when nothing holds it
- *   (#602). A scheduler that rejects Retry's backoff fails the call the same way, so the retryable
- *   response it was waiting to re-send is closed, not returned (#317 records this for the deleted
- *   RetryRecovery).
+ *   (SEAM-30); to the thread dispatching a resumption, or via the thread's uncaught-exception
+ *   handler inside a stage's completion callback or a scheduler's timer task where
+ *   `CompletableFuture` or the scheduler would otherwise swallow a rethrow (PIPE-57). A scheduler
+ *   that rejects Retry's backoff fails the call the same way, so the retryable response it was
+ *   waiting to re-send is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
 internal class CallFuture(
     private val call: Call,
@@ -295,28 +295,30 @@ internal class CallFuture(
     }
 
     private fun runFirstSegment() {
-        val scope =
+        call.withoutForkFrame {
+            val scope =
+                try {
+                    EventLoopCheck.checkCurrentThread()
+                    call.context.restore()
+                } catch (t: Throwable) {
+                    failUnstarted(t)
+                    return
+                }
+            var outcome: Any? = null
+            var failure: Throwable? = null
             try {
-                EventLoopCheck.checkCurrentThread()
-                call.context.restore()
+                outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
             } catch (t: Throwable) {
-                failUnstarted(t)
-                return
+                failure = t
             }
-        var outcome: Any? = null
-        var failure: Throwable? = null
-        try {
-            outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
-        } catch (t: Throwable) {
-            failure = t
-        }
-        failure = scope.closeAfter(failure)
-        when {
-            outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
-            failure == null -> deliverResponse(outcome as Response)
-            else -> {
-                val reported = closeSuppressing(outcome as Response?, failure)
-                deliverFailure(reported)
+            failure = scope.closeAfter(failure)
+            when {
+                outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
+                failure == null -> deliverResponse(outcome as Response)
+                else -> {
+                    val reported = closeSuppressing(outcome as Response?, failure)
+                    deliverFailure(reported)
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ package org.dexpace.sdk.core.instrumentation
  * and may nest to model parent/child relationships.
  *
  * Most callers obtain a span from a [Tracer] and end it once the underlying operation
- * completes. Operations that don't perform tracing receive [NOOP], a shared no-allocation
+ * completes. Operations that don't perform tracing receive [NoopSpan], a shared no-allocation
  * singleton that satisfies the contract without recording anything.
  */
 public interface Span {
@@ -49,8 +49,8 @@ public interface Span {
     ): Span
 
     /**
-     * Marks the span as having encountered an error, tagging it with [errorType] (typically
-     * the exception class simple name).
+     * Marks the span as having encountered an error, tagging it with [errorType]: the exception's
+     * fully qualified class name, or the status code of a 4xx or 5xx response (`OBS-44`).
      *
      * @return `this`, for fluent chaining.
      */
@@ -74,15 +74,4 @@ public interface Span {
      * later inspection by exporters. Multiple calls are no-ops, as for [end].
      */
     public fun end(throwable: Throwable)
-
-    public companion object {
-        /**
-         * Shared no-operation [Span] singleton — `isRecording` is `false`, every mutator
-         * returns `this`, and `end`/`makeCurrent` do nothing. Use when tracing is disabled
-         * or no real span is available. Exposed as a `@JvmField` so Java callers reach it
-         * via `Span.NOOP` rather than `Span.Companion.getNOOP()`.
-         */
-        @JvmField
-        public val NOOP: Span = NoopSpan
-    }
 }

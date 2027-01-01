@@ -18,7 +18,7 @@ import org.slf4j.MDC
  * then closes the underlying scope.
  *
  * For a span whose [Span.traceId] or [Span.spanId] is all zeros (no trace identity, e.g.
- * [Span.NOOP]), the MDC push is skipped and the call delegates straight to [Span.makeCurrent].
+ * [NoopSpan]), the MDC push is skipped and the call delegates straight to [Span.makeCurrent].
  * A non-recording span carrying valid identifiers (such as a sampled-out OpenTelemetry span)
  * still receives the MDC keys.
  *

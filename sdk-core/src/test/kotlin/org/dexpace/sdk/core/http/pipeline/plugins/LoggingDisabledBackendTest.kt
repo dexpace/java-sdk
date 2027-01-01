@@ -207,7 +207,7 @@ class LoggingDisabledBackendTest {
                     attributes: Map<String, Any>,
                 ): org.dexpace.sdk.core.instrumentation.Span {
                     spansStarted.incrementAndGet()
-                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                    return org.dexpace.sdk.core.instrumentation.NoopSpan
                 }
             }
         val transport =

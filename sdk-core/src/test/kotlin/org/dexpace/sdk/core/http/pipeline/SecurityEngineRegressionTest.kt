@@ -769,7 +769,7 @@ class SecurityEngineRegressionTest {
                 .clock(clock)
                 .scheduler(scheduler)
                 .executor(directExecutor)
-                .configureRetrySlot(delaySlot)
+                .withSlot(SlotKind.RETRY, delaySlot)
                 .build()
         val future =
             pipeline.sendAsync(

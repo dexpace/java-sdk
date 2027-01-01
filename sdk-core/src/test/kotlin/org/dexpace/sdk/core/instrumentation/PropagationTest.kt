@@ -16,8 +16,11 @@ import org.dexpace.sdk.core.http.pipeline.EngineDriver
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.withCallSpan
+import org.dexpace.sdk.core.http.pipeline.withSlot
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -347,8 +350,8 @@ class PropagationTest {
                 HttpPipeline.builder(okTransport())
                     .addContextPropagator(p1)
                     .addContextPropagator(p2)
-                    .configureCallSpan(fixedSpanLifecycle(callSpan))
-                    .configureLoggingSlot(SuspendingSlotStage)
+                    .withCallSpan(fixedSpanLifecycle(callSpan))
+                    .withSlot(SlotKind.LOGGING, SuspendingSlotStage)
                     .onRequest(Position.CALL) { req, call ->
                         capturedCall.set(call)
                         reqHookMdc.set(MDC.getCopyOfContextMap())

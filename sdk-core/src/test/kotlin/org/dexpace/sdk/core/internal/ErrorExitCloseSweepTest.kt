@@ -1022,11 +1022,8 @@ class ErrorExitCloseSweepTest {
                 }
             }
         tasks.removeFirst().run()
-        val threadThrown =
-            runCatching {
-                stage.deliver(throwingCloseResponse(closeError))
-            }.exceptionOrNull()
-        return awaitFailure(future) to threadThrown
+        val reported = captureUncaughtOnThread { stage.deliver(throwingCloseResponse(closeError)) }
+        return awaitFailure(future) to reported
     }
 
     private fun runResumeEnterSegmentFailure(
@@ -1203,8 +1200,23 @@ class ErrorExitCloseSweepTest {
             } else {
                 TestExecutors.okResponse(sampleRequest())
             }
-        val threadThrown = runCatching { stage.deliver(response) }.exceptionOrNull()
-        return awaitFailure(future) to threadThrown
+        val reported = captureUncaughtOnThread { stage.deliver(response) }
+        return awaitFailure(future) to reported
+    }
+
+    private fun captureUncaughtOnThread(block: () -> Unit): Throwable? {
+        val thread = Thread.currentThread()
+        val previous = thread.uncaughtExceptionHandler
+        val reported = AtomicReference<Throwable?>()
+        thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reported.set(e) }
+        val directThrown =
+            try {
+                runCatching(block).exceptionOrNull()
+            } finally {
+                thread.uncaughtExceptionHandler = previous
+            }
+        assertEquals(null, directThrown, "StageLeaf.accept must report fatal errors via uncaughtExceptionHandler")
+        return reported.get()
     }
 
     private fun runUnwrapDoneInterruptedStage(stage: CompletionStage<Request>): Triple<Throwable, Boolean, Boolean> {

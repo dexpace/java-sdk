@@ -9,10 +9,12 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.RateLimit
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
@@ -96,16 +98,19 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
  * Exact set of SDK built-in plugin classes permitted to claim a `dexpace.` plugin id (SD-36,
  * PLUG-15). Checked by exact `Class` identity during [HttpPipeline.Builder.build].
  */
+@get:JvmSynthetic
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
         Auth::class.java,
+        DateHeader::class.java,
+        Decompression::class.java,
+        HttpErrorMapping::class.java,
         Idempotency::class.java,
         Logging::class.java,
         Monitor::class.java,
+        RateLimit::class.java,
         Redirect::class.java,
         Retry::class.java,
-        DateHeader::class.java,
-        HttpErrorMapping::class.java,
         Tracing::class.java,
         UserAgent::class.java,
     )

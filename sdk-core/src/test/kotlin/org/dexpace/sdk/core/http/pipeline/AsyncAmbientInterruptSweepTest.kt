@@ -694,32 +694,34 @@ class AsyncAmbientInterruptSweepTest {
                 .attemptTimeout(Duration.ofSeconds(2))
                 .build()
         val outer = Call(Call.nextId(), opts, outerClock)
-        val inner = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
+        val innerCallOnly = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
 
         // Only call deadline active (60s)
-        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+        innerCallOnly.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertTrue(isCall, "call deadline alone must report isCallDeadline=true")
             assertEquals(Duration.ofSeconds(60).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
-        // Start shorter attempt deadline (2s < 60s): attempt deadline wins
+        // Start shorter attempt deadline (2s < 60s) before creating child: child snapshots attempt deadline
         outer.startAttemptDeadline()
-        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+        val innerWithAttempt = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
+        innerWithAttempt.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertFalse(isCall, "shorter attempt deadline must report isCallDeadline=false")
             assertEquals(Duration.ofSeconds(2).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
         // Live Clock.SYSTEM inner vs ManualClock(0) outer: zero drift via withEarliestDeadline
-        val liveInner = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
         outer.stopAttemptDeadline()
-        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+        val liveInnerCallOnly = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
+        liveInnerCallOnly.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
             assertTrue(isCall, "withEarliestDeadline must classify outer ManualClock call deadline with live inner")
         }
         outer.startAttemptDeadline()
-        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+        val liveInnerWithAttempt = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
+        liveInnerWithAttempt.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
             assertFalse(isCall, "withEarliestDeadline must classify outer ManualClock attempt deadline with live inner")
         }

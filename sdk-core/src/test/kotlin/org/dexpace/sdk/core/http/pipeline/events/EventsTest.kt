@@ -22,12 +22,15 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.withEventRedaction
+import org.dexpace.sdk.core.http.pipeline.withSlot
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -125,7 +128,7 @@ class EventsTest {
         val withSlot =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .configureLoggingSlot(passThroughSlot)
+                .withSlot(SlotKind.LOGGING, passThroughSlot)
                 .apply(configure)
                 .build()
         return withoutSlot to withSlot
@@ -293,7 +296,7 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             builder.build().send(req, opts).close()
             return sink.events.toList()
@@ -377,7 +380,7 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { builder.build().send(sampleReq) }
             return sink.events.toList()
@@ -428,7 +431,7 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
             org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
@@ -547,7 +550,7 @@ class EventsTest {
                     .remove(Retry.ID)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val pipeline = builder.build()
 
@@ -635,7 +638,7 @@ class EventsTest {
         val sink2 = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         val allowAuthPipeline =
             HttpPipeline.builder(transport)
-                .configureEventRedaction(
+                .withEventRedaction(
                     allowedHeaderLowerNames =
                         setOf(
                             HttpHeaderName.AUTHORIZATION.canonicalName,
@@ -680,7 +683,7 @@ class EventsTest {
         // When Content-Location is allow-listed, it also passes through UrlRedactor.redact.
         val customSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
-            .configureEventRedaction(
+            .withEventRedaction(
                 allowedHeaderLowerNames =
                     setOf(
                         HttpHeaderName.LOCATION.canonicalName,
@@ -951,7 +954,7 @@ class EventsTest {
                     .remove(Retry.ID)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val pipeline = builder.build()
             val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(sampleReq) }

@@ -2766,5 +2766,29 @@ class LoggingTest {
             "https://api.example/a?Page=1&tok=***, https://api.example/b?Page=3&tok=***",
             respFields["http.response.header.content-location"],
         )
+
+        // Without allow-listing Content-Location, Logging redacts the header value completely (#333).
+        val defaultFake = RecordingSlf4jLogger()
+        val defaultPipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .status(Status.OK)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader("Content-Location", "https://api.example/secret?token=TOPSECRET")
+                        .build()
+                },
+            )
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(defaultFake))
+                        .build(),
+                )
+                .build()
+        defaultPipeline.send(Request.get("https://api.example/items")).close()
+        val defaultRespFields = kvMap(eventsNamed(defaultFake, "http.response").single())
+        assertEquals("REDACTED", defaultRespFields["http.response.header.content-location"])
     }
 }

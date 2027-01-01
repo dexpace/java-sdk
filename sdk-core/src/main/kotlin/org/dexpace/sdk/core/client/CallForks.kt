@@ -22,23 +22,29 @@ import java.util.concurrent.Executor
 
 /**
  * Thread-local frame active while a thread executes a [Call.fork] task (either on an executor
- * worker or claimed inline), tracking the fork's [call] and [owner] so:
+ * worker or claimed inline), tracking the fork's [call], [owner], and [attemptDeadlineNanos] so:
  * - nested `call.fork(...)` inside a fork inherits its parent fork's [owner] (SD-51),
  * - `call.sendSubrequest(...)` inside a fork binds its registration to the fork's [owner] so owner return
- *   cancels or refuses it (SD-27), and
+ *   cancels or refuses it (SD-27),
  * - `Chain.proceed(...)` inside a fork (including inline claim on the interceptor's own thread)
- *   is rejected with [IllegalStateException] (SD-51).
+ *   is rejected with [IllegalStateException] (SD-51), and
+ * - waits and child calls inside a fork obey the attempt deadline snapshotted when the fork was
+ *   created (or [Call.NO_DEADLINE] for a `CALL`-level fork), never whichever attempt happens to be
+ *   running concurrently (CALL-5, CALL-8).
  */
 private class ForkFrame(
     val call: Call,
     val owner: Any,
+    val attemptDeadlineNanos: Long,
     val parent: ForkFrame?,
 )
 
 private val activeForkFrame: ThreadLocal<ForkFrame?> = ThreadLocal()
 
+@JvmSynthetic
 internal fun Call.isCurrentThreadInsideFork(): Boolean = regionState is RegionTable && currentThreadForkOwner() != null
 
+@JvmSynthetic
 internal fun Call.currentThreadForkOwner(): Any? {
     var frame = activeForkFrame.get()
     while (frame != null) {
@@ -50,18 +56,75 @@ internal fun Call.currentThreadForkOwner(): Any? {
     return null
 }
 
+/**
+ * Returns the attempt deadline bounding this call on the current thread: the innermost active
+ * [ForkFrame]'s snapshot for this call when running inside a fork, else the running attempt's
+ * deadline, or [Call.NO_DEADLINE] when none is in force. Reads no thread-local unless this call
+ * has an escalated [RegionTable].
+ */
+@JvmSynthetic
+internal fun Call.activeAttemptDeadlineNanos(): Long {
+    if (regionState is RegionTable) {
+        var frame = activeForkFrame.get()
+        while (frame != null) {
+            if (frame.call === this) {
+                return frame.attemptDeadlineNanos
+            }
+            frame = frame.parent
+        }
+    }
+    return if (hasAttemptDeadline) attemptDeadlineNanos else Call.NO_DEADLINE
+}
+
+@JvmSynthetic
+internal fun detachForkFrame(): Any? {
+    val prev = activeForkFrame.get() ?: return null
+    activeForkFrame.remove()
+    return prev
+}
+
+@JvmSynthetic
+internal fun restoreForkFrame(saved: Any?) {
+    if (saved != null) {
+        activeForkFrame.set(saved as ForkFrame)
+    }
+}
+
+/**
+ * Runs [block] with any thread-local fork frame temporarily set aside so an engine segment resumed
+ * inline on a caller-runs executor while a fork is on the stack is not mistaken for that fork.
+ * Skips the thread-local lookup when this call has no [RegionTable].
+ */
+@JvmSynthetic
+internal inline fun <R> Call.withoutForkFrame(block: () -> R): R {
+    if (regionState !is RegionTable) {
+        return block()
+    }
+    val saved = detachForkFrame() ?: return block()
+    return try {
+        block()
+    } finally {
+        restoreForkFrame(saved)
+    }
+}
+
+@JvmSynthetic
 internal fun <T> Call.forkInternal(task: Callable<T>): CompletableFuture<T> {
     if (this === Call.NONE) {
         return ClaimableFutureTask(task = task, claimable = true)
     }
     val owner = currentThreadForkOwner() ?: currentForkOwner ?: this
+    val capturedAttemptDeadline = activeAttemptDeadlineNanos()
     val forkContext = captureContextForFork()
     val effectiveExecutor = callExecutor ?: plan?.executor
-    val wrapped =
-        Callable {
-            executeForkBody(this, owner, forkContext, task)
-        }
-    val forkTask = ForkTask(owner = owner, task = wrapped) { finished -> unregisterFork(finished as RegisteredFork) }
+    val forkTask =
+        ForkTask(
+            call = this,
+            owner = owner,
+            capturedAttemptDeadlineNanos = capturedAttemptDeadline,
+            forkContext = forkContext,
+            task = task,
+        ) { finished -> unregisterFork(finished as RegisteredFork) }
     registerFork(forkTask)
     if (effectiveExecutor != null && !forkTask.isDone) {
         submitForkToExecutor(this, effectiveExecutor, forkTask)
@@ -69,15 +132,17 @@ internal fun <T> Call.forkInternal(task: Callable<T>): CompletableFuture<T> {
     return forkTask
 }
 
-private fun <T> executeForkBody(
+@JvmSynthetic
+internal fun <T> executeForkBody(
     call: Call,
     owner: Any,
+    attemptDeadlineNanos: Long,
     forkContext: CapturedContext,
     task: Callable<T>,
 ): T {
     val contextScope = forkContext.restore()
     val prevFrame = activeForkFrame.get()
-    activeForkFrame.set(ForkFrame(call, owner, prevFrame))
+    activeForkFrame.set(ForkFrame(call, owner, attemptDeadlineNanos, prevFrame))
     var result: T? = null
     var failure: Throwable? = null
     try {
@@ -131,6 +196,7 @@ private fun Call.captureContextForFork(): CapturedContext {
     return captured
 }
 
+@JvmSynthetic
 internal fun Call.registerFork(fork: RegisteredFork) {
     val table = BlockingRegions.ensureTable(this)
     table.lock.withLockYielding {
@@ -142,6 +208,7 @@ internal fun Call.registerFork(fork: RegisteredFork) {
     }
 }
 
+@JvmSynthetic
 internal fun Call.unregisterFork(fork: RegisteredFork) {
     val state = regionState
     if (state is RegionTable) {
@@ -155,6 +222,7 @@ internal fun Call.unregisterFork(fork: RegisteredFork) {
  * Marks [owner] as returned under the region table's lock and then cancels all unfinished forks
  * and fork-owned bound calls outside the lock (SD-27, SD-51).
  */
+@JvmSynthetic
 internal fun Call.onForkOwnerReturn(owner: Any) {
     val table = BlockingRegions.ensureTable(this)
     val forksToCancel: List<RegisteredFork>?
@@ -176,6 +244,7 @@ internal fun Call.onForkOwnerReturn(owner: Any) {
  * If `this` is already aborted, ended, or called from a fork whose owner has returned, [child] is
  * cancelled immediately with this call's abort kind (CALL-6) before returning `false`.
  */
+@JvmSynthetic
 internal fun Call.registerBoundCall(child: Call): Boolean {
     val forkOwner = currentThreadForkOwner()
     val table = BlockingRegions.ensureTable(this)
@@ -201,6 +270,7 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
     return true
 }
 
+@JvmSynthetic
 internal fun Call.unregisterBoundCall(child: Call) {
     val state = regionState
     if (state is RegionTable) {
@@ -214,6 +284,7 @@ internal fun Call.unregisterBoundCall(child: Call) {
  * Cancels any remaining forks and bound calls still registered in the region table when `this`
  * transitions to done (`FLAG_DONE`), outside the table lock (SD-27, SD-51).
  */
+@JvmSynthetic
 internal fun Call.cancelRemainingOnCallEnd() {
     val state = regionState
     if (state !is RegionTable) {
@@ -234,6 +305,7 @@ internal fun Call.cancelRemainingOnCallEnd() {
     cancelBoundCallList(boundToCancel, byDeadline = false)
 }
 
+@JvmSynthetic
 internal fun cancelForkList(forks: List<RegisteredFork>?) {
     if (forks != null) {
         for (i in 0 until forks.size) {
@@ -242,6 +314,7 @@ internal fun cancelForkList(forks: List<RegisteredFork>?) {
     }
 }
 
+@JvmSynthetic
 internal fun cancelBoundCallList(
     boundCalls: List<Call>?,
     byDeadline: Boolean,
@@ -254,6 +327,7 @@ internal fun cancelBoundCallList(
 }
 
 /** Returns the exception matching this call's or any bound ancestor's abort flag. */
+@JvmSynthetic
 internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): IOException {
     var cur: Call? = this
     var sawDeadline = false
@@ -282,6 +356,7 @@ internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): IOExce
     }
 }
 
+@JvmSynthetic
 internal fun Call.performCancelActionsInternal(byDeadline: Boolean) {
     val current = Thread.currentThread()
     val table = BlockingRegions.ensureTable(this)

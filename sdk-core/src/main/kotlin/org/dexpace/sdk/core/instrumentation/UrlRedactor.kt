@@ -52,14 +52,6 @@ public object UrlRedactor {
     public val DEFAULT_ALLOWED: Set<String> = immutableSet(listOf("api-version"))
 
     private const val REDACTED = "***"
-
-    /**
-     * Pre-encoded form of [REDACTED] for query-value substitution. The three asterisks
-     * are all unreserved-equivalent under `application/x-www-form-urlencoded`, so the
-     * encoded representation is identical to the raw literal — no `URLEncoder.encode`
-     * call is needed on the hot path.
-     */
-    private const val REDACTED_ENCODED = REDACTED
     private const val USERINFO_REDACTED = "***:***"
     internal const val MALFORMED: String = "[malformed url]"
     private const val SCHEME_SEPARATOR = "://"
@@ -193,7 +185,7 @@ public object UrlRedactor {
             ) ||
             // OBS-11 returns MALFORMED for any authority-less URL with '@' in its path, even for
             // schemes such as `mailto:` (#579).
-            (authority.isNullOrEmpty() && !url.path.isNullOrEmpty() && '@' in url.path)
+            (authority.isNullOrEmpty() && url.path.isNotEmpty() && '@' in url.path)
 
     /**
      * Redacts a URL that arrives as a header value (e.g. `Location`, `Content-Location`), which may
@@ -590,7 +582,7 @@ public object UrlRedactor {
         }
 
         val path = url.path
-        if (!path.isNullOrEmpty()) {
+        if (path.isNotEmpty()) {
             out.append(path)
         }
 
@@ -670,7 +662,7 @@ public object UrlRedactor {
         ) {
             out.append(value)
         } else {
-            out.append(REDACTED_ENCODED)
+            out.append(REDACTED)
         }
     }
 }

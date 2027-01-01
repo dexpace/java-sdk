@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUndeliveredResult
+import org.dexpace.sdk.core.internal.reportFatal
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -87,6 +88,11 @@ public fun interface Sender {
      * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
      * with [IllegalStateException] (SD-53).
      *
+     * A fatal [VirtualMachineError] thrown inside an asynchronous completion callback or scheduled
+     * timer is delivered to that thread's uncaught-exception handler (which prints the error on the
+     * standard JVM and terminates the process on Android) in addition to failing the future when
+     * not already settled (`PIPE-57`).
+     *
      * @throws IllegalStateException synchronously if [executor] is a rejected event-loop executor.
      */
     public fun sendAsync(
@@ -134,7 +140,10 @@ public fun interface Sender {
      * caller's SLF4J MDC restored around it, so never inside this call on the calling thread unless
      * [executor] runs its tasks there.
      *
-     * External completion of the returned future cancels the underlying call directly.
+     * External completion of the returned future cancels the underlying call directly. A fatal
+     * [VirtualMachineError] thrown during asynchronous hand-off after `sendAsync` has returned or
+     * on another thread is delivered to that thread's uncaught-exception handler (terminating the
+     * process on Android) (`PIPE-57`).
      */
     public fun <T> sendAsync(
         request: Request,
@@ -243,9 +252,9 @@ private inline fun <R> withRestoredMdc(
  * send that failed or gave no response runs no handler, so it completes the future in place.
  *
  * A virtual-machine error caught once `sendAsync` has returned, or on another thread, from an
- * executor or from a handler it runs in place, is thrown inside the completion, as the engine's own
- * dispatch does, and the future records it unless the handler already completed it: no code of the
- * SDK runs there to rethrow it (#602).
+ * executor or from a handler it runs in place, is delivered to that thread's uncaught-exception
+ * handler via [reportFatal], since `CompletableFuture.whenComplete` would otherwise swallow a
+ * rethrow (PIPE-57).
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
@@ -255,25 +264,30 @@ private fun <T> sendAsyncWithHandler(
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
+    var attaching = true
     var callerError: VirtualMachineError? = null
     var callerResponse: Response? = null
-    inner.whenComplete { response, error ->
-        if (response == null) {
-            completeWithoutHandler(outer, error)
-        } else {
-            try {
-                handOff(outer, handler, response, executor, mdcRestorer)
-            } catch (vm: VirtualMachineError) {
-                if (Thread.currentThread() === caller) {
-                    // On the caller's thread this runs inside the `whenComplete` call, which records
-                    // what it throws, and the caller rethrows it once that call returns; or after
-                    // `sendAsync` returned, when nothing reads it (#602).
-                    callerError = vm
-                    callerResponse = response
+    try {
+        inner.whenComplete { response, error ->
+            if (response == null) {
+                completeWithoutHandler(outer, error)
+            } else {
+                try {
+                    handOff(outer, handler, response, executor, mdcRestorer)
+                } catch (vm: VirtualMachineError) {
+                    if (Thread.currentThread() === caller && attaching) {
+                        // On the caller's thread while attaching, capture and rethrow once
+                        // `whenComplete` returns without also reporting to the uncaught handler.
+                        callerError = vm
+                        callerResponse = response
+                    } else {
+                        reportFatal(vm)
+                    }
                 }
-                throw vm
             }
         }
+    } finally {
+        attaching = false
     }
     callerError?.let {
         // sendAsync throws in place of returning outer, so nobody receives it: fail it, so a handler

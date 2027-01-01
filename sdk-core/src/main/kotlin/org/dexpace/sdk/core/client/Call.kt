@@ -219,6 +219,11 @@ public class Call private constructor(
     @set:JvmSynthetic
     internal var attemptDeadlineNanos: Long = 0L
 
+    // Snapshot of the parent's active attempt deadline when this child call was created; ancestor
+    // deadline walks read this copy rather than the parent's live attempt fields (CALL-5, CALL-8).
+    @get:JvmSynthetic
+    internal val parentAttemptDeadlineNanos: Long = parent?.activeAttemptDeadlineNanos() ?: NO_DEADLINE
+
     // Call start timestamp (monotonic nanos), recorded only when needed (deadline or observed event).
     @get:JvmSynthetic
     @set:JvmSynthetic
@@ -314,10 +319,7 @@ public class Call private constructor(
      * [NetworkException] for an attempt deadline with call time left). A sleep that ends while the
      * clock shows time left, and has moved, is followed by another for what is left, never past the
      * time first given in real time, when a clock that lags real time is taken to have reached the
-     * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it. The deadline
-     * is the one in force when the sleep began: one stopped, re-armed or coming into force while it
-     * sleeps, as an attempt deadline across a retry, is not followed, a known limitation against
-     * CALL-8 and CALL-5 (#604).
+     * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it.
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -342,9 +344,7 @@ public class Call private constructor(
      * Blocks interruptibly waiting for [future] up to the earliest active deadline of this call. A
      * timed `get` that ends while the clock shows time left, and has moved, is repeated for what is
      * left, never past the time first given in real time: with a clock that follows real time, one
-     * that returns at once spins until the deadline (CALL-8). The deadline is the one in force when
-     * the wait began: one stopped, re-armed or coming into force while it waits, as an attempt
-     * deadline across a retry, is not followed, a known limitation against CALL-8 and CALL-5 (#604).
+     * that returns at once spins until the deadline (CALL-8).
      *
      * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
      * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
@@ -373,9 +373,7 @@ public class Call private constructor(
      * deadline (or `Duration.ofNanos(Long.MAX_VALUE)` when unbounded) until [TimedCondition.await]
      * returns `true` or a deadline or cancellation ends the call. Each round passes [condition] the time
      * left when it begins, unbounded with no deadline in force, and reads the deadlines again when
-     * that round's wait returns, so a deadline stopped, re-armed or coming into force during a round
-     * is seen only then: a wait that uses all it is given can run past a new one, a known limitation
-     * against CALL-8 (#604). The deadline is the clock's alone, so a clock that lags real time, or
+     * that round's wait returns. The deadline is the clock's alone, so a clock that lags real time, or
      * does not move, holds the wait until it reaches it (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
@@ -399,11 +397,22 @@ public class Call private constructor(
      * (per-call executor when set, else the pipeline's), carrying this call's context, deadlines,
      * and cancellation as a blocking region of this call (SD-51, SD-26, CALL-12).
      *
+     * The fork snapshots the attempt deadline in force when created: a fork started at `CALL`
+     * belongs to no attempt and outlives individual attempt timeouts, whereas a fork started inside
+     * an attempt keeps that attempt's deadline even if it runs or continues into a later attempt.
      * If the task has not yet started when a caller blocks on the returned future via
      * [CompletableFuture.get], timed `get`, [CompletableFuture.join], [await], or a synchronous
      * engine driver about to park on it, the waiting thread claims and runs [task] inline so a
-     * bounded or single-threaded executor never deadlocks a call on its own fork. With no executor
-     * configured (or on [NONE]), [task] runs inline only when awaited.
+     * bounded or single-threaded executor never deadlocks a call on its own fork. A fork claimed
+     * inline is bounded by the earlier of its snapshotted deadline and the waiting thread's active
+     * deadline; if it fails for that waiting thread's attempt deadline, it has failed for every
+     * later attempt that awaits it. With no executor configured (or on [NONE]), [task] runs inline
+     * only when awaited.
+     *
+     * **Side requests from a `CALL` fork:** send side requests with [sendSubrequest]. Calling
+     * `pipeline.asTransport().executeAsync(request, call)` from a `CALL` fork still registers an
+     * abort hook on the running attempt, so that nested async send is aborted when the running
+     * attempt times out.
      *
      * **Compositions do not claim:** combinators such as [CompletableFuture.allOf] and
      * [CompletableFuture.thenCombine] do not claim unstarted forks and can starve on a saturated
@@ -562,11 +571,13 @@ public class Call private constructor(
      */
     @JvmSynthetic
     internal fun hasActiveDeadline(includeOwnAttempt: Boolean = true): Boolean {
+        var prev: Call? = null
         var cur: Call? = this
         while (cur != null) {
-            if (cur.hasCallDeadline || isAttemptDeadlineActive(cur, includeOwnAttempt)) {
+            if (cur.hasCallDeadline || attemptDeadlineNanosFor(cur, prev, includeOwnAttempt) != NO_DEADLINE) {
                 return true
             }
+            prev = cur
             cur = cur.parent
         }
         return false
@@ -598,13 +609,6 @@ public class Call private constructor(
 
     @JvmSynthetic
     internal fun isAttemptDeadlineExceededNow(): Boolean = isAttemptDeadlineExceededOnOwners()
-
-    /** Whether [call], this call or a bound parent, has an attempt deadline that counts here. */
-    @JvmSynthetic
-    internal fun isAttemptDeadlineActive(
-        call: Call,
-        includeOwnAttempt: Boolean,
-    ): Boolean = call.hasAttemptDeadline && (includeOwnAttempt || call !== this)
 
     /**
      * Returns the time left before the earliest active deadline across this call and all bound
@@ -837,8 +841,6 @@ public class Call private constructor(
                 sleepClockInterruptibly(duration)
                 throwIfAborted()
             } else {
-                // The repeats wait toward the deadline in force when the sleep began, the limitation
-                // sleep's doc states (CALL-8, CALL-5, #604).
                 val realEndNanos = realEndAfter(remNanos)
                 var clockLeft = remNanos
                 var boundNanos = remNanos
@@ -1074,14 +1076,28 @@ private fun Call.isCallDeadlineExceededOnOwners(): Boolean {
     return hasExpiredDeadline(checkCallDeadline = true)
 }
 
+@JvmSynthetic
+internal fun attemptDeadlineNanosFor(
+    cur: Call,
+    childOfCur: Call?,
+    includeOwnAttempt: Boolean,
+): Long =
+    when {
+        childOfCur != null -> childOfCur.parentAttemptDeadlineNanos
+        includeOwnAttempt -> cur.activeAttemptDeadlineNanos()
+        else -> Call.NO_DEADLINE
+    }
+
 private fun Call.isAttemptDeadlineExceededOnOwners(): Boolean {
     var anyAttempt = false
+    var prev: Call? = null
     var cur: Call? = this
     while (cur != null) {
-        if (cur.hasAttemptDeadline) {
+        if (attemptDeadlineNanosFor(cur, prev, includeOwnAttempt = true) != Call.NO_DEADLINE) {
             anyAttempt = true
             break
         }
+        prev = cur
         cur = cur.parent
     }
     return anyAttempt && hasExpiredDeadline(checkCallDeadline = false)
@@ -1090,11 +1106,16 @@ private fun Call.isAttemptDeadlineExceededOnOwners(): Boolean {
 private fun Call.hasExpiredDeadline(checkCallDeadline: Boolean): Boolean {
     var thisNow = 0L
     var hasThisNow = false
+    var prev: Call? = null
     var cur: Call? = this
     while (cur != null) {
-        val active = if (checkCallDeadline) cur.hasCallDeadline else cur.hasAttemptDeadline
-        if (active) {
-            val deadlineNanos = if (checkCallDeadline) cur.callDeadlineNanos else cur.attemptDeadlineNanos
+        val deadlineNanos =
+            if (checkCallDeadline) {
+                if (cur.hasCallDeadline) cur.callDeadlineNanos else Call.NO_DEADLINE
+            } else {
+                attemptDeadlineNanosFor(cur, prev, includeOwnAttempt = true)
+            }
+        if (deadlineNanos != Call.NO_DEADLINE) {
             val curNow =
                 if (cur.clock === clock) {
                     if (!hasThisNow) {
@@ -1109,6 +1130,7 @@ private fun Call.hasExpiredDeadline(checkCallDeadline: Boolean): Boolean {
                 return true
             }
         }
+        prev = cur
         cur = cur.parent
     }
     return false
@@ -1132,10 +1154,12 @@ internal inline fun <R> Call.withEarliestDeadline(
 ): R {
     var minDeadline = Call.NO_DEADLINE
     var winnerIsCall = false
+    var prev: Call? = null
     var cur: Call? = this
     while (cur != null) {
         val hasCall = cur.hasCallDeadline
-        val hasAttempt = isAttemptDeadlineActive(cur, includeOwnAttempt)
+        val attemptDeadline = attemptDeadlineNanosFor(cur, prev, includeOwnAttempt)
+        val hasAttempt = attemptDeadline != Call.NO_DEADLINE
         if (hasCall || hasAttempt) {
             if (cur.clock !== clock) {
                 return withCrossClockEarliestDeadline(includeOwnAttempt, action)
@@ -1144,11 +1168,12 @@ internal inline fun <R> Call.withEarliestDeadline(
                 minDeadline = cur.callDeadlineNanos
                 winnerIsCall = true
             }
-            if (hasAttempt && cur.attemptDeadlineNanos < minDeadline) {
-                minDeadline = cur.attemptDeadlineNanos
+            if (hasAttempt && attemptDeadline < minDeadline) {
+                minDeadline = attemptDeadline
                 winnerIsCall = false
             }
         }
+        prev = cur
         cur = cur.parent
     }
     return action(clock, minDeadline, winnerIsCall)
@@ -1166,10 +1191,12 @@ internal inline fun <R> Call.withCrossClockEarliestDeadline(
     var bestClock: Clock = clock
     var bestDeadline = Call.NO_DEADLINE
     var winnerIsCall = false
+    var prev: Call? = null
     var cur: Call? = this
     while (cur != null) {
         val hasCall = cur.hasCallDeadline
-        val hasAttempt = isAttemptDeadlineActive(cur, includeOwnAttempt)
+        val attemptDeadline = attemptDeadlineNanosFor(cur, prev, includeOwnAttempt)
+        val hasAttempt = attemptDeadline != Call.NO_DEADLINE
         if (hasCall || hasAttempt) {
             val curNow =
                 if (cur.clock === clock) {
@@ -1194,16 +1221,17 @@ internal inline fun <R> Call.withCrossClockEarliestDeadline(
                 }
             }
             if (hasAttempt) {
-                val rem = remainingOnClock(cur.attemptDeadlineNanos, curNow)
+                val rem = remainingOnClock(attemptDeadline, curNow)
                 if (!found || rem < minRem) {
                     minRem = rem
                     bestClock = cur.clock
-                    bestDeadline = cur.attemptDeadlineNanos
+                    bestDeadline = attemptDeadline
                     winnerIsCall = false
                     found = true
                 }
             }
         }
+        prev = cur
         cur = cur.parent
     }
     return action(bestClock, bestDeadline, winnerIsCall)
@@ -1332,17 +1360,24 @@ internal fun Call.recordAbortPhaseIfUnset(phaseAtAbort: Int) {
 internal fun Call.resolveAbortPhase(): CallPhase = phaseCodeToCallPhase(if (abortPhase >= 0) abortPhase else phase)
 
 private inline fun <R> Call.runWaitRegion(block: () -> R): R {
+    val inFork = isCurrentThreadInsideFork()
     val prevPhase = phase
-    phase = Call.PHASE_WAIT
+    if (!inFork) {
+        phase = Call.PHASE_WAIT
+    }
     try {
-        return BlockingRegions.run(this) {
+        return BlockingRegions.run(this, checkSyncInterrupt = !inFork) {
             block()
         }
     } catch (io: IOException) {
-        recordWaitAbortPhaseIfNeeded(io)
+        if (!inFork) {
+            recordWaitAbortPhaseIfNeeded(io)
+        }
         throw io
     } finally {
-        phase = prevPhase
+        if (!inFork) {
+            phase = prevPhase
+        }
     }
 }
 
@@ -1621,9 +1656,7 @@ internal fun Call.effectiveSecretQueryParamNames(): Set<String> {
  * runs out, each wait cut to the real time left (CALL-8). With a clock that follows real time
  * the two agree, and the deadline is reached once the clock says so. A clock that has not
  * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
- * have reached it. The time left is measured against the deadline the wait began with, so one
- * stopped, re-armed or coming into force while it waits is not followed, the limitation the
- * waits' docs state (#604).
+ * have reached it.
  */
 private fun nanosToWaitAgain(
     leftNanos: Long,

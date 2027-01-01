@@ -103,15 +103,19 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed",
                 "org.dexpace.sdk.core.http.pipeline.events.CallDeadlineExceeded",
                 "org.dexpace.sdk.core.http.pipeline.events.EventDefinition",
+                "org.dexpace.sdk.core.http.pipeline.events.RateLimitWait",
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
                 "org.dexpace.sdk.core.http.pipeline.plugins.DateHeader",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Decompression",
                 "org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Monitor",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RateLimit",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RateLimitedException",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.ResponseHeaderRetryPredicate",
@@ -510,7 +514,7 @@ class RedactedToStringTest {
                 override fun startSpan(
                     name: String,
                     attributes: Map<String, Any>,
-                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.Span.NOOP
+                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.NoopSpan
 
                 override fun toString(): String = "SecretTracer($PLANTED_API_KEY)"
             }
@@ -529,13 +533,25 @@ class RedactedToStringTest {
             userAgentBuilder.toString().startsWith("UserAgent.Builder("),
             "UserAgent.Builder must override toString(): $userAgentBuilder",
         )
+        val rateLimitBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.RateLimit.builder()
+                .permits(10, java.time.Duration.ofSeconds(1))
+        assertTrue(
+            rateLimitBuilder.toString().startsWith("RateLimit.Builder("),
+            "RateLimit.Builder must override toString(): $rateLimitBuilder",
+        )
         return listOf(
             "Idempotency" to idempotencyBuilder.build().toString(),
             "Idempotency.Builder" to idempotencyBuilder.toString(),
             "Monitor" to monitor.toString(),
             "Subscription" to sub.toString(),
             "DateHeader" to org.dexpace.sdk.core.http.pipeline.plugins.DateHeader.INSTANCE.toString(),
+            "Decompression" to org.dexpace.sdk.core.http.pipeline.plugins.Decompression.INSTANCE.toString(),
             "HttpErrorMapping" to org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping.INSTANCE.toString(),
+            "RateLimit" to rateLimitBuilder.build().toString(),
+            "RateLimit.Builder" to rateLimitBuilder.toString(),
+            "RateLimitedException" to
+                org.dexpace.sdk.core.http.pipeline.plugins.RateLimitedException("refused").toString(),
             "Tracing" to tracingBuilder.build().toString(),
             "Tracing.Builder" to tracingBuilder.toString(),
             "UserAgent" to userAgentBuilder.build().toString(),
@@ -549,6 +565,12 @@ class RedactedToStringTest {
     ): List<Pair<String, String>> {
         val redactedUrl = org.dexpace.sdk.core.http.pipeline.events.EventRedactor.redactUrl(call, req.url)
         return listOf(
+            "RateLimitWait" to
+                org.dexpace.sdk.core.http.pipeline.events.RateLimitWait(
+                    callId = 42L,
+                    wait = java.time.Duration.ofMillis(50),
+                    isRefused = false,
+                ).toString(),
             "RetryScheduled" to
                 org.dexpace.sdk.core.http.pipeline.events.RetryScheduled(
                     callId = 42L,

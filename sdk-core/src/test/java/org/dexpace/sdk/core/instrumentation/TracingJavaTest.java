@@ -116,8 +116,8 @@ class TracingJavaTest {
 
     @Test
     void noopSpanExposesAllZeroSentinels() {
-        assertFalse(Span.NOOP.isRecording());
-        assertEquals("00000000000000000000000000000000", Span.NOOP.getTraceId());
-        assertEquals("0000000000000000", Span.NOOP.getSpanId());
+        assertFalse(NoopSpan.INSTANCE.isRecording());
+        assertEquals("00000000000000000000000000000000", NoopSpan.INSTANCE.getTraceId());
+        assertEquals("0000000000000000", NoopSpan.INSTANCE.getSpanId());
     }
 }

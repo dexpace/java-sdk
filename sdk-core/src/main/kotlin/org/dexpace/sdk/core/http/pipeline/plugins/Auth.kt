@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Origin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.Suspensions
 import org.dexpace.sdk.core.http.pipeline.asNullable
@@ -96,7 +97,8 @@ public class Auth private constructor(
                 builder.addSecretQueryParameter(param)
             }
         }
-        builder.configureAuthSlot(
+        builder.configureSlot(
+            SlotKind.AUTH,
             AuthStage(
                 orderedAuthenticators = orderedAuthenticators,
                 authenticatorsByScheme = authenticatorsByScheme,

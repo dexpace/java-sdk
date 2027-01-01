@@ -8,6 +8,7 @@
 package org.dexpace.sdk.instrumentation.otel
 
 import io.opentelemetry.api.trace.SpanKind
+import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import io.opentelemetry.api.trace.Tracer as OtelTracer
@@ -48,7 +49,7 @@ public class OpenTelemetryTracer private constructor(
             }
             OpenTelemetrySpan(builder.startSpan())
         } catch (_: Exception) {
-            Span.NOOP
+            NoopSpan
         }
 
     override fun toString(): String = "OpenTelemetryTracer"

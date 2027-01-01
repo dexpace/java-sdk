@@ -8,7 +8,9 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.withSlot
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
@@ -293,7 +295,7 @@ class WaitsTest {
                 )
                     .executor(engine)
                     .scheduler(sched)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -317,7 +319,7 @@ class WaitsTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     fun `a wait names the deadline it read though its attempt deadline stops as it reads the clock`() {
-        // CALL-5 at each wait that keeps the deadline it began with (#604): the clock stops the
+        // CALL-5 at each wait that keeps the deadline it began with: the clock stops the
         // attempt deadline the first time the wait reads it, just after the wait read its deadline,
         // so the wait still ends at that attempt deadline and names it, and the call, with time left,
         // goes on.
@@ -386,7 +388,7 @@ class WaitsTest {
                     )
                         .executor(pool)
                         .clock(clock)
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                 if (scheduled) {
                     builder.scheduler(sched)
                 }
@@ -580,10 +582,9 @@ class WaitsTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     fun `a sleep or await whose wait ends early keeps the deadline it began with`() {
-        // CALL-8 and CALL-5, as the known limitation sleep's and await's docs state (#604): a wait
-        // that ends short of its bound is repeated toward the deadline in force when it began, so an
-        // attempt deadline stopped while it waits still ends it, named, and one coming into force
-        // does not.
+        // CALL-8 and CALL-5: a wait that ends short of its bound is repeated toward the deadline in
+        // force when it began, so an attempt deadline stopped while it waits still ends it, named,
+        // and one coming into force does not.
         val wakesEarly =
             fakeClock({ duration -> Thread.sleep(minOf(duration.toMillis(), 20L)) }) { System.nanoTime() }
         val waits =
@@ -630,7 +631,7 @@ class WaitsTest {
     fun `an engine wait on a stage that times out early keeps the deadline it began with`() {
         // As for await above, at the engine's blocking wait for a stage, which an async call with a
         // deadline and no scheduler takes: an attempt deadline stopped while it waits still ends the
-        // wait, named, and one coming into force does not (#604). Each end is measured from the
+        // wait, named, and one coming into force does not. Each end is measured from the
         // deadline the wait began with, which the engine set before the stage ran.
         val sched = Executors.newSingleThreadScheduledExecutor()
         val pool = Executors.newSingleThreadExecutor()
@@ -676,7 +677,7 @@ class WaitsTest {
                         },
                     )
                         .executor(pool)
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                         .build()
                 val options =
                     RequestOptions.builder().timeout(
@@ -795,7 +796,7 @@ class WaitsTest {
                             org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
                         },
                     )
-                        .configureAuthSlot(slot)
+                        .withSlot(SlotKind.AUTH, slot)
                         .build()
                 val options =
                     RequestOptions.builder().timeout(
@@ -859,7 +860,7 @@ class WaitsTest {
             val pipeline =
                 org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
                     .executor(pool)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -1167,7 +1168,7 @@ class WaitsTest {
                 org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
                     .clock(clock2)
                     .executor(pool)
-                    .configureAuthSlot(slot)
+                    .withSlot(SlotKind.AUTH, slot)
                     .build()
             val req =
                 org.dexpace.sdk.core.http.request.Request.builder()
@@ -1366,7 +1367,7 @@ class WaitsTest {
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(leaf)
                 .clock(fakeClock { nearMax })
                 .executor(direct)
-                .configureAuthSlot(slot)
+                .withSlot(SlotKind.AUTH, slot)
                 .build()
         val outer =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(inner.asTransport())
@@ -1446,7 +1447,7 @@ class WaitsTest {
                 .clock(fakeClock { nearMax })
                 .executor(direct)
                 .scheduler(scheduler)
-                .configureAuthSlot(delaySlot)
+                .withSlot(SlotKind.AUTH, delaySlot)
                 .build()
         val outer =
             org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(inner.asTransport())

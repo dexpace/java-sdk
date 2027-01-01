@@ -141,7 +141,7 @@ class ForkTest {
             val pipeline =
                 HttpPipeline.builder(okTransport())
                     .executor(pool)
-                    .configureAuthSlot(claimingSlot)
+                    .withSlot(SlotKind.AUTH, claimingSlot)
                     .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                     .build()
 

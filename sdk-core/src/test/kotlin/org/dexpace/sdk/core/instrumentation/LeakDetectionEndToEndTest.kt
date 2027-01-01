@@ -148,6 +148,7 @@ class LeakDetectionEndToEndTest {
         withLeakDetection(settings) { dropBodyOver(stream) }
 
         awaitUntil("the ResponseBody leak report") { leakWarnings(fake).isNotEmpty() }
+        settle()
         assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
         assertFalse(streamClosed.get(), "the detector is log-only: it must never close a leaked resource")
         keepAlive(stream)

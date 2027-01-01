@@ -80,7 +80,7 @@ tasks.named<KotlinCompile>("compileLegacyFixturesKotlin") {
 
 tasks.test {
     useJUnitPlatform {
-        excludeTags("slf4j17")
+        excludeTags("slf4j17", "lincheck")
     }
     filter {
         excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
@@ -94,7 +94,7 @@ tasks.named<Test>("testOnJdk21") {
         "-Djdk.virtualThreadScheduler.maxPoolSize=1",
     )
     useJUnitPlatform {
-        excludeTags("slf4j17")
+        excludeTags("slf4j17", "lincheck")
     }
     filter {
         includeTestsMatching("org.dexpace.sdk.core.auth.BearerSharedFetchTest")
@@ -104,6 +104,7 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkDeadlineTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.MinimalStageTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OriginAuthorityTest")
@@ -113,6 +114,8 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OutboundSecretFilterTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SegmentFailureTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.DecompressionTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.RateLimitTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlRedactorTest")
@@ -133,6 +136,7 @@ val interleavingTest =
         useJUnitPlatform()
         filter {
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.PermitClockTest")
         }
     }
 

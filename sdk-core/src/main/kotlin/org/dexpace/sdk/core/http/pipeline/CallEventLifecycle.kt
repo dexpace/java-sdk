@@ -31,6 +31,7 @@ import org.dexpace.sdk.core.http.response.Response
  * Shared call and attempt event lifecycle helpers invoked identically by [Call.runCall] and
  * [sendDirectWithCall] so fast path 2 cannot diverge from the engine (SD-18, SD-70, EVT-4, EVT-5).
  */
+@JvmSynthetic
 internal fun onCallStart(
     call: Call,
     request: Request,
@@ -56,6 +57,7 @@ internal fun onCallStart(
  * Raises terminal abort (`CALL_DEADLINE_EXCEEDED` / `CALL_CANCELLED`) and `CALL_FINISHED` events on the
  * engine's own thread as the call unwinds (SD-70, EVT-5, PIPE-58).
  */
+@JvmSynthetic
 internal fun onCallFinish(
     call: Call,
     request: Request,
@@ -114,6 +116,7 @@ internal fun onCallFinish(
     }
 }
 
+@JvmSynthetic
 internal fun emitAttemptStarted(
     call: Call,
     request: Request,
@@ -129,6 +132,7 @@ internal fun emitAttemptStarted(
     }
 }
 
+@JvmSynthetic
 internal fun emitAttemptFinished(
     call: Call,
     response: Response?,
@@ -161,6 +165,7 @@ internal fun emitAttemptFinished(
     }
 }
 
+@JvmSynthetic
 internal fun recordTransportAbortPhaseIfNeeded(
     call: Call,
     error: Throwable,
