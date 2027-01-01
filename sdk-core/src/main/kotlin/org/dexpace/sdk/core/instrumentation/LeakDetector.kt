@@ -20,7 +20,7 @@ import kotlin.concurrent.withLock
  * Opt-in, log-only detector for SDK resources that are garbage-collected without being closed.
  *
  * [org.dexpace.sdk.core.http.response.ResponseBody.create] and
- * [org.dexpace.sdk.core.http.sse.SseStream] call [track] when they are constructed and
+ * [org.dexpace.sdk.core.http.sse.EventStream] call [track] when they are constructed and
  * [Tracker.markClosed] from inside their idempotent close paths. When a tracked resource becomes
  * phantom-reachable while still registered, it was dropped without `close()`, and the detector
  * logs one `WARN` (event `resource.leak`) through the SLF4J logger [LOGGER_NAME]. It **never closes
@@ -67,7 +67,7 @@ import kotlin.concurrent.withLock
  * unreachable, which can be late or never on a quiet heap. A resource that something else still
  * reaches is not reported until that reference is gone. Only resources created through the two
  * wired factories are tracked: a custom `ResponseBody` subclass is not. A stream is tracked on its
- * own, so an [org.dexpace.sdk.core.http.sse.SseStream] dropped without its own `close()` is
+ * own, so an [org.dexpace.sdk.core.http.sse.EventStream] dropped without its own `close()` is
  * reported even when the response it wraps was closed directly.
  */
 internal object LeakDetector {
@@ -145,7 +145,7 @@ internal object LeakDetector {
      * purpose. The one-time resolution runs inside this class's initialiser, and a throw there marks
      * the class unusable for the life of the process: every later access fails with
      * `NoClassDefFoundError`, so one transient error during the first body creation would make every
-     * later `ResponseBody.create` and `SseStream` fail, even with detection off.
+     * later `ResponseBody.create` and `EventStream` fail, even with detection off.
      */
     @JvmSynthetic
     internal fun resolve(config: Configuration): Settings? = resolveContained { config }
@@ -225,7 +225,15 @@ internal object LeakDetector {
     ) {
         private val queue = ReferenceQueue<Any>()
 
-        /** Strongly holds every registered tracker: a phantom reference that is itself unreachable is never enqueued. */
+        /**
+         * Strongly holds every registered tracker: a phantom reference that is itself unreachable
+         * is never enqueued.
+         *
+         * This set intentionally has no hard cap (`XCUT-14` does not apply): it is not keyed by
+         * caller- or server-chosen values, and every entry is removed on close or by the reaper
+         * once its referent is collected, so its size tracks live tracked resources plus unreaped
+         * GC backlog.
+         */
         private val live: MutableSet<Tracker> = ConcurrentHashMap.newKeySet()
 
         private val reaperLock = ReentrantLock()

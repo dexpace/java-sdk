@@ -7,51 +7,58 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import java.io.IOException
+
 /**
  * Maps a raw [ServerSentEvent] to a typed model, or signals that the event should be skipped
  * or that the stream is finished.
  *
  * This is the per-endpoint seam between core's format-agnostic SSE plumbing and an API's
- * own conventions. A mapper receives the event's `event:` name (or `null` if the server sent
- * no `event:` field) and the joined `data:` payload, and returns:
+ * own conventions. A mapper receives the whole [ServerSentEvent] (use [ServerSentEvent.type],
+ * [ServerSentEvent.joinedData], [ServerSentEvent.id], etc.) and returns:
  *
- * - a decoded value `T` — yielded to the caller;
- * - [Skip] — the event carries no model (a keep-alive comment, a bare `id:` cursor, an
- *   ignored event type); iteration silently moves on;
- * - [Done] — a sentinel event marking end of stream (e.g. OpenAI's `data: [DONE]`); iteration
- *   terminates cleanly and the underlying [SseStream] closes.
+ * - [Result.Value] (or [value]) — a decoded model `T` yielded to the caller;
+ * - [Result.Skip] (or [skip]) — the event carries no model (for example an ignored event type);
+ *   iteration silently moves on;
+ * - [Result.Done] (or [done]) — a sentinel event marking end of stream (for example OpenAI's
+ *   `data: [DONE]`); iteration terminates cleanly and the underlying [EventStream] closes.
+ *
+ * Events with neither [ServerSentEvent.type] nor [ServerSentEvent.data] (such as keep-alive
+ * comments or bare `id:` lines) are skipped automatically by [EventStream] without calling
+ * [map].
  *
  * The mapper is the place to call the [org.dexpace.sdk.core.serde.Serde] SPI — for example
- * `serde.decode(data.toByteArray(), TypeRef.of(MyDto::class.java))` — and the place to translate an
- * error-envelope event into a thrown exception. Core deliberately holds **no** sentinel or
- * error conventions; those are per-API and live entirely in the caller-supplied mapper.
+ * `serde.decode(event.joinedData.toByteArray(), TypeRef.of(MyDto::class.java))` — and the place
+ * to translate an error-envelope event into a thrown exception. Core deliberately holds **no**
+ * sentinel or error conventions; those are per-API and live entirely in the caller-supplied
+ * mapper.
  *
- * Mapping is applied **lazily, one element at a time**, as the typed iterator is pulled, so a
+ * Mapping is applied **lazily, one element at a time**, as the iterator is pulled, so a
  * partially consumed stream only decodes the events actually taken.
  *
- * Kotlin callers may pass a lambda; Java callers may use a lambda or implement this interface.
+ * Kotlin callers may pass a trailing lambda to [events]; Java callers may use a lambda or
+ * implement this interface.
  *
  * @param T The model type events decode into.
  */
 public fun interface SseMapper<out T> {
     /**
-     * Maps one event to a [Result].
+     * Maps one [event] to a [Result].
      *
-     * @param eventName The event's `event:` field, or `null` if the server omitted it.
-     * @param data The event's `data:` lines joined with `\n` (empty string if the event had
-     *   no `data:` field). Joining matches the conventional WHATWG client-side reconstruction.
-     * @return [value] to yield a decoded model, [Skip] to drop the event, or [Done] to end
+     * @param event The parsed event to map (never a comment-only or bare-`id` event with neither
+     *   `event:` nor `data:` fields).
+     * @return [value] to yield a decoded model, [skip] to drop the event, or [done] to end
      *   the stream.
-     * @throws RuntimeException the mapper may throw (e.g. on a decode failure or a mapped
-     *   error-envelope); the exception propagates to the consumer's pull.
+     * @throws IOException if decoding performs I/O that fails; [EventStream] releases the
+     *   response and converts the failure to an [org.dexpace.sdk.core.errors.SdkException].
+     * @throws RuntimeException the mapper may throw (for example a decode failure or a mapped
+     *   error-envelope); [EventStream] releases the response and propagates the exception.
      */
-    public fun map(
-        eventName: String?,
-        data: String,
-    ): Result<T>
+    @Throws(IOException::class)
+    public fun map(event: ServerSentEvent): Result<T>
 
     /**
-     * The outcome of mapping a single SSE event: a decoded [value], [Skip], or [Done].
+     * The outcome of mapping a single SSE event: a decoded [Value], [Skip], or [Done].
      *
      * @param T The model type.
      */
@@ -64,14 +71,14 @@ public fun interface SseMapper<out T> {
         public class Value<out T>(public val value: T) : Result<T>()
 
         /**
-         * The event carries no model and should be silently skipped (keep-alives, bare
-         * cursors, ignored event types). Iteration continues with the next event.
+         * The event carries no model and should be silently skipped. Iteration continues with
+         * the next event.
          */
         public object Skip : Result<Nothing>()
 
         /**
          * The event is a done-sentinel: iteration terminates cleanly and the backing
-         * [SseStream] closes. No model is yielded for the sentinel event itself.
+         * [EventStream] closes. No model is yielded for the sentinel event itself.
          */
         public object Done : Result<Nothing>()
     }
@@ -81,12 +88,12 @@ public fun interface SseMapper<out T> {
         @JvmStatic
         public fun <T> value(value: T): Result<T> = Result.Value(value)
 
-        /** The shared [Result.Skip] singleton, exposed for Java callers. */
+        /** The shared [Result.Skip] singleton, generically typed for Java callers. */
         @JvmStatic
-        public fun skip(): Result<Nothing> = Result.Skip
+        public fun <T> skip(): Result<T> = Result.Skip
 
-        /** The shared [Result.Done] singleton, exposed for Java callers. */
+        /** The shared [Result.Done] singleton, generically typed for Java callers. */
         @JvmStatic
-        public fun done(): Result<Nothing> = Result.Done
+        public fun <T> done(): Result<T> = Result.Done
     }
 }

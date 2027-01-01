@@ -353,12 +353,6 @@ class CollectionAccessorsTest {
                 val single = MultipartBody.builder().addPart(p1).build()
                 assertUnmodifiableList(single.parts, p1)
             },
-            "org/dexpace/sdk/core/http/sse/ServerSentEvent.component3()" to {
-                val multi = ServerSentEvent(data = listOf("a", "b"))
-                assertUnmodifiableList(multi.component3(), "c")
-                assertUnmodifiableList(ServerSentEvent(data = listOf("a")).component3(), "c")
-                assertUnmodifiableList(ServerSentEvent().component3(), "c")
-            },
             "org/dexpace/sdk/core/http/sse/ServerSentEvent.getData()" to {
                 val src = mutableListOf("a", "b")
                 val multi = ServerSentEvent(data = src)

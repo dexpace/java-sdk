@@ -35,10 +35,9 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
-import org.dexpace.sdk.core.http.sse.SseStream
-import org.dexpace.sdk.core.http.sse.sseStream
+import org.dexpace.sdk.core.http.sse.ServerSentEventReader
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.internal.Futures
-import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.unwrapWireCause
 import org.junit.jupiter.api.AfterEach
@@ -76,7 +75,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
-import org.dexpace.sdk.core.io.Buffer as SdkBuffer
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -1437,7 +1435,7 @@ public abstract class HttpTransportContract {
                 .build(),
         )
         val response = transport.execute(getRequest("/sse-race-$run"))
-        val stream = response.sseStream()
+        val stream = response.events()
         val iter = stream.iterator()
         val readStarted = CountDownLatch(1)
         val readerFailure = AtomicReference<Throwable?>()
@@ -1458,9 +1456,9 @@ public abstract class HttpTransportContract {
             val failure = readerFailure.get()
             if (failure != null) {
                 assertInstanceOf(
-                    IOException::class.java,
+                    CallCancelledException::class.java,
                     failure,
-                    "run $run: close-mid-read must surface only IOException, got $failure",
+                    "run $run: close-mid-read must surface only CallCancelledException, got $failure",
                 )
             }
         } finally {
@@ -1498,9 +1496,9 @@ public abstract class HttpTransportContract {
 
     /**
      * Closing an SSE stream from another thread once a read has stalled after the first event
-     * unblocks the reader promptly with an [IOException] well before the server's next write —
-     * both through a pipeline with a slot and through a direct `execute(request)` on `Call.NONE`
-     * (SD-83, SD-32, SD-105, SSE-31, §10.3).
+     * unblocks the reader promptly with a [CallCancelledException] well before the server's next
+     * write — both through a pipeline with a slot and through a direct `execute(request)` on
+     * `Call.NONE` (SD-83, SD-32, SD-105, SSE-31, §10.3).
      */
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
@@ -1525,10 +1523,7 @@ public abstract class HttpTransportContract {
                 .build(),
         )
         val response = openResponse(getRequest("/sse-stalled-$label"))
-        val rawSource = requireNotNull(response.body) { "$label: expected SSE response body" }.source()
-        val armSecondRead = AtomicBoolean(false)
-        val secondReadEntered = CountDownLatch(1)
-        val stream = SseStream.of(observingBufferedSource(rawSource, armSecondRead, secondReadEntered), response)
+        val stream = response.events()
         val iter = stream.iterator()
         val readerFailure = AtomicReference<Throwable?>()
         val reader =
@@ -1539,10 +1534,9 @@ public abstract class HttpTransportContract {
         try {
             assertTrue(iter.hasNext(), "$label: expected first SSE event")
             assertEquals(listOf("first"), iter.next().data, "$label: first event payload mismatch")
-            armSecondRead.set(true)
             reader.start()
             assertTrue(
-                secondReadEntered.await(10, TimeUnit.SECONDS),
+                awaitReaderBlockedInNext(reader, timeoutSeconds = 10L),
                 "$label: reader thread must enter stalled second read",
             )
             assertTrue(reader.isAlive, "$label: reader must still be blocked on stalled stream before close")
@@ -1556,9 +1550,9 @@ public abstract class HttpTransportContract {
                 "$label: close took $elapsedMs ms to unblock stalled read",
             )
             assertInstanceOf(
-                IOException::class.java,
+                CallCancelledException::class.java,
                 readerFailure.get(),
-                "$label: cancelled stalled read must surface as IOException, got ${readerFailure.get()}",
+                "$label: cancelled stalled read must surface as CallCancelledException, got ${readerFailure.get()}",
             )
         } finally {
             release.countDown()
@@ -1568,22 +1562,25 @@ public abstract class HttpTransportContract {
         }
     }
 
-    private fun observingBufferedSource(
-        rawSource: BufferedSource,
-        armed: AtomicBoolean,
-        entered: CountDownLatch,
-    ): BufferedSource =
-        object : BufferedSource by rawSource {
-            override fun read(
-                sink: SdkBuffer,
-                byteCount: Long,
-            ): Long {
-                if (armed.get()) {
-                    entered.countDown()
-                }
-                return rawSource.read(sink, byteCount)
+    private fun awaitReaderBlockedInNext(
+        reader: Thread,
+        timeoutSeconds: Long,
+    ): Boolean {
+        val readerClass = ServerSentEventReader::class.java.name
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        while (System.nanoTime() < deadlineNanos) {
+            val stack = reader.stackTrace
+            val nextIdx = stack.indexOfFirst { it.className == readerClass && it.methodName == "next" }
+            if (nextIdx > 0) {
+                return true
             }
+            if (!reader.isAlive) {
+                return false
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2))
         }
+        return false
+    }
 
     private fun stalledSseBody(release: CountDownLatch): MockResponseBody =
         object : MockResponseBody {
