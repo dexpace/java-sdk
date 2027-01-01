@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.InternalDexpaceApi
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Holds the [IoProvider] used by the SDK's I/O layer (CD-3, `SEAM-5`, `IO-31`..`IO-33`, `IO-39`).
+ * Holds the [IoProvider] used by the SDK's I/O layer (`SEAM-5`, `IO-31`..`IO-33`, `IO-39`).
  *
  * By default [provider] returns the core's built-in standard-library provider and never fails.
  * Applications that prefer another provider (for example `OkioIoProvider`) install it once at

@@ -89,8 +89,8 @@ must hold so that the plant has something to redden.
   elements (`a,,b`), OWS around `,`, BWS around an auth-param's `=`, quoted-pair escapes, a token68
   opening with `/` or `+`, and one list split across field lines, which consumers must read with
   `Headers.values`, and forbids a stray token after a parameter. Media-type parameters forbid
-  whitespace around `=`; a rendered media type parses back equal. #516 will generate the allowed
-  spellings.
+  whitespace around `=`; a rendered media type parses back equal (`HeaderGrammarTest`, #516,
+  generates the allowed spellings).
 - **Why.** A stray trailing token parsed as a second challenge until #199 (#111); a Bearer
   challenge on a second `WWW-Authenticate` line never evicted the revoked token (#239); `,,`
   dropped `nonce` (#286).

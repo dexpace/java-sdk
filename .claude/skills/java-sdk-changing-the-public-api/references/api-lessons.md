@@ -207,8 +207,9 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 - **Rule.** Expose a `List`, `Set` or `Map` as a `Collections.unmodifiable*` view of a copy or a
   copy per call (`HTTP-5`, `XCUT-15` in `docs/product-spec.md`); Kotlin's read-only type stops no
   Java caller or cast, and `toList()`/`toMap()`/`ArrayList`/`asList()` may return mutable
-  collections. Until #506, downcast and mutate each new accessor in a test, expecting
-  `UnsupportedOperationException` or an unchanged owner.
+  collections. `CollectionAccessorsTest` inspects `sdk-core/api/sdk-core.api` and mutates each
+  published collection accessor (#506), expecting `UnsupportedOperationException` or an unchanged
+  owner; add a matching check when introducing collection accessors in other published modules.
 - **Why.** #201 dropped wrappers: `Headers.values` (#253), `ServerSentEvent.data` (#304) and the
   old pipeline's `steps` (#281) exposed mutable lists.
 - **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<[^=]*> = .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`

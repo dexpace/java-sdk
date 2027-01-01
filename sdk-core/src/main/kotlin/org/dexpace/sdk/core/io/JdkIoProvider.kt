@@ -12,7 +12,7 @@ import java.io.OutputStream
 
 /**
  * Built-in standard-library [IoProvider] returned by [Io.provider] whenever no external provider
- * has been explicitly installed via [Io.installProvider] (CD-3, `SEAM-5`).
+ * has been explicitly installed via [Io.installProvider] (`SEAM-5`).
  */
 internal object JdkIoProvider : IoProvider {
     override fun buffer(): Buffer = SegmentBuffer()

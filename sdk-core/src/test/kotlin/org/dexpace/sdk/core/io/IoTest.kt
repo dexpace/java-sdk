@@ -21,7 +21,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Exercises [Io.provider], [Io.installProvider], and [withIoProvider] (CD-3, `SEAM-5`,
+ * Exercises [Io.provider], [Io.installProvider], and [withIoProvider] (`SEAM-5`,
  * `IO-31`..`IO-33`, `IO-39`, #310).
  */
 class IoTest {

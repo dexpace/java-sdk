@@ -15,7 +15,7 @@ import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Built-in [BufferedSink] backed by a [SegmentBuffer] over an arbitrary [Sink] (CD-3, M46).
+ * Built-in [BufferedSink] backed by a [SegmentBuffer] over an arbitrary [Sink].
  *
  * Passes only complete segments downstream during writes, keeping any part-filled tail segment
  * buffered until more bytes arrive or [flush]/[close] is called.

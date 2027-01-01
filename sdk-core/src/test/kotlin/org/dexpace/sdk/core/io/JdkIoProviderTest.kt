@@ -23,8 +23,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * Built-in provider structural & allocation tests covering tail packing (M28), sustained
- * gigabyte streaming through [JdkIoProvider] with bounded allocations via [ThreadMXBean] (M46),
+ * Built-in provider structural & allocation tests covering tail packing, sustained
+ * gigabyte streaming through [JdkIoProvider] with bounded allocations via [ThreadMXBean],
  * incremental foreign-buffer streaming, hostile foreign-buffer rejection, and close error merging.
  */
 class JdkIoProviderTest {
@@ -60,7 +60,7 @@ class JdkIoProviderTest {
 
         assertEquals(totalBytes, transferred)
         // Without a kept spare segment a 1 GiB read allocates >= 1 GiB. With recycling it allocates
-        // only tens of KiB (M46: 14 KB). Bound at 4 MiB for wide headroom against JIT/GC noise.
+        // only tens of KiB. Bound at 4 MiB for wide headroom against JIT/GC noise.
         val limitBytes = 4L * 1024 * 1024
         assertTrue(
             allocated < limitBytes,
@@ -110,7 +110,7 @@ class JdkIoProviderTest {
 
         // 10 KiB writes cross the 8 KiB segment boundary with a 2 KiB tail every iteration:
         // a sink that passes on part-filled segments drops the second segment on every write
-        // and allocates 8 KiB / 10 KiB = 0.8 bytes per byte (~800 MB for 1 GB; M46).
+        // and allocates 8 KiB / 10 KiB = 0.8 bytes per byte (~800 MB for 1 GB).
         val chunk = ByteArray(10 * 1024) { (it and 0xFF).toByte() }
         val iterations = 100_000 // ~1.024 GB
 

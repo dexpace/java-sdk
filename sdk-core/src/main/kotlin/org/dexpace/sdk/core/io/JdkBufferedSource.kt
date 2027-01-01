@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Built-in [BufferedSource] backed by a [SegmentBuffer] over an arbitrary [Source] (CD-3).
+ * Built-in [BufferedSource] backed by a [SegmentBuffer] over an arbitrary [Source].
  *
  * [close] flips the atomic closed flag (and [rootClosed] on the root instance so outstanding
  * [peek] views observe closure across threads) and leaves [buf]'s segments untouched because

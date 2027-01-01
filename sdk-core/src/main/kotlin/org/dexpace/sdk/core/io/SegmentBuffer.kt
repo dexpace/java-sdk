@@ -31,8 +31,7 @@ internal class Segment(
 }
 
 /**
- * Built-in in-memory [Buffer] backed by a deque of 8 KiB [Segment] arrays (CD-3, Appendix A, M28,
- * M46).
+ * Built-in in-memory [Buffer] backed by a deque of 8 KiB [Segment] arrays.
  *
  * Whole segments transfer ownership without copying when moved between two [SegmentBuffer]
  * instances, while small writes pack into the tail segment so a stream of tiny moves never
@@ -84,7 +83,7 @@ internal class SegmentBuffer : Buffer {
 
     /**
      * Bytes belonging to full segments (and any non-tail segments) ready for a sink to pass
-     * downstream without splitting or prematurely flushing a part-filled tail segment (M46).
+     * downstream without splitting or prematurely flushing a part-filled tail segment.
      */
     @JvmSynthetic
     internal fun completeSegmentByteCount(): Long {

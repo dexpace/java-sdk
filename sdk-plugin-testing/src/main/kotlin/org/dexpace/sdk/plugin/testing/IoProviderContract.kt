@@ -30,7 +30,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Conformance contract for [IoProvider] implementations (CD-3, `IO-1`..`IO-42`).
+ * Conformance contract for [IoProvider] implementations (`IO-1`..`IO-42`).
  *
  * Subclasses supply the provider under test via [provider]. Every case exercises the public
  * [IoProvider], [Buffer], [BufferedSource], and [BufferedSink] contracts without naming any

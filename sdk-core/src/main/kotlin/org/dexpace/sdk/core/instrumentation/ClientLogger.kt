@@ -177,8 +177,8 @@ private var slf4j2Verified: Boolean = false
 /**
  * Verifies once that `org.slf4j.Logger` exposes the SLF4J 2.0 fluent logging API
  * (`isEnabledForLevel`), failing eagerly with an actionable [IllegalStateException] instead of
- * throwing `NoSuchMethodError` on the first log statement when an application pins SLF4J 1.7
- * (CD-2, M49). Uses a direct bytecode call rather than string reflection so R8/ProGuard full-mode
+ * throwing `NoSuchMethodError` on the first log statement when an application pins SLF4J 1.7.
+ * Uses a direct bytecode call rather than string reflection so R8/ProGuard full-mode
  * shrinking can rename SLF4J types and methods without breaking the check.
  */
 private fun ensureSlf4j2Api(logger: Logger) {

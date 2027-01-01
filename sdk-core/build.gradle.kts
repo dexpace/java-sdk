@@ -28,7 +28,7 @@ val legacyFixtures by sourceSets.creating {
     runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
 }
 
-// Isolated configuration resolving slf4j-api 1.7.36 for the slf4j17Test compatibility guard (CD-2, M49).
+// Isolated configuration resolving slf4j-api 1.7.36 for the slf4j17Test compatibility guard.
 val slf4j17Runtime: Configuration by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -142,7 +142,7 @@ val interleavingTest =
 
 val slf4j17Test =
     tasks.register<Test>("slf4j17Test") {
-        description = "Verifies ClientLogger rejects SLF4J 1.7 with an actionable IllegalStateException (CD-2, M49)."
+        description = "Verifies ClientLogger rejects SLF4J 1.7 with an actionable IllegalStateException."
         group = "verification"
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath =
