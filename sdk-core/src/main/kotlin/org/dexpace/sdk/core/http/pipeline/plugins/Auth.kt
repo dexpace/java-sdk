@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.auth.Authenticator
-import org.dexpace.sdk.core.auth.CredentialOutcome
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.challenges
 import org.dexpace.sdk.core.client.BlockingRegions
@@ -452,8 +452,8 @@ internal class AuthStage(
     ) {
         for (i in selected.indices) {
             val item = selected[i]
-            val outcome = item.authenticator as? CredentialOutcome ?: continue
-            outcome.onOutcome(item.written, response, isReplay)
+            val digest = item.authenticator as? HttpDigestAuthenticator ?: continue
+            digest.onOutcome(item.written, response, isReplay)
         }
     }
 

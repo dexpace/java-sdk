@@ -13,6 +13,7 @@ import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
+import okio.Buffer
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.DeadlineExceededException
@@ -28,6 +29,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Method
@@ -85,6 +87,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.stream.Collectors
+import java.util.zip.GZIPOutputStream
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -2486,6 +2489,83 @@ public abstract class HttpTransportContract {
                 )
             }
         }
+    }
+
+    /**
+     * Without [Decompression], an SDK-managed transport must not ask for a content coding other
+     * than `identity` and must deliver raw gzip bytes with `Content-Encoding: gzip` intact
+     * (TRANSPORT-39). With [Decompression.INSTANCE] installed, the same transport negotiates and
+     * inflates gzip cleanly, strips `Content-Encoding`/`Content-Length`, and hands back the
+     * original request without the injected `Accept-Encoding` header (PLUG-19).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun gzipResponsesStayRawWithoutDecompressionAndInflateWithPlugin() {
+        val plaintext = "gzip parity payload across transports ".repeat(32)
+        val compressed = gzipBytes(plaintext.toByteArray(Charsets.UTF_8))
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse.Builder()
+                        .code(200)
+                        .addHeader("Content-Type", "text/plain; charset=utf-8")
+                        .addHeader("Content-Encoding", "gzip")
+                        .body(Buffer().write(compressed))
+                        .build()
+            }
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                val rawPipeline = HttpPipeline.builder(view).build()
+                val rawReq = Request.builder().method(Method.GET).url(server.url("/gzip-raw").toUrl()).build()
+                rawPipeline.sendThrough(view, rawReq).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertEquals(
+                        "gzip",
+                        response.headers.get("Content-Encoding"),
+                        "Content-Encoding: gzip must remain untouched without Decompression",
+                    )
+                    assertArrayEquals(
+                        compressed,
+                        response.body.bytes(),
+                        "response body must stay raw gzip bytes without Decompression",
+                    )
+                }
+                val recordedRaw = server.takeRequest(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                assertNotNull(recordedRaw, "raw gzip request must reach server")
+                val rawAccept = recordedRaw!!.headers["Accept-Encoding"]
+                assertTrue(
+                    rawAccept == null || rawAccept.equals("identity", ignoreCase = true),
+                    "managed transport must not ask for gzip/deflate without Decompression, got '$rawAccept'",
+                )
+
+                val decompressPipeline = HttpPipeline.builder(view).install(Decompression.INSTANCE).build()
+                val decReq = Request.builder().method(Method.GET).url(server.url("/gzip-inflated").toUrl()).build()
+                decompressPipeline.sendThrough(view, decReq).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertNull(response.headers.get("Content-Encoding"), "Decompression must strip Content-Encoding")
+                    assertNull(response.headers.get("Content-Length"), "Decompression must strip Content-Length")
+                    assertNull(
+                        response.request.headers.get("Accept-Encoding"),
+                        "Decompression must restore original request without injected Accept-Encoding",
+                    )
+                    assertEquals(plaintext, response.body.string(), "Decompression must inflate gzip payload")
+                }
+                val recordedDec = server.takeRequest(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                assertNotNull(recordedDec, "decompressed gzip request must reach server")
+                val decAccept = recordedDec!!.headers["Accept-Encoding"]
+                assertNotNull(decAccept, "Decompression must send Accept-Encoding")
+                assertTrue(
+                    decAccept!!.contains("gzip", ignoreCase = true),
+                    "Decompression must advertise gzip in Accept-Encoding, got '$decAccept'",
+                )
+            }
+        }
+    }
+
+    private fun gzipBytes(raw: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { it.write(raw) }
+        return out.toByteArray()
     }
 
     private fun verifyRawHeadersAndFoldedLocation(

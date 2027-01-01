@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
 import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -167,6 +168,41 @@ class AuthBearerPluginContractTest : BuiltInPluginContractBase() {
     override fun plugin(): HttpPlugin = instance
 
     override fun secretValues(): Set<String> = setOf(bearerSecret)
+}
+
+/** Contract suite for built-in [Auth] with [HttpDigestAuthenticator] (§10.2). */
+class AuthDigestPluginContractTest : BuiltInPluginContractBase() {
+    private val user = "contract-user"
+    private val password = "digest-secret-password"
+    private val instance =
+        Auth.builder()
+            .addAuthenticator(HttpDigestAuthenticator("digestAuth", user, password))
+            .defaultSecurity(SecurityRequirement.of("digestAuth"))
+            .build()
+
+    override fun plugin(): HttpPlugin = instance
+
+    override fun secretValues(): Set<String> = setOf(password)
+
+    override fun configureHarness(harness: PluginHarness) {
+        harness.transport.respond { req, _ ->
+            val auth = req.headers.get(HttpHeaderName.AUTHORIZATION)
+            if (auth == null || !auth.startsWith("Digest ")) {
+                Response.builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.UNAUTHORIZED)
+                    .addHeader(
+                        HttpHeaderName.WWW_AUTHENTICATE.rawName,
+                        "Digest realm=\"contract\", nonce=\"contract-nonce-1\", qop=\"auth\", algorithm=SHA-256",
+                    )
+                    .body(CloseCountingResponseBody.ofText("challenge"))
+                    .build()
+            } else {
+                ContractDefaults.okResponse(req, "digest-ok")
+            }
+        }
+    }
 }
 
 /** Contract suite for built-in [Logging] at [HttpLogLevel.NONE] (§10.2). */

@@ -78,7 +78,7 @@ public object ShrinkSurvivalApp {
 
     @JvmStatic
     public fun main(args: Array<String>) {
-        // Explicit install: the fat jar does not merge META-INF/services files.
+        // Explicit install: exercise the opt-in OkioIoProvider under shrinking in place of the built-in provider.
         Io.installProvider(OkioIoProvider)
 
         exerciseTransportRoundTrips()

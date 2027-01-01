@@ -64,7 +64,7 @@ public class HttpDigestAuthenticator private constructor(
     private val username: String,
     private val password: String,
     private val logger: ClientLogger,
-) : Authenticator, CredentialOutcome {
+) : Authenticator {
     private val sessions: DigestSessions = DigestSessions()
 
     /**
@@ -154,7 +154,7 @@ public class HttpDigestAuthenticator private constructor(
     }
 
     @JvmSynthetic
-    override fun onOutcome(
+    internal fun onOutcome(
         sent: Request,
         response: Response,
         isReplay: Boolean,

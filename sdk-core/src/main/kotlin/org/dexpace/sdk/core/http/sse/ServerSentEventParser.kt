@@ -23,9 +23,8 @@ import java.util.ArrayDeque
  * UTF-8 at line end so multi-byte sequences split across chunk boundaries decode whole; lines that
  * start and end inside a single chunk are decoded directly from the chunk without copying.
  *
- * **Out of scope / limits.** The broader body and I/O model redesign (#474) is outside this
- * change; this push parser is the one hedge (SD-83). No line or event size cap is imposed
- * (SSE-19): a server that never terminates a line grows the line buffer without bound.
+ * **Limits.** No line or event size cap is imposed (SSE-19): a server that never terminates a line
+ * grows the line buffer without bound.
  *
  * **Threading**: not thread-safe. Drive from a single thread.
  */

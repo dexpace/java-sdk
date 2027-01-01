@@ -689,8 +689,8 @@ class JdkHttpTransportTest {
     fun `nonReplayableStreamingBodyIsNotBufferedUpFront`() {
         // The core regression for #113: a non-replayable streaming body (> 64 KiB or of unknown
         // length, so it takes the piped path) must stream straight from its source. The old
-        // behaviour forced the body replayable via toReplayable() inside adaptBody — draining the
-        // ENTIRE body into an in-memory Buffer before a single byte was published. The decisive,
+        // behaviour materialized the body into an in-memory Buffer inside adaptBody — draining the
+        // ENTIRE body before a single byte was published. The decisive,
         // non-flaky signal: after adaptBody() returns, the body's writeTo must NOT have been invoked
         // at all (the first writeTo only happens later, on the per-subscription writer thread).
         // Under the old buffering path, writeTo had already run to completion by then.
@@ -1755,11 +1755,8 @@ class JdkHttpTransportTest {
             }
         val replayable = randomBytes(256 * 1024, seed = 407L)
         val smallOneShot = randomBytes(10 * 1024, seed = 4070L)
-        // Hiding mark/reset makes RequestBody.create build a one-shot body.
-        val oneShotStream =
-            object : java.io.FilterInputStream(java.io.ByteArrayInputStream(smallOneShot)) {
-                override fun markSupported(): Boolean = false
-            }
+        // Stream bodies created from an InputStream are always single-use (BODY-8).
+        val oneShotStream = java.io.ByteArrayInputStream(smallOneShot)
         val octets = CommonMediaTypes.APPLICATION_OCTET_STREAM
         val resendable =
             listOf(

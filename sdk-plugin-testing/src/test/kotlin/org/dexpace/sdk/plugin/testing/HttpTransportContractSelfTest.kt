@@ -94,6 +94,7 @@ class HttpTransportContractSelfTest {
                 "responseBodyStreamsLazilyAndCloseReleasesConnection",
                 "serviceUnavailableWithZeroRetryAfterIsNotNativelyResent",
                 "rawSocketUtf8AndFoldedHeadersAgreeAcrossTransports",
+                "gzipResponsesStayRawWithoutDecompressionAndInflateWithPlugin",
             )
         val messages = failuresOf(KnownBadAsyncTransportContract::class.java, cases)
         assertEquals(cases.toSet(), messages.keys, "Each case must fail")
@@ -145,6 +146,8 @@ class HttpTransportContractSelfTest {
                     "serviceUnavailableWithZeroRetryAfterIsNotNativelyResent",
                 CorruptedHeadersFaultContract::class.java to
                     "rawSocketUtf8AndFoldedHeadersAgreeAcrossTransports",
+                SilentGzipInflationFaultContract::class.java to
+                    "gzipResponsesStayRawWithoutDecompressionAndInflateWithPlugin",
             )
         for ((contractClass, caseName) in checks) {
             val failures = failuresOf(contractClass, listOf(caseName))
@@ -570,4 +573,20 @@ internal class CorruptedHeadersFaultContract : FaultyTransportContractBase() {
                     .build()
             }
         }
+}
+
+/** Violates TRANSPORT-39 by letting OkHttp negotiate gzip and silently inflate responses without Decompression. */
+@Tag("known-bad")
+internal class SilentGzipInflationFaultContract : FaultyTransportContractBase() {
+    override fun managedTransport(readTimeout: Duration?): HttpTransport {
+        val client = OkHttpClient()
+        val delegate = OkHttpTransport.create(client)
+        return object : HttpTransport by delegate {
+            override fun close() {
+                delegate.close()
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            }
+        }
+    }
 }

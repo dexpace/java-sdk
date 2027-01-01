@@ -115,12 +115,11 @@ public final class org/dexpace/sdk/core/auth/HttpBearerAuthenticator : org/dexpa
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class org/dexpace/sdk/core/auth/HttpDigestAuthenticator : org/dexpace/sdk/core/auth/Authenticator, org/dexpace/sdk/core/auth/CredentialOutcome {
+public final class org/dexpace/sdk/core/auth/HttpDigestAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
 	public fun getScheme ()Ljava/lang/String;
 	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
-	public synthetic fun onOutcome (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Z)V
 	public fun toString ()Ljava/lang/String;
 }
 
