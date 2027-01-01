@@ -319,6 +319,7 @@ class DecompressionTest {
         val readerDone = CountDownLatch(1)
         val stalledClosed = AtomicInteger(0)
         val aborted = AtomicBoolean(false)
+        val attempt2Aborted = AtomicBoolean(false)
 
         val transport =
             FakeHttpTransport().respond { req, call ->
@@ -337,6 +338,7 @@ class DecompressionTest {
                         .body(ResponseBody.create(Io.provider.bufferedSource(src), null, -1L))
                         .build()
                 } else {
+                    call.onAbort { attempt2Aborted.set(true) }
                     val okGz = gzipBytes("attempt-2-ok".toByteArray())
                     Response.builder()
                         .request(req)
@@ -376,6 +378,7 @@ class DecompressionTest {
         assertTrue(readerDone.await(5, TimeUnit.SECONDS), "blocked reader must wake on cross-thread close")
         readerThread?.join(5_000)
         assertTrue(aborted.get(), "cross-thread close must fire attempt abort hook")
+        assertFalse(attempt2Aborted.get(), "attempt 2 onAbort must not fire from attempt 1 close marker")
         assertFalse(readerError.get() is NullPointerException, "reader must not hit NPE: ${readerError.get()}")
         assertEquals(1, stalledClosed.get(), "stalled raw body must be closed once after reader unlocks")
         assertEquals(2, attempts.get())
@@ -507,6 +510,7 @@ class DecompressionTest {
         val attempts = AtomicInteger(0)
         val readerBlocked = CountDownLatch(1)
         val readerDone = CountDownLatch(1)
+        val attempt2Aborted = AtomicBoolean(false)
         val transport =
             FakeHttpTransport().respond { req, call ->
                 if (attempts.incrementAndGet() == 1) {
@@ -521,6 +525,7 @@ class DecompressionTest {
                         .body(ResponseBody.create(Io.provider.bufferedSource(src), null, -1L))
                         .build()
                 } else {
+                    call.onAbort { attempt2Aborted.set(true) }
                     val okGz = gzipBytes("interceptor-200".toByteArray())
                     Response.builder()
                         .request(req)
@@ -554,8 +559,118 @@ class DecompressionTest {
         }
         assertTrue(readerDone.await(5, TimeUnit.SECONDS))
         bgReader?.join(5_000)
+        assertFalse(attempt2Aborted.get(), "attempt 2 onAbort must not fire from cleared attempt 1 marker")
         assertEquals(2, attempts.get())
     }
+
+    @Test
+    fun `second read after corrupt gzip throws IOException and cleanup promotes VirtualMachineError`() {
+        val corrupt = "not-valid-gzip".toByteArray(StandardCharsets.UTF_8)
+        sendWithEncoding("gzip", corrupt).use { resp ->
+            val src = resp.body.source()
+            val buf = Io.provider.buffer()
+            try {
+                kotlin.test.assertFailsWith<IOException> { src.read(buf, 1_024) }
+                val second = kotlin.test.assertFailsWith<IOException> { src.read(buf, 1_024) }
+                assertTrue(second.cause is IOException, "second read must wrap init IOException, got ${second.cause}")
+            } finally {
+                buf.close()
+            }
+        }
+
+        // Cleanup VirtualMachineError during initialization failure must be promoted over the primary IOException.
+        val primary = IOException("bad header")
+        val oom = OutOfMemoryError("cleanup oom")
+        val failingStream =
+            object : java.io.InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    throw oom
+                }
+            }
+        val merged = closeDecompressionResources(failingStream, ArrayList(), primary)
+        assertEquals(oom, merged, "VirtualMachineError during cleanup must be promoted over primary IOException")
+        assertTrue(oom.suppressed.contains(primary), "primary IOException must be preserved as suppressed")
+    }
+
+    @Test
+    fun `StreamedResponseBody releases delegate only after unlocking the read lock`() {
+        val readerInside = CountDownLatch(1)
+        val allowReadReturn = CountDownLatch(1)
+        val closeCount = AtomicInteger(0)
+        val holdCountDuringClose = AtomicInteger(-1)
+        val streamedRef = AtomicReference<org.dexpace.sdk.core.http.response.StreamedResponseBody>()
+        val lockField =
+            org.dexpace.sdk.core.http.response.StreamedResponseBody::class.java
+                .getDeclaredField("lock")
+                .apply { isAccessible = true }
+        val delegate =
+            latchedSingleByteBody(readerInside, allowReadReturn) {
+                closeCount.incrementAndGet()
+                val lock = lockField.get(streamedRef.get()) as java.util.concurrent.locks.ReentrantLock
+                holdCountDuringClose.set(lock.holdCount)
+            }
+        val streamed =
+            org.dexpace.sdk.core.http.response.StreamedResponseBody(
+                delegate = delegate,
+                abort = { allowReadReturn.countDown() },
+            ) { it }
+        streamedRef.set(streamed)
+
+        val readerDone = CountDownLatch(1)
+        val reader =
+            Thread {
+                val buf = Io.provider.buffer()
+                try {
+                    streamed.source().read(buf, 1L)
+                } finally {
+                    buf.close()
+                    readerDone.countDown()
+                }
+            }
+        reader.start()
+        assertTrue(readerInside.await(5, TimeUnit.SECONDS))
+        // Close fires while reader holds lock -> fails tryLock(), calls abort() waking reader ->
+        // reader MUST unlock read lock first, then call release() (holdCount == 1, NOT 2).
+        streamed.close()
+        assertTrue(readerDone.await(5, TimeUnit.SECONDS))
+        reader.join(5_000)
+        assertEquals(1, closeCount.get(), "delegate must be closed once after reader exits")
+        assertEquals(1, holdCountDuringClose.get(), "release() must run after read's lock.unlock(), not while held")
+    }
+
+    private fun latchedSingleByteBody(
+        readerInside: CountDownLatch,
+        allowReadReturn: CountDownLatch,
+        onClose: () -> Unit,
+    ): ResponseBody =
+        object : ResponseBody() {
+            private val src =
+                Io.provider.bufferedSource(
+                    object : Source {
+                        override fun read(
+                            sink: Buffer,
+                            byteCount: Long,
+                        ): Long {
+                            readerInside.countDown()
+                            assertTrue(allowReadReturn.await(5, TimeUnit.SECONDS))
+                            sink.write("x".toByteArray())
+                            return 1L
+                        }
+
+                        override fun close() = Unit
+                    },
+                )
+
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = 1L
+
+            override fun source(): org.dexpace.sdk.core.io.BufferedSource = src
+
+            override fun close() = onClose()
+        }
 
     private fun stalledGzipSource(
         prefix: ByteArray,

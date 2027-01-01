@@ -182,7 +182,7 @@ private fun appendServerAddressAttributes(
 @OptIn(InternalDexpaceApi::class)
 private fun isSafeServerHost(host: String): Boolean =
     if (host[0] == '[') {
-        host.length > 2 && host.endsWith(']') && !UrlSyntax.hasInvalidAuthorityColon(host, 0, host.length)
+        host.endsWith(']') && !UrlSyntax.hasInvalidAuthorityColon(host, 0, host.length)
     } else {
         '@' !in host && ':' !in host && '[' !in host && ']' !in host
     }

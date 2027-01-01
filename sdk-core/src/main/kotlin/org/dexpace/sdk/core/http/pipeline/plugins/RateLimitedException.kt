@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.client.NetworkException
 /**
  * SPI-level exception thrown by [RateLimit] when a call is refused before reaching the transport
  * because waiting for the next permit would exceed [RateLimit.Builder.maxWait] or an active
- * deadline (`PLUG-20`).
+ * deadline (`PLUG-18`).
  *
  * Callers outside the SPI boundary receive this exception as the `cause` of
  * [org.dexpace.sdk.core.errors.TransportException]. Always carries `mayHaveReachedServer = false`

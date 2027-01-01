@@ -11,10 +11,12 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.TestExecutors
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.NoopTracer
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingTracer
 import java.net.URL
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -52,22 +54,27 @@ class TracingServerAddressTest {
     }
 
     @Test
-    fun `empty IPv6 bracket host omits server address and server port`() {
+    fun `bracket-led host with trailing port omits server address and empty IPv6 brackets redact as malformed`() {
+        val emptyIpv6 = URL("http", "[]", 80, "/x")
+        assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(emptyIpv6))
+
+        // URL("http", "[::1]:80", -1, "/x") passes UrlRedactor.redact with host="[::1]:80" and
+        // reaches isSafeServerHost, pinning the host.endsWith(']') check.
+        val bracketHostWithPort = URL("http", "[::1]:80", -1, "/x")
+        assertFalse(UrlRedactor.redact(bracketHostWithPort) == UrlRedactor.MALFORMED)
         val tracer = RecordingTracer()
         val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
-        val emptyIpv6 = URL("http", "[]", 80, "/x")
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .install(Tracing.create(tracer))
                 .build()
 
-        val req = Request.builder().get().rewrittenUrl(emptyIpv6).build()
-        pipeline.send(req).close()
+        pipeline.send(Request.builder().get().rewrittenUrl(bracketHostWithPort).build()).close()
 
         val attemptSpan = tracer.spans.last()
-        assertNull(attemptSpan.attributes["server.address"], "empty IPv6 brackets must omit server.address")
-        assertNull(attemptSpan.attributes["server.port"], "empty IPv6 brackets must omit server.port")
+        assertNull(attemptSpan.attributes["server.address"], "bracket-led host with trailing port must be omitted")
+        assertNull(attemptSpan.attributes["server.port"], "bracket-led host with trailing port must omit port")
     }
 
     @Test

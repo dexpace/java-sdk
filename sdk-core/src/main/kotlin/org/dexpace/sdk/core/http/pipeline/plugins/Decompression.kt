@@ -248,7 +248,7 @@ internal object DecompressionStage : SlotStage {
 /**
  * Lazily opens up to two decoder layers ([SupportedCoding.GZIP] / [SupportedCoding.DEFLATE]) on the
  * first read, returning EOF directly on a 0-byte body and ensuring every allocated [Inflater] is
- * ended on close or initialization failure (`IO-36`).
+ * ended on close or initialization failure (`PLUG-19`).
  */
 private class DecompressingSource(
     private val wireSource: BufferedSource,
@@ -256,6 +256,7 @@ private class DecompressingSource(
 ) : Source {
     private var initialized: Boolean = false
     private var emptyBody: Boolean = false
+    private var initFailure: Throwable? = null
     private var outerStream: InputStream? = null
     private val inflaters: ArrayList<Inflater> = ArrayList(layers.size)
     private var scratch: ByteArray? = null
@@ -272,6 +273,7 @@ private class DecompressingSource(
         if (!initialized) {
             initialize()
         }
+        initFailure?.let { throw IOException("Decompression stream failed to initialize", it) }
         if (emptyBody) {
             return -1L
         }
@@ -293,16 +295,17 @@ private class DecompressingSource(
     private fun initialize() {
         initialized = true
         val base = NonZeroAvailableSourceInputStream(wireSource)
-        val firstByte = base.read()
-        if (firstByte < 0) {
-            base.close()
-            emptyBody = true
-            return
-        }
-        val pb = PushbackInputStream(base, 2)
-        pb.unread(firstByte)
-        var current: InputStream = NonZeroAvailableStream(pb)
+        var current: InputStream = base
         try {
+            val firstByte = base.read()
+            if (firstByte < 0) {
+                base.close()
+                emptyBody = true
+                return
+            }
+            val pb = PushbackInputStream(base, 2)
+            pb.unread(firstByte)
+            current = NonZeroAvailableStream(pb)
             for (i in layers.indices) {
                 current = wrapLayer(current, layers[i])
                 if (i + 1 < layers.size) {
@@ -311,8 +314,9 @@ private class DecompressingSource(
             }
             outerStream = current
         } catch (t: Throwable) {
-            endAllInflaters(current, t)
-            throw t
+            val combined = checkNotNull(closeDecompressionResources(current, inflaters, t))
+            initFailure = combined
+            throw combined
         }
     }
 
@@ -355,52 +359,52 @@ private class DecompressingSource(
     override fun close() {
         val stream = outerStream
         outerStream = null
-        endAllInflaters(stream, primary = null)
+        closeDecompressionResources(stream, inflaters, primary = null)?.let { throw it }
     }
-
-    private fun endAllInflaters(
-        stream: InputStream?,
-        primary: Throwable?,
-    ) {
-        var failure = primary
-        if (stream != null) {
-            try {
-                stream.close()
-            } catch (t: Throwable) {
-                failure = mergeError(failure, t)
-            }
-        }
-        for (i in inflaters.lastIndex downTo 0) {
-            try {
-                inflaters[i].end()
-            } catch (t: Throwable) {
-                failure = mergeError(failure, t)
-            }
-        }
-        inflaters.clear()
-        if (failure != null && primary == null) {
-            throw failure
-        }
-    }
-
-    private fun mergeError(
-        primary: Throwable?,
-        secondary: Throwable,
-    ): Throwable =
-        when {
-            primary == null -> secondary
-            primary !is VirtualMachineError && secondary is VirtualMachineError -> {
-                secondary.addSuppressed(primary)
-                secondary
-            }
-            else -> {
-                if (secondary !== primary) {
-                    primary.addSuppressed(secondary)
-                }
-                primary
-            }
-        }
 }
+
+@JvmSynthetic
+internal fun closeDecompressionResources(
+    stream: InputStream?,
+    inflaters: MutableList<Inflater>,
+    primary: Throwable?,
+): Throwable? {
+    var failure = primary
+    if (stream != null) {
+        try {
+            stream.close()
+        } catch (t: Throwable) {
+            failure = mergeDecompressionError(failure, t)
+        }
+    }
+    for (i in inflaters.lastIndex downTo 0) {
+        try {
+            inflaters[i].end()
+        } catch (t: Throwable) {
+            failure = mergeDecompressionError(failure, t)
+        }
+    }
+    inflaters.clear()
+    return failure
+}
+
+private fun mergeDecompressionError(
+    primary: Throwable?,
+    secondary: Throwable,
+): Throwable =
+    when {
+        primary == null -> secondary
+        primary !is VirtualMachineError && secondary is VirtualMachineError -> {
+            secondary.addSuppressed(primary)
+            secondary
+        }
+        else -> {
+            if (secondary !== primary) {
+                primary.addSuppressed(secondary)
+            }
+            primary
+        }
+    }
 
 private fun isValidZlibHeader(
     cmf: Int,

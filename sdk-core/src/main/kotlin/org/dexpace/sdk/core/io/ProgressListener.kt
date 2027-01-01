@@ -19,7 +19,7 @@ import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Callback notified as bytes are written for an upload or read from a download (`#217`).
+ * Callback notified as bytes are written for an upload or read from a download (`BODY-42`).
  *
  * Runs synchronously on the thread doing the I/O; any exception thrown by [onProgress] fails the
  * transfer immediately.
@@ -39,7 +39,7 @@ public fun interface ProgressListener {
 
 /**
  * Returns a [RequestBody] wrapping this body that reports cumulative bytes written to [listener]
- * on each transfer (`#217`).
+ * on each transfer (`BODY-42`).
  *
  * Each [RequestBody.writeTo] keeps its own independent counter starting from `0`, so retries report
  * fresh progress even while an abandoned attempt is still writing. Multipart bodies are counted as
@@ -51,7 +51,7 @@ public fun RequestBody.withProgress(listener: ProgressListener): RequestBody = C
 /**
  * Returns a [Response] wrapping this response's body that reports cumulative bytes read to
  * [listener] as the caller reads the body, transferring any active abort handle to the returned
- * response (`#217`).
+ * response (`BODY-42`).
  */
 public fun Response.withProgress(listener: ProgressListener): Response {
     val delegate = body

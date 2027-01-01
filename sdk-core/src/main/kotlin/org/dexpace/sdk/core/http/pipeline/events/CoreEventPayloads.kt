@@ -598,7 +598,7 @@ public class CallCancelled private constructor(
 }
 
 /**
- * Payload for [CoreEvents.RATE_LIMIT_WAIT] (SD-70, EVT-4, PLUG-20).
+ * Payload for [CoreEvents.RATE_LIMIT_WAIT] (SD-70, EVT-4, PLUG-18).
  *
  * @property callId Unique identifier of the call.
  * @property wait Duration the call waits for its permit, or the wait that would have been required

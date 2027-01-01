@@ -552,10 +552,52 @@ class RateLimitTest {
     }
 
     @Test
+    fun `Retry keeps 503 response unclosed when RateLimit wouldRefuse due to call deadline`() {
+        val clock = ManualClock()
+        val body503 = CloseCountingResponseBody.ofText("deadline-503")
+        val attempts = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                attempts.incrementAndGet()
+                Response.builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.SERVICE_UNAVAILABLE)
+                    .body(body503)
+                    .build()
+            }
+        val rateLimit =
+            RateLimit.builder()
+                .permits(1, Duration.ofMillis(500))
+                .burst(1)
+                .maxWait(Duration.ofSeconds(60))
+                .build()
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ofMillis(200)).build()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .install(retry)
+                .install(rateLimit)
+                .clock(clock)
+                .build()
+
+        // Permit interval 500ms, retry delay 200ms -> at t=200ms wait is 300ms (total 500ms >= 450ms timeout).
+        // maxWait=60s allows it, so ONLY the call-deadline check in wouldRefuse keeps the 503 unclosed!
+        val opts = RequestOptions.builder().timeout(Duration.ofMillis(450)).build()
+        pipeline.send(sampleReq, opts).use { resp ->
+            assertEquals(Status.SERVICE_UNAVAILABLE, resp.status)
+            assertEquals(0, body503.closeCount, "returned 503 body must still be open for caller")
+            assertEquals("deadline-503", resp.body.string())
+        }
+        assertEquals(1, attempts.get())
+    }
+
+    @Test
     fun `Retry adds suppressed IOException naming discarded status when permit is taken during backoff`() {
         val clock = ManualClock()
         val scheduler = ManualScheduler(clock)
         val pool = Executors.newFixedThreadPool(2)
+        val finishedEvents = CopyOnWriteArrayList<CallFinished>()
         try {
             val rateLimit =
                 RateLimit.builder()
@@ -583,6 +625,7 @@ class RateLimitTest {
                     .remove(Retry.ID)
                     .install(retry)
                     .install(rateLimit)
+                    .addEventSink(recordingFinishedSink(finishedEvents))
                     .clock(clock)
                     .executor(pool)
                     .scheduler(scheduler)
@@ -602,12 +645,15 @@ class RateLimitTest {
             scheduler.runAll()
             val execEx = assertFailsWith<ExecutionException> { call1.get(5, TimeUnit.SECONDS) }
             val transportEx = assertIs<TransportException>(execEx.cause)
+            assertTrue(transportEx.mayHaveReachedServer, "attempt 1 already reached the server before refusal")
             val refused = assertIs<RateLimitedException>(transportEx.cause)
             assertTrue(
                 refused.suppressed.any { it is IOException && it.message.orEmpty().contains("503") },
                 "refusal must carry suppressed IOException naming discarded status 503, got: " +
                     refused.suppressed.map { "${it.javaClass.simpleName}: ${it.message}" },
             )
+            val call1Finished = finishedEvents.first { it.errorType != null }
+            assertEquals(RateLimitedException::class.java.name, call1Finished.errorType)
         } finally {
             pool.shutdownNow()
         }

@@ -28,7 +28,7 @@ import java.time.Duration
 
 /**
  * Built-in client-side rate-limiting plugin occupying the pipeline's `RateLimit` slot between
- * [Retry] and `ATTEMPT` handlers (`PIPE-46`, `PLUG-20`).
+ * [Retry] and `ATTEMPT` handlers (`PIPE-46`, `PLUG-18`).
  *
  * Every initial attempt, retry attempt, and redirect hop draws one permit; authentication replays
  * run below this slot and do not draw an additional permit. Side requests run on the side pipeline,
