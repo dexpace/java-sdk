@@ -268,17 +268,24 @@ class RateLimitTest {
                 .build()
         pipeline.send(sampleReq).close() // takes t=0 permit
 
-        // Blocking call 2 reserves due=10s and sleeps; interrupt it -> gives back due=10s!
+        // Blocking call 2 reserves due=10s and sleeps; interrupt it -> gives back due=10s and keeps interrupt flag!
         val call2Error = AtomicReference<Throwable>()
+        val interruptPreserved = java.util.concurrent.atomic.AtomicBoolean(false)
         val waiter =
             Thread {
-                runCatching { pipeline.send(sampleReq).close() }.onFailure { call2Error.set(it) }
+                try {
+                    pipeline.send(sampleReq).close()
+                } catch (t: Throwable) {
+                    call2Error.set(t)
+                    interruptPreserved.set(Thread.currentThread().isInterrupted)
+                }
             }
         waiter.start()
         assertTrue(waitingLatch.await(5, TimeUnit.SECONDS))
         waiter.interrupt()
         waiter.join(5_000)
         assertIs<org.dexpace.sdk.core.errors.CallCancelledException>(call2Error.get())
+        assertTrue(interruptPreserved.get(), "interrupting a blocking permit wait must preserve the interrupt flag")
 
         // Call 3 with timeout=5s is refused with wait=10s (proving due=10s was given back, NOT 20s!).
         assertFailsWith<TransportException> {
@@ -286,6 +293,64 @@ class RateLimitTest {
         }
         assertEquals(Duration.ofSeconds(10), waitEvents.last().wait)
         assertTrue(waitEvents.last().isRefused)
+    }
+
+    @Test
+    fun `cancelling waiters through a pipeline never starves following callers (blocking and async)`() {
+        val clock = ManualClock()
+        val scheduler = ManualScheduler(clock)
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val sent = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport(nonBlocking = true).respond { req, _ ->
+                    sent.incrementAndGet()
+                    TestExecutors.okResponse(req)
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
+                    .clock(clock)
+                    .executor(pool)
+                    .scheduler(scheduler)
+                    .install(
+                        RateLimit.builder()
+                            .permits(1, Duration.ofMillis(100))
+                            .burst(1)
+                            .maxWait(Duration.ofMillis(500))
+                            .build(),
+                    )
+                    .build()
+
+            // First call takes t=0 permit.
+            pipeline.sendAsync(sampleReq).get(5, TimeUnit.SECONDS).close()
+
+            // Repeatedly start a waiting call and cancel it before its permit falls due: without
+            // giveBack(), 10 cancellations would push next to t=1100ms > maxWait(500ms) and starve!
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            repeat(10) {
+                val doomed = pipeline.sendAsync(sampleReq)
+                while (scheduler.pendingCount == 0 && System.nanoTime() < deadline) {
+                    Thread.sleep(2)
+                }
+                assertTrue(doomed.cancel(true))
+                // Wait briefly for cancellation handler to return permit to PermitClock.
+                while (scheduler.pendingCount > 0 && System.nanoTime() < deadline) {
+                    Thread.sleep(2)
+                }
+            }
+            // A fresh blocking call and async call must STILL succeed within maxWait=500ms!
+            val asyncAfter = pipeline.sendAsync(sampleReq)
+            while (scheduler.pendingCount == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(2)
+            }
+            scheduler.runAll()
+            asyncAfter.get(5, TimeUnit.SECONDS).use { assertEquals(Status.OK, it.status) }
+            pipeline.send(sampleReq).use { assertEquals(Status.OK, it.status) }
+            assertEquals(3, sent.get())
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

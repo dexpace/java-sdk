@@ -381,6 +381,182 @@ class DecompressionTest {
         assertEquals(2, attempts.get())
     }
 
+    @Test
+    fun `handles 2000 codings, truncated gzip, and second call built from response request`() {
+        // (1) 2,000 codings delivered untouched without stack overflow.
+        val manyCodings = List(2_000) { "gzip" }.joinToString(", ")
+        val rawMarker = "not-decoded".toByteArray()
+        sendWithEncoding(manyCodings, rawMarker).use { resp ->
+            assertEquals(manyCodings, resp.headers.get(HttpHeaderName.CONTENT_ENCODING))
+            assertContentEquals(rawMarker, resp.body.bytes())
+        }
+
+        // (2) Truncated gzip body fails with SdkException wrapping EOFException/IOException.
+        val truncated = gzipBytes("complete-message".toByteArray()).copyOf(14)
+        sendWithEncoding("gzip", truncated).use { resp ->
+            kotlin.test.assertFailsWith<org.dexpace.sdk.core.errors.SdkException> { resp.body.bytes() }
+        }
+
+        // (3) Second request built from response.request still negotiates and decodes gzip.
+        val secondPayload = "second-request-ok"
+        val secondGz = gzipBytes(secondPayload.toByteArray())
+        val twoCallPipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    assertEquals("gzip, deflate", req.headers.get(HttpHeaderName.ACCEPT_ENCODING))
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .addHeader(HttpHeaderName.CONTENT_ENCODING.rawName, "gzip")
+                        .body(ResponseBody.create(Io.provider.source(secondGz), null, secondGz.size.toLong()))
+                        .build()
+                },
+            ).remove(Retry.ID).install(Decompression.INSTANCE).build()
+        val firstResp = twoCallPipeline.send(sampleReq)
+        val nextReq = firstResp.request.newBuilder().build()
+        firstResp.use { assertEquals(secondPayload, it.body.string()) }
+        twoCallPipeline.send(nextReq).use { assertEquals(secondPayload, it.body.string()) }
+    }
+
+    @Test
+    fun `5 MiB gzip body decodes lazily without consuming the whole wire stream on a 1 KiB read`() {
+        val largePlain = ByteArray(5 * 1024 * 1024) { (it * 31 % 251).toByte() }
+        val largeGz = gzipBytes(largePlain)
+        val wireBytesRead = AtomicInteger(0)
+        val countingWire =
+            object : Source {
+                private var offset = 0
+
+                override fun read(
+                    sink: Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (offset >= largeGz.size) return -1L
+                    val step = minOf(4_096, byteCount.toInt(), largeGz.size - offset)
+                    sink.write(largeGz, offset, step)
+                    offset += step
+                    wireBytesRead.addAndGet(step)
+                    return step.toLong()
+                }
+
+                override fun close() = Unit
+            }
+        val lazyBigPipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    val body =
+                        ResponseBody.create(
+                            Io.provider.bufferedSource(countingWire),
+                            null,
+                            largeGz.size.toLong(),
+                        )
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .addHeader(HttpHeaderName.CONTENT_ENCODING.rawName, "gzip")
+                        .body(body)
+                        .build()
+                },
+            ).remove(Retry.ID).install(Decompression.INSTANCE).build()
+        lazyBigPipeline.send(sampleReq).use { resp ->
+            assertEquals(0, wireBytesRead.get(), "opening response must not read compressed bytes eagerly")
+            val head = resp.body.source().readByteArray(1_024)
+            assertEquals(1_024, head.size)
+            assertTrue(wireBytesRead.get() < largeGz.size, "lazy read must not consume the full 5 MiB stream")
+        }
+    }
+
+    @Test
+    fun `300 concurrent close races against a gzip reader never throw NullPointerException`() {
+        val sampleGz = gzipBytes("race-payload-".repeat(2_000).toByteArray())
+        val npeCount = AtomicInteger(0)
+        repeat(300) {
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    val piecewise = PiecewiseSource(sampleGz, maxStep = 32)
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .addHeader(HttpHeaderName.CONTENT_ENCODING.rawName, "gzip")
+                        .body(ResponseBody.create(Io.provider.bufferedSource(piecewise), null, -1L))
+                        .build()
+                }
+            val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).install(Decompression.INSTANCE).build()
+            val resp = pipeline.send(sampleReq)
+            val closer = Thread { resp.close() }
+            closer.start()
+            try {
+                resp.body.bytes()
+            } catch (_: NullPointerException) {
+                npeCount.incrementAndGet()
+            } catch (_: Throwable) {
+                // Expected IOException/SdkException when close wins the race.
+            }
+            closer.join(5_000)
+            resp.close()
+        }
+        assertEquals(0, npeCount.get(), "concurrent close racing read must never throw NullPointerException")
+    }
+
+    @Test
+    fun `interceptor closing a stalled decompressed body may proceed again on the same call`() {
+        val gzipPrefix = gzipBytes("stalled-interceptor".toByteArray()).copyOf(10)
+        val attempts = AtomicInteger(0)
+        val readerBlocked = CountDownLatch(1)
+        val readerDone = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (attempts.incrementAndGet() == 1) {
+                    val abortLatch = CountDownLatch(1)
+                    call.onAbort { abortLatch.countDown() }
+                    val src = stalledGzipSource(gzipPrefix, readerBlocked, abortLatch, AtomicInteger())
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.SERVICE_UNAVAILABLE)
+                        .addHeader(HttpHeaderName.CONTENT_ENCODING.rawName, "gzip")
+                        .body(ResponseBody.create(Io.provider.bufferedSource(src), null, -1L))
+                        .build()
+                } else {
+                    val okGz = gzipBytes("interceptor-200".toByteArray())
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .addHeader(HttpHeaderName.CONTENT_ENCODING.rawName, "gzip")
+                        .body(ResponseBody.create(Io.provider.source(okGz), null, okGz.size.toLong()))
+                        .build()
+                }
+            }
+        var bgReader: Thread? = null
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .install(Decompression.INSTANCE)
+                .intercept(Position.ATTEMPT) { req, chain ->
+                    val first = chain.proceed(req)
+                    bgReader =
+                        Thread {
+                            runCatching { first.body.bytes() }
+                            readerDone.countDown()
+                        }.also { it.start() }
+                    assertTrue(readerBlocked.await(5, TimeUnit.SECONDS))
+                    first.close()
+                    chain.proceed(req)
+                }
+                .build()
+        pipeline.send(sampleReq).use { resp ->
+            assertEquals(Status.OK, resp.status)
+            assertEquals("interceptor-200", resp.body.string())
+        }
+        assertTrue(readerDone.await(5, TimeUnit.SECONDS))
+        bgReader?.join(5_000)
+        assertEquals(2, attempts.get())
+    }
+
     private fun stalledGzipSource(
         prefix: ByteArray,
         readerEntered: CountDownLatch,
