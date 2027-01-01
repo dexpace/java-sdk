@@ -71,14 +71,11 @@ tasks.withType<Test>().configureEach {
     systemProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic")
 }
 
-// Exercises the JDK >= 16 native-cancel branch and JDK 21 authenticator/close behaviour on a
+// Exercises the JDK >= 16 native-cancel branch and JDK 21 authenticator/close/framing behaviour on a
 // JDK 21 toolchain while keeping the published module compiled to Java 11 bytecode (§10.3).
 tasks.named<Test>("testOnJdk21") {
-    description = "Runs the JDK transport contract suite on a JDK 21 toolchain."
+    description = "Runs the full JDK transport test suite on a JDK 21 toolchain."
     useJUnitPlatform()
-    filter {
-        includeTestsMatching("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransportContractTest")
-    }
 }
 
 // Detekt analysis is disabled on this module because detekt 1.23.x (incl. 1.23.6 and 1.23.8)

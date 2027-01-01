@@ -16,6 +16,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.UncheckedIOException
 import java.net.http.HttpResponse
+import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -99,13 +100,29 @@ internal fun classifyExecutionFailure(
 }
 
 /**
- * What [error] wraps, with an [InternalError] as an [IOException] (TRANSPORT-20). The JDK client raises that error
- * itself when an HTTP/2 upload takes window for its next bytes just after the server's early answer closed its
- * stream. The answer is lost; a retry gets another.
+ * Returns the original failure carried by a [BodyWriteFailure] in [error]'s cause chain, if any,
+ * so non-`IOException` body failures propagate unchanged and non-retryable length-mismatch or
+ * classified [org.dexpace.sdk.core.client.NetworkException]s keep their flags (TRANSPORT-18).
+ * Otherwise unwraps [error] and turns the JDK client's own [InternalError] (raised when an HTTP/2
+ * upload takes window just after the server's early answer closed its stream) into an
+ * [IOException] (TRANSPORT-20).
  */
 private fun normalizeTransportFailure(error: Throwable): Throwable {
+    findBodyWriteFailure(error)?.let { return it.original }
     val cause = Futures.unwrap(error)
     return if (cause is InternalError) IOException(cause.message, cause) else cause
+}
+
+private fun findBodyWriteFailure(error: Throwable): BodyWriteFailure? {
+    var cur: Throwable? = error
+    val seen = IdentityHashMap<Throwable, Boolean>()
+    while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
+        if (cur is BodyWriteFailure) {
+            return cur
+        }
+        cur = cur.cause
+    }
+    return null
 }
 
 internal const val NATIVE_CANCEL_MIN_JDK: Int = 16

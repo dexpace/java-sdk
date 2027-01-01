@@ -91,9 +91,8 @@ import kotlin.test.assertTrue
  * The 5 MB streaming case uses pre-allocated byte arrays; the assertion is MD5 round-trip
  * to keep test memory bounded.
  *
- * HTTP/2 over TLS coverage is deferred — MockWebServer's HTTPS setup adds noise, and the
- * JDK client's HTTP/2 path is well-trodden in the JDK's own test suite. The plaintext
- * HTTP/1.1 path covers the SDK adapter logic we own.
+ * Tests that inject a custom provider swap the process-wide [Io.provider] via `withIoProvider`
+ * (restored in `finally`), so this test class assumes sequential test execution.
  */
 class JdkHttpTransportTest {
     @StartStop
@@ -822,10 +821,9 @@ class JdkHttpTransportTest {
 
     @Test
     fun `knownLengthBodyThatWritesTooFewBytesFailsTheSend`() {
-        // With the declared length handed to the JDK, a body that completes normally but writes
-        // fewer bytes than it declared is rejected by the client instead of being sent short, and
-        // surfaces as the transport-failure type. The rejection must be the JDK's own length check,
-        // and prompt: not the 30 s response timeout firing while the server waits for more bytes.
+        // The writer checks for a short body before closing the pipe so our non-retryable
+        // NetworkException decides ahead of the JDK's own retryable declared-length check,
+        // and fails promptly rather than waiting for the 30 s response timeout.
         val declared = 128L * 1024L
         val body =
             CountingNonReplayableBody(
@@ -847,10 +845,12 @@ class JdkHttpTransportTest {
             }
         val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
         assertTrue(elapsedMillis < 10_000L, "the send must fail promptly, took $elapsedMillis ms")
+        assertFalse(ex.isRetryable, "short known-length body must not be retryable, got $ex")
+        assertTrue(ex.mayHaveReachedServer, "streamed short body may have sent bytes on the wire")
         val chain = generateSequence<Throwable>(ex) { it.cause }.toList()
         assertTrue(
-            chain.any { it.message?.contains("Too few bytes") == true },
-            "the JDK's declared-length check must reject the short body, chain was: $chain",
+            chain.any { it.message?.contains("fewer than its declared length") == true },
+            "the writer's declared-length check must reject the short body, chain was: $chain",
         )
         assertTrue(chain.none { it is java.net.http.HttpTimeoutException }, "must not be a timeout: $chain")
     }
@@ -859,12 +859,12 @@ class JdkHttpTransportTest {
     fun `knownLengthStreamingBodyThatWritesTooManyBytesFailsTheSend`() {
         // The mirror of the short-body case: a body that writes MORE than it declared must fail the
         // send rather than be cut off at the declared length. The writer stops at the declared
-        // length itself, so the over-long body fails with a clear error and its writer is not left
-        // parked on a pipe that the JDK stopped reading after rejecting the extra bytes. 100 KiB is
-        // not a multiple of the body's 8 KiB chunk, so the accepted prefix stops short of it; 96 KiB
-        // is (12 chunks), so the body produces exactly the declared length before overrunning — the
-        // send must still fail, promptly, rather than succeed, and the withheld final byte keeps the
-        // server from receiving a complete request.
+        // length itself, so the over-long body fails with a clear non-retryable NetworkException and
+        // its writer is not left parked on a pipe that the JDK stopped reading after rejecting the
+        // extra bytes. 100 KiB is not a multiple of the body's 8 KiB chunk, so the accepted prefix
+        // stops short of it; 96 KiB is (12 chunks), so the body produces exactly the declared length
+        // before overrunning — the send must still fail, promptly, rather than succeed, and the
+        // withheld final byte keeps the server from receiving a complete request.
         for (declared in listOf(100L * 1024L, 96L * 1024L)) {
             val writerExited = CountDownLatch(1)
             val body =
@@ -881,12 +881,16 @@ class JdkHttpTransportTest {
                     .url(server.url("/long-body-$declared").toUrl())
                     .body(body)
                     .build()
-            assertSendFailsPromptlyWith(
-                "request body wrote more than its declared length of $declared bytes",
-                "declared=$declared",
-            ) {
-                transport.execute(request).close()
-            }
+            val thrown =
+                assertSendFailsPromptlyWith(
+                    "request body wrote more than its declared length of $declared bytes",
+                    "declared=$declared",
+                ) {
+                    transport.execute(request).close()
+                }
+            val net = kotlin.test.assertIs<NetworkException>(thrown)
+            assertFalse(net.isRetryable, "declared=$declared: over-long body must not be retryable")
+            assertTrue(net.mayHaveReachedServer, "declared=$declared: streamed overrun may have reached server")
             assertTrue(
                 writerExited.await(5, TimeUnit.SECONDS),
                 "declared=$declared: the over-long body's writer must not be stranded",
@@ -897,11 +901,12 @@ class JdkHttpTransportTest {
     @Test
     fun `eagerBodyWhoseWritesDisagreeWithItsDeclaredLengthFailsBeforeDispatch`() {
         // The eager (<= 64 KiB) path buffers the body before dispatch, so it checks the declared
-        // length itself: a body that writes fewer or more bytes than it declared fails with an
-        // IOException before any request is sent, as on the streaming path and on OkHttp. Without
-        // the check, ofByteArray would silently re-frame the request with the actual size. The long
-        // body writes 4 MiB against a declared 10 bytes: the copy is bounded by the declared length,
-        // so the very first write is rejected and nothing of the excess is buffered.
+        // length itself: a body that writes fewer or more bytes than it declared fails with a
+        // non-retryable NetworkException (mayHaveReachedServer = false) before any request is sent,
+        // matching the streaming path's non-retryable NetworkException. Without the check,
+        // ofByteArray would silently re-frame the request with the actual size. The long body writes
+        // 4 MiB against a declared 10 bytes: the copy is bounded by the declared length, so the very
+        // first slice is rejected and nothing of the excess is buffered.
         val cases =
             listOf(
                 Triple(
@@ -930,8 +935,9 @@ class JdkHttpTransportTest {
                     .url(server.url("/eager-mismatch-$label").toUrl())
                     .body(body)
                     .build()
-            val ex = assertFailsWith<IOException>(label) { transport.execute(request).close() }
-            assertTrue(ex !is NetworkException, "$label: a body/length mismatch is not a transport failure, got $ex")
+            val ex = assertFailsWith<NetworkException>(label) { transport.execute(request).close() }
+            assertFalse(ex.isRetryable, "$label: a length mismatch must not be retryable, got $ex")
+            assertFalse(ex.mayHaveReachedServer, "$label: eager copy runs before dispatch, got $ex")
             assertTrue(ex.message?.contains(expected) == true, "$label: message was ${ex.message}")
         }
         val (_, _, long) = cases[1]
@@ -945,11 +951,11 @@ class JdkHttpTransportTest {
     @Test
     fun `eagerBodyWriteFailurePropagatesUnchangedBeforeDispatch`() {
         // A small (<= 64 KiB) body is copied on the caller's thread during request adaptation, so a
-        // failure thrown by its own writeTo surfaces there, before dispatch, exactly as thrown: an
-        // IOException stays a plain IOException (not the transport-failure type), and an unchecked
-        // failure — a consume-once IllegalStateException, a serialisation bug — is not re-typed as
-        // an I/O failure. Sync rethrows it; async delivers it as the future's cause. No request is
-        // sent in either case.
+        // failure thrown by its own writeTo surfaces before dispatch: an IOException is classified
+        // into NetworkException(isRetryable = true, mayHaveReachedServer = false) carrying the
+        // original cause, while an unchecked failure — a consume-once IllegalStateException, a
+        // serialisation bug — propagates unchanged. Sync rethrows it; async delivers it as the
+        // future's cause. No request is sent in either case.
         val failures =
             listOf<() -> Exception>(
                 { IOException("eager write failed") },
@@ -960,7 +966,7 @@ class JdkHttpTransportTest {
                 val failure = newFailure()
                 val label = "${failure::class.simpleName} async=$async"
                 // Queued so that a regression (the request being dispatched) completes at once and
-                // fails on the assertSame below rather than on the response timeout.
+                // fails on the assertions below rather than on the response timeout.
                 server.enqueue(MockResponse.Builder().code(200).build())
                 val request =
                     Request.builder()
@@ -969,7 +975,14 @@ class JdkHttpTransportTest {
                         .body(EagerFailingBody(failure))
                         .build()
                 val thrown = assertFails(label) { executeAndClose(request, async) }
-                assertSame(failure, thrown, "$label: the body's own failure must propagate unchanged, got $thrown")
+                if (failure is IOException) {
+                    val net = kotlin.test.assertIs<NetworkException>(thrown, "$label: expected NetworkException")
+                    assertTrue(net.isRetryable, "$label: plain IOException must be retryable")
+                    assertFalse(net.mayHaveReachedServer, "$label: eager copy runs before dispatch")
+                    assertSame(failure, net.cause, "$label: original IOException must be the cause")
+                } else {
+                    assertSame(failure, thrown, "$label: non-IOException must propagate unchanged, got $thrown")
+                }
             }
         }
         assertEquals(0, server.requestCount, "a body whose write fails must not be sent")
@@ -1045,12 +1058,13 @@ class JdkHttpTransportTest {
     @Test
     fun `overLongBodyThatSwallowsItsRejectionStillFailsTheSend`() {
         // The declared-length bound rejects the first write past the declared length, but a body
-        // may catch that IOException — here around both its write and its own close(). The bound
-        // must still fail the send: otherwise exactly the declared length (the declared lengths are
-        // multiples of the 8 KiB write unit, so the accepted prefix is the whole declared length)
-        // would be sent as if it were the whole body. Eager path (16 KiB): a plain IOException
-        // before dispatch. Streaming path (96 KiB): the transport-failure type, promptly. A 200 is
-        // queued for each, so a regression completes (and fails the assertions) fast.
+        // may catch that IOException — here around each flushed 8 KiB chunk and its own close().
+        // The bound must still fail the send via BodyOutputStream.finish(): otherwise exactly the
+        // declared length (the declared lengths are multiples of the 8 KiB write unit, so the
+        // accepted prefix is the whole declared length) would be sent as if it were the whole body.
+        // Both paths fail with non-retryable NetworkException (mayHaveReachedServer = false on the
+        // eager path, true on the streaming path). A 200 is queued for each, so a regression
+        // completes (and fails the assertions) fast.
         server.enqueue(MockResponse.Builder().code(200).build())
         val eager = SwallowingOverLongBody(total = 32 * 1024, declaredLength = 16L * 1024L)
         val eagerRequest =
@@ -1059,8 +1073,9 @@ class JdkHttpTransportTest {
                 .url(server.url("/swallowed-overrun-eager").toUrl())
                 .body(eager)
                 .build()
-        val eagerEx = assertFailsWith<IOException> { transport.execute(eagerRequest).close() }
-        assertTrue(eagerEx !is NetworkException, "an eager length mismatch is not a transport failure, got $eagerEx")
+        val eagerEx = assertFailsWith<NetworkException> { transport.execute(eagerRequest).close() }
+        assertFalse(eagerEx.isRetryable, "an eager length mismatch must not be retryable, got $eagerEx")
+        assertFalse(eagerEx.mayHaveReachedServer, "eager overrun fails before dispatch, got $eagerEx")
         assertEquals("request body wrote more than its declared length of ${16 * 1024} bytes", eagerEx.message)
         assertTrue(eager.swallowed() > 0, "the body must actually have swallowed the rejection")
         assertEquals(0, server.requestCount, "the eager over-long body must not be sent")
@@ -1074,12 +1089,16 @@ class JdkHttpTransportTest {
                     .url(server.url("/swallowed-overrun-streamed").toUrl())
                     .body(streamed)
                     .build()
-            assertSendFailsPromptlyWith(
-                "request body wrote more than its declared length of ${96 * 1024} bytes",
-                "streamed async=$async",
-            ) {
-                executeAndClose(request, async)
-            }
+            val streamedEx =
+                assertSendFailsPromptlyWith(
+                    "request body wrote more than its declared length of ${96 * 1024} bytes",
+                    "streamed async=$async",
+                ) {
+                    executeAndClose(request, async)
+                }
+            val net = kotlin.test.assertIs<NetworkException>(streamedEx)
+            assertFalse(net.isRetryable, "async=$async: streamed overrun must not be retryable")
+            assertTrue(net.mayHaveReachedServer, "async=$async: streamed overrun may have reached server")
             assertTrue(streamed.swallowed() > 0, "async=$async: the body must actually have swallowed the rejection")
         }
     }
@@ -1182,9 +1201,9 @@ class JdkHttpTransportTest {
                 }
             }
         }
-        // A streamed failure of any type fails the send the same way, with the original in the cause
-        // chain: an Error thrown after a partial write, and a RuntimeException thrown by writeTo
-        // before it writes anything (an unknown-length body, so no length check can catch either).
+        // A non-IOException thrown by the body's writeTo (such as an Error after a partial write
+        // or a RuntimeException before any write) propagates unchanged across the streaming pipe,
+        // matching the eager path and OkHttp (TRANSPORT-18).
         val unchecked =
             listOf<Pair<Int, () -> Throwable>>(
                 4096 to { AssertionError("simulated error after a partial write") },
@@ -1201,10 +1220,14 @@ class JdkHttpTransportTest {
                         .url(server.url("/fails-unchecked").toUrl())
                         .body(ThrowingStreamBody(bytesBefore, failure))
                         .build()
-                val thrown = assertSendFailsPromptlyWith(failure.message!!, label) { executeAndClose(request, async) }
-                assertTrue(
-                    generateSequence(thrown) { it.cause }.any { it === failure },
-                    "$label: the body's own failure must be in the cause chain, was: $thrown",
+                val startNanos = System.nanoTime()
+                val thrown = assertFails(label) { executeAndClose(request, async) }
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                assertTrue(elapsedMillis < 10_000L, "$label: the send must fail promptly, took $elapsedMillis ms")
+                assertSame(
+                    failure,
+                    thrown,
+                    "$label: non-IOException from body writeTo must propagate unchanged, got $thrown",
                 )
             }
         }
@@ -1677,8 +1700,8 @@ class JdkHttpTransportTest {
     @Test
     fun `ioProviderFailureOnTheWriterThreadFailsTheSend`() {
         // The streaming writer obtains its sink from Io.provider on the writer thread, inside the
-        // try that records failures. A provider that cannot supply one must fail the send promptly
-        // with the transport-failure type carrying the provider's failure — not end the pipe cleanly
+        // try that records failures. A provider throwing an unchecked IllegalStateException must
+        // fail the send promptly with that original exception unchanged — not end the pipe cleanly
         // and send an empty (here: unknown-length, chunked) body as if it were whole.
         val failure = IllegalStateException("no sink for the body writer")
         val base = Io.provider
@@ -1696,9 +1719,11 @@ class JdkHttpTransportTest {
                     .body(body)
                     .build()
             withIoProvider(provider) {
-                assertSendFailsPromptlyWith("no sink for the body writer", "async=$async") {
-                    executeAndClose(request, async)
-                }
+                val startNanos = System.nanoTime()
+                val thrown = assertFails("async=$async") { executeAndClose(request, async) }
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                assertTrue(elapsedMillis < 10_000L, "async=$async: must fail promptly, took $elapsedMillis ms")
+                assertSame(failure, thrown, "async=$async: provider IllegalStateException must propagate unchanged")
             }
             assertEquals(0L, body.bytesWritten(), "async=$async: the body never ran, so none of it was sent")
         }
@@ -2583,10 +2608,17 @@ class JdkHttpTransportTest {
         fun swallowed(): Int = swallowed.get()
 
         override fun writeTo(sink: BufferedSink) {
-            try {
-                sink.write(ByteArray(total))
-            } catch (_: IOException) {
-                swallowed.incrementAndGet()
+            val chunk = ByteArray(8 * 1024)
+            var remaining = total
+            while (remaining > 0) {
+                val n = minOf(chunk.size, remaining)
+                try {
+                    sink.write(chunk, 0, n)
+                    sink.flush()
+                } catch (_: IOException) {
+                    swallowed.incrementAndGet()
+                }
+                remaining -= n
             }
             try {
                 sink.close()
@@ -2997,5 +3029,348 @@ class JdkHttpTransportTest {
             sends.incrementAndGet()
             return delegate.sendAsync(request, responseBodyHandler, pushPromiseHandler)
         }
+    }
+
+    @Test
+    fun `eager copy of 4 MiB against 10 byte declared length pulls at most one 8 KiB slice and never retries`() {
+        val maxRead = java.util.concurrent.atomic.AtomicLong(0L)
+        val totalRead = java.util.concurrent.atomic.AtomicLong(0L)
+        val base = Io.provider
+        val spyingProvider =
+            object : IoProvider by base {
+                override fun bufferedSink(sink: org.dexpace.sdk.core.io.Sink): BufferedSink {
+                    val delegate = base.bufferedSink(sink)
+                    return object : BufferedSink by delegate {
+                        override fun write(source: ByteArray): BufferedSink {
+                            val backing = base.buffer()
+                            backing.write(source)
+                            val countingBuffer =
+                                object : org.dexpace.sdk.core.io.Buffer by backing {
+                                    override fun readByteArray(byteCount: Long): ByteArray {
+                                        maxRead.accumulateAndGet(byteCount, ::maxOf)
+                                        totalRead.addAndGet(byteCount)
+                                        return backing.readByteArray(byteCount)
+                                    }
+                                }
+                            sink.write(countingBuffer, source.size.toLong())
+                            return this
+                        }
+                    }
+                }
+            }
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val overLongBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 10L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: BufferedSink) {
+                    attempts.incrementAndGet()
+                    sink.write(ByteArray(4 * 1024 * 1024))
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/bounded-copy").toUrl())
+                .body(overLongBody)
+                .build()
+
+        withIoProvider(spyingProvider) {
+            val ex =
+                assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                    pipeline.send(request).close()
+                }
+            assertFalse(ex.isRetryable, "over-long eager body must not be retryable")
+            assertFalse(ex.mayHaveReachedServer, "over-long eager body fails before dispatch")
+        }
+
+        assertEquals(0, server.requestCount, "no request may be dispatched for over-long eager body")
+        assertEquals(1, attempts.get(), "over-long eager body must not be retried")
+        assertTrue(
+            maxRead.get() in 1L..8192L,
+            "CopySink must slice reads to at most 8 KiB, saw max single read ${maxRead.get()} bytes",
+        )
+        assertTrue(
+            totalRead.get() in 1L..8192L,
+            "CopySink must stop after at most one 8 KiB slice, pulled ${totalRead.get()} bytes",
+        )
+    }
+
+    @Test
+    fun `streamed body declaring 100 KiB writing 50000 or 150000 bytes fails once without retry`() {
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+
+        for (actualBytes in listOf(50_000, 150_000)) {
+            val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+            val body =
+                object : RequestBody() {
+                    override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                    override fun contentLength(): Long = 100L * 1024L
+
+                    override fun isReplayable(): Boolean = true
+
+                    override fun writeTo(sink: BufferedSink) {
+                        attempts.incrementAndGet()
+                        sink.write(ByteArray(actualBytes))
+                        sink.flush()
+                    }
+                }
+            server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+            val req =
+                Request.builder()
+                    .method(Method.POST)
+                    .url(server.url("/mismatch-$actualBytes").toUrl())
+                    .body(body)
+                    .build()
+            val ex =
+                assertFailsWith<org.dexpace.sdk.core.errors.TransportException>("actual=$actualBytes") {
+                    pipeline.send(req).close()
+                }
+            assertFalse(ex.isRetryable, "actual=$actualBytes: length mismatch must not be retryable")
+            assertTrue(ex.mayHaveReachedServer, "actual=$actualBytes: streamed mismatch may have reached server")
+            assertEquals(1, attempts.get(), "actual=$actualBytes: length mismatch must not be retried")
+        }
+    }
+
+    @Test
+    fun `http2 over TLS streams known-length body, strips colon status, and handles mid-write and withheld failures`() {
+        val cert =
+            okhttp3.tls.HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val serverCerts = okhttp3.tls.HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val clientCerts = okhttp3.tls.HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        MockWebServer().use { tlsServer ->
+            tlsServer.useHttps(serverCerts.sslSocketFactory())
+            tlsServer.protocols = listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1)
+            tlsServer.start()
+
+            JdkHttpTransport.builder()
+                .httpVersion(JdkHttpTransport.HttpVersion.HTTP_2)
+                .buildWith(HttpClient.newBuilder().sslContext(clientCerts.sslContext()))
+                .use { h2Transport ->
+                    // 1. Streamed known-length body (> 64 KiB) arrives whole with Content-Length and no :status.
+                    val payload = randomBytes(128 * 1024, seed = 504L)
+                    tlsServer.enqueue(MockResponse.Builder().code(200).addHeader("X-H2", "yes").body("ok").build())
+                    val wholeReq =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(tlsServer.url("/h2-stream").toUrl())
+                            .body(RequestBody.create(payload, CommonMediaTypes.APPLICATION_OCTET_STREAM))
+                            .build()
+                    h2Transport.execute(wholeReq).use { response ->
+                        assertEquals(Protocol.HTTP_2, response.protocol, "must negotiate HTTP/2 over TLS")
+                        assertEquals(200, response.status.code)
+                        assertNull(response.headers.get(":status"), ":status pseudo-header must be stripped")
+                        assertTrue(
+                            response.headers.names().none { it.startsWith(':') },
+                            "no HTTP/2 pseudo-header may appear in response headers: ${response.headers.names()}",
+                        )
+                        assertEquals("yes", response.headers.get("X-H2"))
+                        assertEquals("ok", response.body.string())
+                    }
+                    val recorded = tlsServer.takeRequest()
+                    assertEquals(payload.size.toString(), recorded.headers["Content-Length"])
+                    assertContentEquals(payload, recorded.body?.toByteArray())
+
+                    // 2. Mid-write IOException over HTTP/2 + TLS fails promptly with NetworkException (sync + async).
+                    for (async in listOf(false, true)) {
+                        tlsServer.enqueue(MockResponse.Builder().code(200).body("never").build())
+                        val failReq =
+                            Request.builder()
+                                .method(Method.POST)
+                                .url(tlsServer.url("/h2-mid-fail-$async").toUrl())
+                                .body(
+                                    PartialThenFailingBody(
+                                        CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                                        declaredLength = 128L * 1024L,
+                                        replayable = false,
+                                    ),
+                                )
+                                .build()
+                        assertSendFailsPromptlyWith("simulated mid-write failure", "h2 async=$async") {
+                            if (async) {
+                                try {
+                                    h2Transport.executeAsync(failReq, Call.NONE)
+                                        .toCompletableFuture()
+                                        .get(15, TimeUnit.SECONDS)
+                                        .close()
+                                } catch (e: ExecutionException) {
+                                    throw e.cause ?: e
+                                }
+                            } else {
+                                h2Transport.execute(failReq).close()
+                            }
+                        }
+                    }
+
+                    // 3. Known-length body failing after writing every declared byte never arrives complete on H2.
+                    val declared = 96 * 1024
+                    val bytes = randomBytes(declared, seed = 5040L)
+                    val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
+                    tlsServer.dispatcher =
+                        object : Dispatcher() {
+                            override fun dispatch(request: RecordedRequest): MockResponse {
+                                dispatched.add(request)
+                                return MockResponse.Builder().code(200).build()
+                            }
+                        }
+                    val failure = IOException("failed after every declared h2 byte")
+                    val endFailReq =
+                        Request.builder()
+                            .method(Method.PUT)
+                            .url(tlsServer.url("/h2-end-fail").toUrl())
+                            .body(WriteAllThenWaitBody(bytes, proceed = null, failure))
+                            .build()
+                    assertSendFailsPromptlyWith(failure.message!!, "h2 withheld final byte") {
+                        h2Transport.execute(endFailReq).close()
+                    }
+                    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+                    while (System.nanoTime() < deadline) {
+                        val complete = dispatched.filter { it.failure == null && it.bodySize == declared.toLong() }
+                        assertTrue(complete.isEmpty(), "server must never receive complete H2 body, got $complete")
+                        Thread.sleep(50)
+                    }
+                }
+        }
+    }
+
+    @Test
+    fun `raw socket obs-text decodes valid UTF-8 and falls back to ISO-8859-1 on both JDK 11 and 21`() {
+        val rawResponse =
+            ByteArrayOutputStream().apply {
+                write("HTTP/1.1 200 OK\r\n".toByteArray(Charsets.US_ASCII))
+                write("X-Utf8: caf".toByteArray(Charsets.US_ASCII))
+                write(byteArrayOf(0xC3.toByte(), 0xA9.toByte()))
+                write("\r\nX-Latin: caf".toByteArray(Charsets.US_ASCII))
+                write(byteArrayOf(0xE9.toByte()))
+                write("\r\nX-Emoji: ".toByteArray(Charsets.US_ASCII))
+                write(byteArrayOf(0xF0.toByte(), 0x9F.toByte(), 0x98.toByte(), 0x80.toByte()))
+                write("\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray(Charsets.US_ASCII))
+            }.toByteArray()
+
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress()).use { listener ->
+            val serverThread =
+                Thread {
+                    try {
+                        listener.accept().use { socket ->
+                            val input = socket.getInputStream()
+                            var state = 0
+                            while (state < 4) {
+                                val b = input.read()
+                                if (b == -1) break
+                                state =
+                                    when {
+                                        (state == 0 || state == 2) && b == '\r'.code -> state + 1
+                                        (state == 1 || state == 3) && b == '\n'.code -> state + 1
+                                        b == '\r'.code -> 1
+                                        else -> 0
+                                    }
+                            }
+                            socket.getOutputStream().apply {
+                                write(rawResponse)
+                                flush()
+                            }
+                        }
+                    } catch (_: IOException) {
+                        // Closed on teardown.
+                    }
+                }
+            serverThread.isDaemon = true
+            serverThread.start()
+            try {
+                val req =
+                    Request.builder()
+                        .method(Method.GET)
+                        .url(URL("http://127.0.0.1:${listener.localPort}/obs-text"))
+                        .build()
+                transport.execute(req).use { response ->
+                    assertEquals("café", response.headers.get("X-Utf8"))
+                    assertEquals("café", response.headers.get("X-Latin"))
+                    assertEquals("\uD83D\uDE00", response.headers.get("X-Emoji"))
+                    assertEquals("ok", response.body.string())
+                }
+            } finally {
+                listener.close()
+                serverThread.join(TimeUnit.SECONDS.toMillis(5))
+            }
+        }
+
+        // Direct check for JDK 11 sign-extended characters (0xFFxx) even when running on JDK 21.
+        assertEquals("café", org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter.decodeFieldValue("caf\uFFE9"))
+        assertEquals(
+            "café",
+            org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter.decodeFieldValue("caf\uFFC3\uFFA9"),
+        )
+    }
+
+    @Test
+    fun `bodyless Content-Length framing per HTTP method matches JDK runtime`() {
+        val jdkFeature = Runtime.version().feature()
+        val methods =
+            listOf(
+                Method.GET,
+                Method.HEAD,
+                Method.TRACE,
+                Method.DELETE,
+                Method.OPTIONS,
+                Method.POST,
+                Method.PUT,
+                Method.PATCH,
+            )
+        for (method in methods) {
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val req =
+                Request.builder()
+                    .method(method)
+                    .url(server.url("/framing-${method.name.lowercase()}").toUrl())
+                    .build()
+            transport.execute(req).use { assertEquals(200, it.status.code) }
+            val recorded = server.takeRequest()
+            val expectedContentLength =
+                when (method) {
+                    Method.GET -> if (jdkFeature >= 17) null else "0"
+                    Method.DELETE -> if (jdkFeature >= 17) null else "0"
+                    Method.HEAD -> if (jdkFeature >= 18) null else "0"
+                    Method.PATCH -> if (jdkFeature >= 27) null else "0"
+                    else -> "0"
+                }
+            assertEquals(
+                expectedContentLength,
+                recorded.headers["Content-Length"],
+                "JDK $jdkFeature $method Content-Length header mismatch",
+            )
+        }
+
+        // DELETE with a body still sends its Content-Length and body bytes.
+        server.enqueue(MockResponse.Builder().code(200).build())
+        val deleteWithBody =
+            Request.builder()
+                .method(Method.DELETE)
+                .url(server.url("/delete-with-body").toUrl())
+                .body(RequestBody.create("del-body", CommonMediaTypes.TEXT_PLAIN))
+                .build()
+        transport.execute(deleteWithBody).use { assertEquals(200, it.status.code) }
+        val recordedDelete = server.takeRequest()
+        assertEquals("8", recordedDelete.headers["Content-Length"])
+        assertEquals("del-body", recordedDelete.body?.utf8())
     }
 }

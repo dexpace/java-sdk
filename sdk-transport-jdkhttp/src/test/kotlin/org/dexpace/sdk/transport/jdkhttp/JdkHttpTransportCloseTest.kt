@@ -107,6 +107,40 @@ class JdkHttpTransportCloseTest {
         assertTrue(extractClosed(transport), "use { } must invoke close() on exit")
     }
 
+    @Test
+    fun `on JDK 21+ managed close shuts down owned HttpClient while BYO close leaves user client usable`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            Runtime.version().feature() >= 21,
+            "HttpClient.shutdown() exists from JDK 21",
+        )
+        mockwebserver3.MockWebServer().use { server ->
+            server.start()
+            server.enqueue(mockwebserver3.MockResponse.Builder().code(200).body("byo-ok").build())
+
+            val managed = JdkHttpTransport.builder().build()
+            managed.close()
+            val managedReq =
+                org.dexpace.sdk.core.http.request.Request.builder()
+                    .get()
+                    .url(server.url("/after-managed-close").toUrl())
+                    .build()
+            kotlin.test.assertFails { managed.execute(managedReq).close() }
+
+            val userClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+            try {
+                val byo = JdkHttpTransport.create(userClient)
+                byo.close()
+                val rawReq =
+                    java.net.http.HttpRequest.newBuilder(server.url("/after-byo-close").toUri()).GET().build()
+                val rawResp = userClient.send(rawReq, java.net.http.HttpResponse.BodyHandlers.ofString())
+                kotlin.test.assertEquals(200, rawResp.statusCode())
+                kotlin.test.assertEquals("byo-ok", rawResp.body())
+            } finally {
+                (userClient as? AutoCloseable)?.close()
+            }
+        }
+    }
+
     /**
      * Reads the private `owned` field on the transport. Reflection is the only way to
      * observe the field without expanding the public API; this test pins the close
