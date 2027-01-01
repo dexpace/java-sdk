@@ -191,6 +191,30 @@ class AsyncPaginatorJavaTest {
     }
 
     @Test
+    void paginationStrategyLambdaMayThrowIoExceptionInJava() {
+        FakeHttpTransport transport = new FakeHttpTransport();
+        transport.enqueueSync(
+                (req, call) ->
+                        Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(CloseCountingResponseBody.ofText("x"))
+                                .build());
+        Request initial = Request.builder().method(Method.GET).url("https://api.example/pets").build();
+        PaginationStrategy<Page<String>> failingStrategy =
+                (response, init) -> {
+                    throw new IOException("strategy io failed");
+                };
+        Paginator<String, Page<String>> paginator =
+                new Paginator<>(HttpPipeline.builder(transport).build(), initial, failingStrategy);
+        TransportException ex =
+                assertThrows(TransportException.class, () -> paginator.iterator().hasNext());
+        assertInstanceOf(IOException.class, ex.getCause());
+        assertEquals("strategy io failed", ex.getCause().getMessage());
+    }
+
+    @Test
     void typedEnvelopePageAndRequestExtensionsWorkFromJava() throws Exception {
         FakeHttpTransport transport = new FakeHttpTransport();
         transport.enqueueSync(

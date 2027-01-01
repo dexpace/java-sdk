@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.withQueryParameter
 import java.io.InterruptedIOException
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -92,21 +93,43 @@ class PageWalkerInterruptTest {
     @Test
     fun `async walk continues when its pool thread carries a stray interrupt flag`() {
         val pool = Executors.newSingleThreadExecutor()
+        val interruptedPool =
+            Executor { task ->
+                pool.execute {
+                    Thread.currentThread().interrupt()
+                    try {
+                        task.run()
+                    } finally {
+                        Thread.interrupted()
+                    }
+                }
+            }
         try {
-            // Set a stray interrupt flag on the single pool thread before starting the walk.
-            pool.submit { Thread.currentThread().interrupt() }.get(5, TimeUnit.SECONDS)
-
             val fetches = AtomicInteger(0)
+            val interruptedPages = AtomicInteger(0)
             val bareSender =
                 Sender { req, _ ->
                     fetches.incrementAndGet()
                     textResponse(req, "ok")
                 }
-            val paginator = AsyncPaginator(bareSender, initial, twoPageStrategy(AtomicInteger(0)), executor = pool)
+            val pageCounter = AtomicInteger(0)
+            val strategy =
+                PaginationStrategy<Page<String>> { response, init ->
+                    assertTrue(
+                        Thread.currentThread().isInterrupted,
+                        "walk task must execute while the worker thread carries a stray interrupt flag",
+                    )
+                    interruptedPages.incrementAndGet()
+                    val page = pageCounter.incrementAndGet()
+                    val next = if (page < 3) init.withQueryParameter("page", (page + 1).toString()) else null
+                    Page(response, listOf("item-$page"), next)
+                }
+            val paginator = AsyncPaginator(bareSender, initial, strategy, executor = interruptedPool)
             val items = paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
 
             assertEquals(listOf("item-1", "item-2", "item-3"), items)
             assertEquals(3, fetches.get())
+            assertEquals(3, interruptedPages.get())
         } finally {
             pool.shutdownNow()
         }

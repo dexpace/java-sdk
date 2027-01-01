@@ -607,7 +607,7 @@ class PaginatorSecurityTest {
 
     @Test
     fun `custom PaginationStrategy returning cross-origin and file requests is sanitized by paginator`() {
-        // Pins prepareNextPageRequest independently of LinkHeaderPaginationStrategy / RequestRebuilder.
+        // Pins prepareNextPageRequest independently of LinkHeaderPaginationStrategy.
         runBothDrivers { async ->
             val seen = mutableListOf<Request>()
             val lambda =

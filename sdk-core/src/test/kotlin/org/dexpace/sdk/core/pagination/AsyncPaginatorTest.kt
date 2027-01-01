@@ -1639,11 +1639,11 @@ class AsyncPaginatorTest {
         assertTrue(bodyEx.message.orEmpty().contains("toReplayable(maxBytes)"), bodyEx.message)
     }
 
-    @Test
-    fun `async walk and forEachPageFromAsync carry initial security and maxRetries 0 onto bare link requests`() {
+    private fun bareLinkAsyncAuthPaginator(
+        attemptsByPath: ConcurrentHashMap<String, AtomicInteger>,
+        keysByPath: ConcurrentHashMap<String, CopyOnWriteArrayList<String?>>,
+    ): AsyncPaginator<String, Page<String>> {
         val apiKeyHeader = HttpHeaderName.of("X-Api-Key")
-        val attemptsByPath = ConcurrentHashMap<String, AtomicInteger>()
-        val keysByPath = ConcurrentHashMap<String, CopyOnWriteArrayList<String?>>()
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 val path = req.url.file
@@ -1688,7 +1688,14 @@ class AsyncPaginatorTest {
                     }
                 Page(resp, listOf(resp.status.code.toString()), next)
             }
-        val paginator = AsyncPaginator(pipeline, initial, bareStrategy)
+        return AsyncPaginator(pipeline, initial, bareStrategy)
+    }
+
+    @Test
+    fun `async walk and forEachPageFromAsync carry initial security and maxRetries 0 onto bare link requests`() {
+        val attemptsByPath = ConcurrentHashMap<String, AtomicInteger>()
+        val keysByPath = ConcurrentHashMap<String, CopyOnWriteArrayList<String?>>()
+        val paginator = bareLinkAsyncAuthPaginator(attemptsByPath, keysByPath)
 
         val statuses = CopyOnWriteArrayList<Status>()
         paginator.forEachPageAsync { statuses.add(it.status) }.get(5, TimeUnit.SECONDS)

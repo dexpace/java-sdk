@@ -226,10 +226,10 @@ class PaginatorTest {
         )
     }
 
-    @Test
-    fun `pagesFrom sanitizes foreign request and refuses non-http, canSend-rejected, and one-shot requests`() {
-        val apiKeyHeader = HttpHeaderName.of("X-Api-Key")
-        val seen = mutableListOf<Request>()
+    private fun resumeAuthPaginator(
+        apiKeyHeader: HttpHeaderName,
+        seen: MutableList<Request>,
+    ): Paginator<String, Page<String>> {
         val transport =
             object : HttpTransport {
                 override fun execute(
@@ -252,7 +252,14 @@ class PaginatorTest {
                 )
                 .build()
         val strategy = PaginationStrategy<Page<String>> { resp, _ -> Page(resp, listOf("ok"), null) }
-        val paginator = Paginator(pipeline, initialRequest(), strategy)
+        return Paginator(pipeline, initialRequest(), strategy)
+    }
+
+    @Test
+    fun `pagesFrom sanitizes foreign request and refuses non-http, canSend-rejected, and one-shot requests`() {
+        val apiKeyHeader = HttpHeaderName.of("X-Api-Key")
+        val seen = mutableListOf<Request>()
+        val paginator = resumeAuthPaginator(apiKeyHeader, seen)
 
         // Foreign saved request: built-in secrets & userinfo stripped, pipeline Auth skips untrusted origin.
         val foreign =
@@ -291,16 +298,15 @@ class PaginatorTest {
 
     // ---- Initial request options carried onto every page ----
 
-    @Test
-    fun `strategy building next request from bare link and pagesFrom both carry initial security and maxRetries 0`() {
+    private fun bareLinkAuthPaginator(
+        attemptsByPath: MutableMap<String, Int>,
+        keysByPath: MutableMap<String, MutableList<String?>>,
+    ): Paginator<String, Page<String>> {
         val apiKeyHeader = HttpHeaderName.of("X-Api-Key")
-        val attemptsByPath = mutableMapOf<String, Int>()
-        val keysByPath = mutableMapOf<String, MutableList<String?>>()
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 val key = req.url.file
-                val n = (attemptsByPath[key] ?: 0) + 1
-                attemptsByPath[key] = n
+                attemptsByPath[key] = (attemptsByPath[key] ?: 0) + 1
                 keysByPath.getOrPut(key) { mutableListOf() }.add(req.headers.get(apiKeyHeader))
                 val status = if (key == "/items?page=3") Status.SERVICE_UNAVAILABLE else Status.OK
                 Response.builder()
@@ -319,7 +325,6 @@ class PaginatorTest {
                         .build(),
                 )
                 .build()
-
         val initial =
             Request.builder()
                 .method(Method.GET)
@@ -331,8 +336,6 @@ class PaginatorTest {
                         .build(),
                 )
                 .build()
-
-        // Strategy builds fresh requests from bare URLs (RequestOptions.EMPTY).
         val bareLinkStrategy =
             PaginationStrategy<Page<String>> { resp, _ ->
                 val next =
@@ -343,7 +346,14 @@ class PaginatorTest {
                     }
                 Page(resp, listOf(resp.status.code.toString()), next)
             }
-        val paginator = Paginator(pipeline, initial, bareLinkStrategy)
+        return Paginator(pipeline, initial, bareLinkStrategy)
+    }
+
+    @Test
+    fun `strategy building next request from bare link and pagesFrom both carry initial security and maxRetries 0`() {
+        val attemptsByPath = mutableMapOf<String, Int>()
+        val keysByPath = mutableMapOf<String, MutableList<String?>>()
+        val paginator = bareLinkAuthPaginator(attemptsByPath, keysByPath)
 
         val pages = paginator.pages().toList()
         assertEquals(listOf(Status.OK, Status.OK, Status.SERVICE_UNAVAILABLE), pages.map { it.status })
@@ -355,8 +365,7 @@ class PaginatorTest {
         // Resuming from a bare saved Request (RequestOptions.EMPTY) also inherits initial security & maxRetries(0).
         attemptsByPath.clear()
         keysByPath.clear()
-        val savedPage3 = Request.get("$initialUrl?page=3")
-        val resumed = paginator.pagesFrom(savedPage3).toList()
+        val resumed = paginator.pagesFrom(Request.get("$initialUrl?page=3")).toList()
         assertEquals(listOf(Status.SERVICE_UNAVAILABLE), resumed.map { it.status })
         assertEquals(1, attemptsByPath["/items?page=3"], "maxRetries(0) must apply to pagesFrom saved request")
         assertEquals(listOf<String?>("KEY-123"), keysByPath["/items?page=3"].orEmpty())

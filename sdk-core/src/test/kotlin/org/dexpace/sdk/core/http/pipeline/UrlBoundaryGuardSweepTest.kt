@@ -133,7 +133,7 @@ class UrlBoundaryGuardSweepTest {
         }
 
     @Test
-    fun `fused authority and non-slash path is rejected across UrlSyntax, Origin, RequestRebuilder, and UrlRedactor`() {
+    fun `fused authority and non-slash path is rejected across UrlSyntax, Origin, setQueryParam, and UrlRedactor`() {
         val goodRoot = URL("http://good.example/v1")
         val trustedPipeline =
             HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
