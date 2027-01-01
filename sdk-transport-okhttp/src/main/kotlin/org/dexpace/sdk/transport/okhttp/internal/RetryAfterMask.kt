@@ -26,8 +26,10 @@ import java.util.UUID
  * holder and returns the response with `Retry-After` removed so `RetryAndFollowUpInterceptor` sees
  * none and does not re-send. On the return path, [restoreInterceptor] restores the saved headers
  * (respecting any header removals performed in between, such as `BridgeInterceptor` stripping
- * `Content-Encoding` on a BYO client's transparent decompression). If a caller network interceptor
- * rebuilt the request and dropped tags, a private mask header with `addUnsafeNonAscii` acts as a
+ * `Content-Encoding` on a BYO client's transparent decompression). If a follow-up between
+ * [restoreInterceptor] and [maskInterceptor] rebuilds the request without copying tags (for
+ * example a caller-supplied `proxyAuthenticator` handling `407` inside
+ * `RetryAndFollowUpInterceptor`), a private mask header written with `addUnsafeNonAscii` acts as a
  * fallback.
  */
 internal object RetryAfterMask {

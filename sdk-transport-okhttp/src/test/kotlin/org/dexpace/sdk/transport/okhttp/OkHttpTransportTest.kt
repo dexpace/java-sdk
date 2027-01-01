@@ -1611,31 +1611,38 @@ class OkHttpTransportTest {
         return out.toByteArray()
     }
 
-    private fun serveRawOnce(
-        rawResponse: ByteArray,
-        block: (URL) -> Unit,
+    private fun readHttpHeaders(input: java.io.InputStream) {
+        var state = 0
+        while (state < 4) {
+            val b = input.read()
+            if (b == -1) break
+            state =
+                when {
+                    (state == 0 || state == 2) && b == '\r'.code -> state + 1
+                    (state == 1 || state == 3) && b == '\n'.code -> state + 1
+                    b == '\r'.code -> 1
+                    else -> 0
+                }
+        }
+    }
+
+    private fun serveRawSequence(
+        vararg rawResponses: ByteArray,
+        block: (port: Int, requestsServed: AtomicInteger) -> Unit,
     ) {
+        val served = AtomicInteger(0)
         ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress()).use { listener ->
             val serverThread =
                 Thread {
                     try {
-                        listener.accept().use { socket ->
-                            val input = socket.getInputStream()
-                            var state = 0
-                            while (state < 4) {
-                                val b = input.read()
-                                if (b == -1) break
-                                state =
-                                    when {
-                                        (state == 0 || state == 2) && b == '\r'.code -> state + 1
-                                        (state == 1 || state == 3) && b == '\n'.code -> state + 1
-                                        b == '\r'.code -> 1
-                                        else -> 0
-                                    }
-                            }
-                            socket.getOutputStream().apply {
-                                write(rawResponse)
-                                flush()
+                        for (rawResponse in rawResponses) {
+                            listener.accept().use { socket ->
+                                readHttpHeaders(socket.getInputStream())
+                                served.incrementAndGet()
+                                socket.getOutputStream().apply {
+                                    write(rawResponse)
+                                    flush()
+                                }
                             }
                         }
                     } catch (_: IOException) {
@@ -1645,11 +1652,20 @@ class OkHttpTransportTest {
             serverThread.isDaemon = true
             serverThread.start()
             try {
-                block(URL("http://127.0.0.1:${listener.localPort}/raw"))
+                block(listener.localPort, served)
             } finally {
                 listener.close()
                 serverThread.join(TimeUnit.SECONDS.toMillis(5))
             }
+        }
+    }
+
+    private fun serveRawOnce(
+        rawResponse: ByteArray,
+        block: (URL) -> Unit,
+    ) {
+        serveRawSequence(rawResponse) { port, _ ->
+            block(URL("http://127.0.0.1:$port/raw"))
         }
     }
 
@@ -1750,32 +1766,69 @@ class OkHttpTransportTest {
     }
 
     @Test
-    fun `503 Retry-After mask falls back cleanly when caller network interceptor drops request tags`() {
-        val tagDropCalls = AtomicInteger(0)
-        server.dispatcher =
-            object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse =
-                    if (tagDropCalls.incrementAndGet() == 1) {
-                        MockResponse.Builder().code(503).addHeader("Retry-After", "0").body("busy").build()
-                    } else {
-                        MockResponse.Builder().code(200).body("unexpected-retry").build()
-                    }
-            }
-        val tagDroppingInterceptor =
-            Interceptor { chain ->
-                val rebuilt = okhttp3.Request.Builder().url(chain.request().url).get().build()
-                chain.proceed(rebuilt)
-            }
-        OkHttpTransport.builder()
-            .buildWith(OkHttpClient.Builder().addNetworkInterceptor(tagDroppingInterceptor))
-            .use { okTransport ->
-                okTransport.execute(simpleGet("/tag-drop-503"), Call.NONE).use { resp ->
-                    assertEquals(503, resp.status.code)
-                    assertEquals("0", resp.headers.get("Retry-After"))
-                    assertEquals("busy", resp.body.string())
+    fun `503 Retry-After mask falls back cleanly when BYO proxyAuthenticator drops request tags`() {
+        val proxy407 =
+            (
+                "HTTP/1.1 407 Proxy Authentication Required\r\n" +
+                    "Proxy-Authenticate: Basic realm=\"test\"\r\n" +
+                    "Content-Length: 0\r\n" +
+                    "Connection: close\r\n\r\n"
+            ).toByteArray(Charsets.US_ASCII)
+        val proxy503 =
+            buildRawHttpResponse(
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: caf".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0xC3.toByte(), 0xA9.toByte()),
+                "\r\nRetry-After: 0\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy"
+                    .toByteArray(Charsets.US_ASCII),
+            )
+        val unexpected200 =
+            (
+                "HTTP/1.1 200 OK\r\n" +
+                    "Content-Length: 16\r\n" +
+                    "Connection: close\r\n\r\nunexpected-retry"
+            ).toByteArray(Charsets.US_ASCII)
+        val proxyAuthCalls = AtomicInteger(0)
+        val tagDroppingProxyAuth =
+            okhttp3.Authenticator { _, response ->
+                if (response.request.header("Proxy-Authorization") != null) {
+                    null
+                } else {
+                    proxyAuthCalls.incrementAndGet()
+                    // Rebuild without copying tags, dropping RetryAfterMask's OriginalHeadersHolder.
+                    okhttp3.Request.Builder()
+                        .url(response.request.url)
+                        .header("Proxy-Authorization", "Basic dXNlcjpwYXNz")
+                        .get()
+                        .build()
                 }
             }
-        assertEquals(1, tagDropCalls.get(), "tag-dropped fallback must still suppress 503 resend")
+        serveRawSequence(proxy407, proxy503, unexpected200) { proxyPort, requestsServed ->
+            val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", proxyPort))
+            val byoClient = OkHttpClient.Builder().proxy(proxy).proxyAuthenticator(tagDroppingProxyAuth).build()
+            try {
+                OkHttpTransport.create(byoClient).use { okTransport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(URL("http://proxy-target.invalid/tag-drop-503"))
+                            .build()
+                    okTransport.execute(req, Call.NONE).use { resp ->
+                        assertEquals(503, resp.status.code)
+                        assertEquals(listOf("café", "0"), resp.headers.values("Retry-After"))
+                        assertTrue(
+                            resp.headers.names().none { it.startsWith("X-Dexpace-Mask-", ignoreCase = true) },
+                            "fallback mask header must be stripped before returning to caller",
+                        )
+                        assertEquals("busy", resp.body.string())
+                    }
+                }
+            } finally {
+                byoClient.dispatcher.executorService.shutdown()
+                byoClient.connectionPool.evictAll()
+            }
+            assertEquals(1, proxyAuthCalls.get(), "proxyAuthenticator must run once on 407")
+            assertEquals(2, requestsServed.get(), "tag-dropped fallback must suppress 503 resend after 407 retry")
+        }
     }
 
     @Test
