@@ -27,6 +27,7 @@ import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.toPositiveMillis
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
+import org.dexpace.sdk.transport.okhttp.internal.RetryAfterMask
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.EOFException
 import java.io.IOException
@@ -74,7 +75,7 @@ public class OkHttpTransport private constructor(
     private val owned: Boolean,
     droppedHeaderLogging: DroppedHeaderLogging,
 ) : HttpTransport {
-    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging)
+    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging, sendIdentityAcceptEncoding = owned)
     private val responseAdapter = ResponseAdapter(log)
 
     /**
@@ -293,7 +294,8 @@ public class OkHttpTransport private constructor(
          *
          * Interceptors installed on [client] run beneath the SDK's secret check on every request
          * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`
-         * (#274) is not controlled by any client setting and remains OkHttp's native behaviour.
+         * is suppressed while leaving caller interceptors and the SDK response observing the real
+         * `Retry-After` header.
          *
          * **Proxy authentication stays the caller's.** OkHttp hands the client's
          * `proxyAuthenticator` every 407 a call receives on a route through an HTTP proxy, a 407
@@ -343,15 +345,20 @@ public class OkHttpTransport private constructor(
         public fun builder(): Builder = Builder.create()
 
         /**
-         * Turns off OkHttp's own redirect following, connection-failure retries and origin
-         * authentication, so the SDK pipeline's Redirect, Retry and Auth slots and its secret check
-         * see every hop (TRANSPORT-1, TRANSPORT-2, TRANSPORT-35).
+         * Turns off OkHttp's own redirect following, connection-failure retries, origin
+         * authentication, and `503` + `Retry-After: 0` follow-ups so the SDK pipeline's Redirect,
+         * Retry and Auth slots and its secret check see every hop (TRANSPORT-1, TRANSPORT-2,
+         * TRANSPORT-35).
          */
         private fun OkHttpClient.Builder.disableNativeFollowUps(): OkHttpClient.Builder =
-            followRedirects(false)
-                .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
-                .authenticator(Authenticator.NONE)
+            apply {
+                followRedirects(false)
+                followSslRedirects(false)
+                retryOnConnectionFailure(false)
+                authenticator(Authenticator.NONE)
+                networkInterceptors().add(0, RetryAfterMask.maskInterceptor)
+                interceptors().add(RetryAfterMask.restoreInterceptor)
+            }
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after

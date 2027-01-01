@@ -56,6 +56,45 @@ class ResponseAdapterInboundTest {
         }
     }
 
+    @Test
+    fun `adapt unfolds obs-fold entries, trims OWS, drops orphan fold, and parses unfolded Content-Type`() {
+        // Use OkHttp's internal Headers.Builder.addLenient (the same method HeadersReader calls on
+        // HTTP/1.1 sockets) because the public addUnsafeNonAscii still rejects leading whitespace
+        // in header names.
+        val builder = Headers.Builder()
+        val addLenient =
+            Headers.Builder::class.java.getDeclaredMethod("addLenient\$okhttp", String::class.java, String::class.java)
+        addLenient.isAccessible = true
+        addLenient.invoke(builder, " X-Orphan", "ignored")
+        addLenient.invoke(builder, "X-Url", "one")
+        addLenient.invoke(builder, "  http", "//h/x: two")
+        addLenient.invoke(builder, "X-Tab", "alpha")
+        addLenient.invoke(builder, "\tbeta", "gamma")
+        addLenient.invoke(builder, "Location", "")
+        addLenient.invoke(builder, " https", "//example.test/dest")
+        addLenient.invoke(builder, "Content-Type", "text/plain;")
+        addLenient.invoke(builder, "", "charset=ISO-8859-1")
+        val okResponse =
+            Response.Builder()
+                .request(OkRequest.Builder().url("http://example.test/inbound").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .headers(builder.build())
+                .body("caf\u00e9".toByteArray(Charsets.ISO_8859_1).toResponseBody(null))
+                .build()
+        val adapter = ResponseAdapter(ClientLogger("test.ResponseAdapterInboundTest"))
+
+        adapter.adapt(simpleRequest(), okResponse).use { sdkResponse ->
+            assertNull(sdkResponse.headers.get(" X-Orphan"))
+            assertEquals("one http://h/x: two", sdkResponse.headers.get("X-Url"))
+            assertEquals("alpha beta:gamma", sdkResponse.headers.get("X-Tab"))
+            assertEquals("https://example.test/dest", sdkResponse.headers.get("Location"))
+            assertEquals(Charsets.ISO_8859_1, sdkResponse.body.mediaType()?.charset)
+            assertEquals("café", sdkResponse.body.string())
+        }
+    }
+
     private fun simpleRequest(): SdkRequest =
         SdkRequest.builder()
             .method(Method.GET)

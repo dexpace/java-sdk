@@ -1245,4 +1245,411 @@ class OkHttpTransportTest {
         }
         assertEquals(0, server.requestCount, "rejected ws/wss URLs must never reach MockWebServer")
     }
+
+    @Test
+    fun `503 with Retry-After zero is not resent and caller interceptors see the real header`() {
+        val replayablePost =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/retry-after-503").toUrl())
+                .body(RequestBody.create("payload", CommonMediaTypes.TEXT_PLAIN))
+                .build()
+
+        for (managed in listOf(true, false)) {
+            val label = if (managed) "managed" else "byo"
+            val callCounter = AtomicInteger(0)
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        if (callCounter.incrementAndGet() == 1) {
+                            MockResponse.Builder()
+                                .code(503)
+                                .addHeader("Retry-After", "0")
+                                .body("busy")
+                                .build()
+                        } else {
+                            MockResponse.Builder().code(200).body("should-not-retry").build()
+                        }
+                }
+
+            val networkSeen = AtomicReference<List<String>>()
+            val appSeen = AtomicReference<List<String>>()
+            val networkRecorder =
+                Interceptor { chain ->
+                    chain.proceed(chain.request()).also { resp ->
+                        networkSeen.set(resp.headers.values("Retry-After"))
+                    }
+                }
+            val appRecorder =
+                Interceptor { chain ->
+                    chain.proceed(chain.request()).also { resp ->
+                        appSeen.set(resp.headers.values("Retry-After"))
+                    }
+                }
+
+            val byoClient =
+                if (managed) {
+                    null
+                } else {
+                    OkHttpClient.Builder()
+                        .addNetworkInterceptor(networkRecorder)
+                        .addInterceptor(appRecorder)
+                        .build()
+                }
+            val candidate =
+                if (managed) {
+                    OkHttpTransport.builder().buildWith(
+                        OkHttpClient.Builder()
+                            .addNetworkInterceptor(networkRecorder)
+                            .addInterceptor(appRecorder),
+                    )
+                } else {
+                    OkHttpTransport.create(byoClient!!)
+                }
+            try {
+                candidate.use { okTransport ->
+                    okTransport.execute(replayablePost, Call.NONE).use { response ->
+                        assertEquals(503, response.status.code, "$label: must return 503, not retry to 200")
+                        assertEquals(listOf("0"), response.headers.values("Retry-After"), "$label: SDK response header")
+                        assertEquals("busy", response.body.string(), "$label: response body")
+                    }
+                }
+                assertEquals(1, callCounter.get(), "$label: server must receive exactly one request")
+                assertEquals(
+                    listOf("0"),
+                    networkSeen.get(),
+                    "$label: caller network interceptor must see real Retry-After, not masked header",
+                )
+                assertEquals(
+                    listOf("0"),
+                    appSeen.get(),
+                    "$label: caller application interceptor must see real Retry-After",
+                )
+            } finally {
+                byoClient?.dispatcher?.executorService?.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun `managed client sends Accept-Encoding identity when absent and preserves raw gzip while BYO is untouched`() {
+        val plain = "hello compressed world".repeat(16)
+        val compressed = gzipBytes(plain.toByteArray(Charsets.UTF_8))
+
+        // 1. Managed client without Accept-Encoding sends identity and returns raw compressed bytes + header.
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Encoding", "gzip")
+                .body(okio.Buffer().write(compressed))
+                .build(),
+        )
+        transport.execute(simpleGet("/managed-gzip"), Call.NONE).use { response ->
+            assertEquals("gzip", response.headers.get("Content-Encoding"))
+            assertContentEquals(compressed, response.body.bytes())
+        }
+        val managedWire = server.takeRequest()
+        assertEquals("identity", managedWire.headers["Accept-Encoding"])
+
+        // 2. Managed client preserves an explicit caller Accept-Encoding header.
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val explicitReq =
+            Request.builder()
+                .method(Method.GET)
+                .url(server.url("/managed-explicit").toUrl())
+                .addHeader("Accept-Encoding", "gzip")
+                .build()
+        transport.execute(explicitReq, Call.NONE).use { assertEquals(200, it.status.code) }
+        val explicitWire = server.takeRequest()
+        assertEquals("gzip", explicitWire.headers["Accept-Encoding"])
+
+        // 3. BYO client is untouched: OkHttp adds Accept-Encoding: gzip and transparently inflates.
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Encoding", "gzip")
+                .body(okio.Buffer().write(compressed))
+                .build(),
+        )
+        val byoClient = OkHttpClient()
+        try {
+            OkHttpTransport.create(byoClient).use { byoTransport ->
+                byoTransport.execute(simpleGet("/byo-gzip"), Call.NONE).use { response ->
+                    assertNull(response.headers.get("Content-Encoding"), "BYO OkHttp inflates gzip transparently")
+                    assertEquals(plain, response.body.string())
+                }
+            }
+            val byoWire = server.takeRequest()
+            assertEquals("gzip", byoWire.headers["Accept-Encoding"])
+        } finally {
+            byoClient.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test
+    fun `raw socket obs-text yields UTF-8 for valid sequences and replacement char for lone 0xE9`() {
+        val rawResponse =
+            buildRawHttpResponse(
+                "HTTP/1.1 200 OK\r\n".toByteArray(Charsets.US_ASCII),
+                "X-Utf8: caf".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0xC3.toByte(), 0xA9.toByte()),
+                "\r\nX-Latin: caf".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0xE9.toByte()),
+                "\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray(Charsets.US_ASCII),
+            )
+        serveRawOnce(rawResponse) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { response ->
+                assertEquals("café", response.headers.get("X-Utf8"))
+                assertEquals("caf\uFFFD", response.headers.get("X-Latin"))
+                assertEquals("ok", response.body.string())
+            }
+        }
+    }
+
+    @Test
+    fun `raw socket obs-fold headers unfold without adding space after colon and Content-Type charset applies`() {
+        val isoBody = "caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte())
+        val rawHeaders =
+            "HTTP/1.1 200 OK\r\n" +
+                " X-Orphan: ignored\r\n" +
+                "X-Simple: a\r\n b\r\n" +
+                "X-Safe: a\r\n X-Injected: evil\r\n" +
+                "X-Tab: alpha\r\n\tbeta: gamma\r\n" +
+                "X-Url: one\r\n  http://h/x: two\r\n" +
+                "Location:\r\n https://h/x\r\n" +
+                "Content-Type: text/plain;\r\n charset=ISO-8859-1\r\n" +
+                "Content-Length: ${isoBody.size}\r\n" +
+                "Connection: close\r\n\r\n"
+        val rawResponse = buildRawHttpResponse(rawHeaders.toByteArray(Charsets.US_ASCII), isoBody)
+        serveRawOnce(rawResponse) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { response ->
+                assertNull(response.headers.get(" X-Orphan"), "orphan leading fold must be dropped")
+                assertNull(response.headers.get("X-Orphan"), "orphan leading fold must not appear trimmed")
+                assertEquals("a b", response.headers.get("X-Simple"))
+                assertEquals("a X-Injected:evil", response.headers.get("X-Safe"))
+                assertNull(response.headers.get("X-Injected"), "folded line must not inject a separate header")
+                assertEquals("alpha beta:gamma", response.headers.get("X-Tab"))
+                assertEquals("one http://h/x: two", response.headers.get("X-Url"))
+                assertEquals("https://h/x", response.headers.get("Location"))
+                assertEquals(Charsets.ISO_8859_1, response.body.mediaType()?.charset)
+                assertEquals("café", response.body.string())
+            }
+        }
+    }
+
+    @Test
+    fun `http2 over TLS does not expose colon status pseudo-header`() {
+        val cert =
+            okhttp3.tls.HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val serverCerts = okhttp3.tls.HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val clientCerts = okhttp3.tls.HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        MockWebServer().use { tlsServer ->
+            tlsServer.useHttps(serverCerts.sslSocketFactory())
+            tlsServer.protocols = listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1)
+            tlsServer.start()
+            tlsServer.enqueue(MockResponse.Builder().code(200).addHeader("X-Test", "h2").body("ok").build())
+
+            OkHttpTransport.builder()
+                .buildWith(
+                    OkHttpClient.Builder()
+                        .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager),
+                )
+                .use { tlsTransport ->
+                    val req = Request.builder().method(Method.GET).url(tlsServer.url("/h2").toUrl()).build()
+                    tlsTransport.execute(req, Call.NONE).use { response ->
+                        assertEquals(Protocol.HTTP_2, response.protocol)
+                        assertNull(response.headers.get(":status"))
+                        assertTrue(response.headers.names().none { it.startsWith(':') })
+                        assertEquals("h2", response.headers.get("X-Test"))
+                        assertEquals("ok", response.body.string())
+                    }
+                }
+        }
+    }
+
+    @Test
+    fun `streamed body write failure wraps IOException with mayHaveReachedServer true and honours final cause`() {
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+
+        // 1. Over-length body (150,000 written for 100 KiB declared) -> non-retryable, sent once.
+        val overrunAttempts = AtomicInteger()
+        val overrunBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 100L * 1024L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                    overrunAttempts.incrementAndGet()
+                    sink.write(ByteArray(150_000))
+                    sink.flush()
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val overrunReq =
+            Request.builder().method(Method.POST).url(server.url("/overrun").toUrl()).body(overrunBody).build()
+        val overrunEx =
+            assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                pipeline.send(overrunReq).close()
+            }
+        assertFalse(overrunEx.isRetryable, "over-length write must not be retryable")
+        assertTrue(overrunEx.mayHaveReachedServer)
+        assertEquals(1, overrunAttempts.get(), "over-length write must be sent once")
+
+        // 2. IOException over a final NetworkException -> non-retryable, sent once.
+        val finalAttempts = AtomicInteger()
+        val finalCauseBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 128L * 1024L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                    finalAttempts.incrementAndGet()
+                    sink.write(ByteArray(100_000))
+                    sink.flush()
+                    throw IOException(
+                        "outer",
+                        NetworkException("final", isRetryable = false, mayHaveReachedServer = false),
+                    )
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val finalReq =
+            Request.builder().method(Method.POST).url(server.url("/final").toUrl()).body(finalCauseBody).build()
+        val finalEx =
+            assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                pipeline.send(finalReq).close()
+            }
+        assertFalse(finalEx.isRetryable, "IOException over final NetworkException must not be retryable")
+        assertTrue(finalEx.mayHaveReachedServer)
+        assertEquals(1, finalAttempts.get(), "final cause failure must be sent once")
+
+        // 3. ConnectException thrown after 100,000 bytes -> mayHaveReachedServer = true.
+        val noRetry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder().maxRetries(0).build()
+        val noRetryPipeline = HttpPipeline.builder(transport).install(noRetry).build()
+        val connectAfterWriteBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 128L * 1024L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                    sink.write(ByteArray(100_000))
+                    sink.flush()
+                    throw java.net.ConnectException("nested connect refused")
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val connectReq =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/connect-after-write").toUrl())
+                .body(connectAfterWriteBody)
+                .build()
+        val connectEx =
+            assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                noRetryPipeline.send(connectReq).close()
+            }
+        assertTrue(connectEx.mayHaveReachedServer, "failure after writing 100,000 bytes may have reached server")
+
+        // 4. IllegalStateException propagates unchanged after 1 attempt.
+        val boom = IllegalStateException("serializer bug")
+        val bugAttempts = AtomicInteger()
+        val bugBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 70_000L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                    bugAttempts.incrementAndGet()
+                    sink.write(ByteArray(1024))
+                    sink.flush()
+                    throw boom
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val bugReq =
+            Request.builder().method(Method.POST).url(server.url("/bug").toUrl()).body(bugBody).build()
+        val thrown =
+            assertFailsWith<IllegalStateException> {
+                pipeline.send(bugReq).close()
+            }
+        assertSame(boom, thrown)
+        assertEquals(1, bugAttempts.get(), "non-IO body bug must not be retried")
+    }
+
+    private fun gzipBytes(raw: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(raw) }
+        return out.toByteArray()
+    }
+
+    private fun buildRawHttpResponse(vararg chunks: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (chunk in chunks) {
+            out.write(chunk)
+        }
+        return out.toByteArray()
+    }
+
+    private fun serveRawOnce(
+        rawResponse: ByteArray,
+        block: (URL) -> Unit,
+    ) {
+        ServerSocket(0, 4, java.net.InetAddress.getLoopbackAddress()).use { listener ->
+            val serverThread =
+                Thread {
+                    try {
+                        listener.accept().use { socket ->
+                            val input = socket.getInputStream()
+                            var state = 0
+                            while (state < 4) {
+                                val b = input.read()
+                                if (b == -1) break
+                                state =
+                                    when {
+                                        (state == 0 || state == 2) && b == '\r'.code -> state + 1
+                                        (state == 1 || state == 3) && b == '\n'.code -> state + 1
+                                        b == '\r'.code -> 1
+                                        else -> 0
+                                    }
+                            }
+                            socket.getOutputStream().apply {
+                                write(rawResponse)
+                                flush()
+                            }
+                        }
+                    } catch (_: IOException) {
+                        // Server closed during teardown.
+                    }
+                }
+            serverThread.isDaemon = true
+            serverThread.start()
+            try {
+                block(URL("http://127.0.0.1:${listener.localPort}/raw"))
+            } finally {
+                listener.close()
+                serverThread.join(TimeUnit.SECONDS.toMillis(5))
+            }
+        }
+    }
 }
