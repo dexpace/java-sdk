@@ -11,7 +11,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 plugins {
     // Unpublished build-time verification module: compiles one isolated source set per published
     // module with that module as its sole declared dependency so any missing `api(...)` declaration
-    // breaks the build (#273, CD-34, NFR-21).
+    // breaks the build (#273, NFR-21).
     kotlin("jvm")
 }
 
@@ -51,6 +51,7 @@ val publishedModules =
         "asyncCoroutines" to ":sdk-async-coroutines",
         "asyncReactor" to ":sdk-async-reactor",
         "asyncNetty" to ":sdk-async-netty",
+        "pluginTesting" to ":sdk-plugin-testing",
     )
 
 publishedModules.forEach { (sourceSetName, modulePath) ->

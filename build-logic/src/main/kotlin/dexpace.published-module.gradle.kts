@@ -7,14 +7,13 @@
 
 // Convention plugin for every module that is published to Maven Central. It carries the
 // `maven-publish` + `signing` setup, the shared POM metadata, the staging repository, and the
-// CI-gated signing configuration that was previously copied verbatim into all nine module
-// build scripts.
+// CI-gated signing configuration across every published library module and the `sdk-bom` platform.
 //
-// A module opts in with `plugins { id("dexpace.published-module") }`. The publication name,
-// coordinates, POM, repository, and signing behaviour are then identical across modules; the
-// `name`/`description` fields derive from `project.name`, so a module needs no further
-// publishing configuration. A module that must NOT be published simply does not apply this
-// plugin.
+// A module opts in with `plugins { id("dexpace.published-module") }`. Kotlin JVM modules publish
+// their `java` component as `library`, and `java-platform` modules (such as `sdk-bom`) publish
+// their `javaPlatform` component as `bom`. The coordinates, POM, repository, and signing behaviour
+// are shared across modules; `name`/`description` derive from `project.name`. A module that must
+// NOT be published simply omits this plugin.
 
 plugins {
     `maven-publish`
@@ -26,17 +25,14 @@ plugins {
 // carries the shared `org.dexpace` coordinates and current version by the time this plugin runs —
 // a coordinate bump is a one-line edit in that file.
 
-// The `library` publication is built from the `java` software component, which only exists once a
-// `java`/`java-library`/`kotlin("jvm")` plugin is applied. Every current consumer applies
-// `kotlin("jvm")`, but this plugin neither applies nor requires one, so the whole publication +
-// signing setup is guarded on the Kotlin JVM plugin. Without the guard, a module that opted in
-// without a Java/Kotlin plugin would fail with an opaque "SoftwareComponent with name java not
-// found".
-pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+fun configurePublication(
+    publicationName: String,
+    componentName: String,
+) {
     publishing {
         publications {
-            create<MavenPublication>("library") {
-                from(components["java"])
+            create<MavenPublication>(publicationName) {
+                from(components[componentName])
                 pom {
                     name.set(project.name)
                     description.set("Dexpace Java SDK — ${project.name}")
@@ -63,7 +59,7 @@ pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
             }
         }
         repositories {
-            // Local staging repository. CI must override this to publish to a real remote.
+            // Local staging repository uploaded by CI as a single Central Portal bundle.
             maven {
                 name = "local"
                 url = uri(rootProject.layout.buildDirectory.dir("staging-repo"))
@@ -79,6 +75,16 @@ pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         if (!signingKey.isNullOrBlank() && !signingPassword.isNullOrBlank()) {
             useInMemoryPgpKeys(signingKey, signingPassword)
         }
-        sign(publishing.publications["library"])
+        sign(publishing.publications[publicationName])
     }
+}
+
+// Guard publication setup on the component-producing plugin so a module without either fails cleanly
+// rather than with an opaque missing-component error.
+pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+    configurePublication(publicationName = "library", componentName = "java")
+}
+
+pluginManager.withPlugin("java-platform") {
+    configurePublication(publicationName = "bom", componentName = "javaPlatform")
 }

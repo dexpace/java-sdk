@@ -31,14 +31,17 @@ include("sdk-transport-okhttp")
 include("sdk-transport-jdkhttp")
 include("sdk-serde-jackson")
 
-// Unpublished conformance kit (HttpTransportContract, PluginHarness, HttpPluginContract).
-// Targets Java 8 so every module's test suite can depend on it; excluded from publication and
-// binary-compatibility snapshots, included in the root Kover aggregate (SD-76, SD-77).
+// Maven BOM constraining every published library module to one aligned version (#457).
+include("sdk-bom")
+
+// Published Java 8 conformance kit (HttpTransportContract, HttpPluginContract, PluginHarness,
+// IoProviderContract, SerdeContract), included in publication, binary-compatibility snapshots,
+// and the root Kover aggregate (SD-76, SD-77, #455, #547).
 include("sdk-plugin-testing")
 
 // Unpublished OpenTelemetry tracer bridge (SD-102). Targets Java 8; excluded from publication
-// and binary-compatibility snapshots until the BOM/support-matrix work lands, included in the
-// root Kover aggregate.
+// and binary-compatibility snapshots pending OpenTelemetry publication and support policy (#213),
+// included in the root Kover aggregate.
 include("sdk-instrumentation-otel")
 
 // Test-only, unpublished: runs R8 against a consumer of the SDK to verify the toolkit survives
@@ -56,5 +59,5 @@ include("sdk-example")
 include("sdk-benchmarks")
 
 // Test-only, unpublished: compiles one isolated source set per published module with that module as
-// its sole dependency so missing `api(...)` declarations fail the build (#273, CD-34).
+// its sole dependency so missing `api(...)` declarations fail the build (#273, NFR-21).
 include("sdk-consumer-test")

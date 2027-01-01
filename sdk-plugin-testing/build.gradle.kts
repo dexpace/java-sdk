@@ -13,9 +13,10 @@ plugins {
     id("org.jetbrains.kotlinx.kover")
     // Registers `testOnJdk21` and runs it in `check` (build-logic/src/main/kotlin/dexpace.jdk21-tests.gradle.kts).
     id("dexpace.jdk21-tests")
+    id("dexpace.published-module")
 }
 
-// Unpublished conformance kit (SD-76, SD-77): targets Java 8 (inherited from the root build)
+// Published conformance kit (SD-76, SD-77): targets Java 8 (inherited from the root build)
 // so every module's test suite — including Java 8 modules — can depend on it.
 
 tasks.withType<KotlinCompile>().configureEach {

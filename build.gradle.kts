@@ -94,18 +94,19 @@ tasks.named("check") {
     dependsOn(":sdk-benchmarks:verifyAllocations")
 }
 
-// Keep the unpublished modules out of the binary-compatibility snapshot. None ships a public
-// artifact, so none needs a committed `.api` file; without these exclusions apiCheck would
-// demand one (and apiDump would generate a spurious snapshot for an unpublished module).
-//   - `sdk-plugin-testing`: the unpublished internal contract-test kit (included in Kover).
-//   - `sdk-instrumentation-otel`: the unpublished OpenTelemetry tracer bridge (included in Kover).
-//   - `sdk-shrink-test`: the test-only R8 shrink-survival guard (excluded from Kover).
-//   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI;
+// Keep unpublished modules and the bytecode-less BOM platform out of binary-compatibility
+// snapshots. Without these exclusions apiCheck would demand `.api` files for modules that ship no
+// public JVM ABI:
+//   - `sdk-bom`: published Maven BOM (`java-platform`; ships a POM only, no classes or ABI).
+//   - `sdk-instrumentation-otel`: unpublished OpenTelemetry tracer bridge (included in Kover).
+//   - `sdk-shrink-test`: test-only R8 shrink-survival guard (excluded from Kover).
+//   - `sdk-example`: runnable end-to-end usage sample (an `application` module, no stable ABI;
 //     excluded from Kover).
-//   - `sdk-benchmarks`: the JMH allocation-gate module (no published artifact or ABI; excluded
-//     from Kover).
+//   - `sdk-benchmarks`: JMH allocation-gate module (no published artifact or ABI; excluded from
+//     Kover).
+//   - `sdk-consumer-test`: test-only consumer-classpath verifier (excluded from Kover).
 apiValidation {
-    ignoredProjects += "sdk-plugin-testing"
+    ignoredProjects += "sdk-bom"
     ignoredProjects += "sdk-instrumentation-otel"
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
