@@ -45,12 +45,7 @@ internal class ResponseAdapter(
                     // OkHttp splits a folded line at its first colon when it contains one. Drop
                     // leading whitespace on the name and add nothing after the colon so folded
                     // URLs such as `http://h/x: two` survive intact.
-                    previous.value +=
-                        if (name.isEmpty()) {
-                            " $value"
-                        } else {
-                            " ${name.trimStart(' ', '\t')}:$value"
-                        }
+                    previous.appendFold(name, value)
                 } else {
                     fields.add(Field(name, value))
                 }
@@ -60,7 +55,7 @@ internal class ResponseAdapter(
                 ResponseAssembly.addInboundHeader(
                     headersBuilder = headersBuilder,
                     name = field.name,
-                    value = field.value.trim(' ', '\t'),
+                    value = field.value().trim(' ', '\t'),
                     logger = logger,
                     droppedEvent = "transport.okhttp.response.header.dropped",
                 )
@@ -86,8 +81,25 @@ internal class ResponseAdapter(
 
     private class Field(
         val name: String,
-        var value: String,
-    )
+        private val firstValue: String,
+    ) {
+        private var folded: StringBuilder? = null
+
+        fun appendFold(
+            continuationName: String,
+            continuationValue: String,
+        ) {
+            val sb = folded ?: StringBuilder(firstValue).also { folded = it }
+            sb.append(' ')
+            if (continuationName.isEmpty()) {
+                sb.append(continuationValue)
+            } else {
+                sb.append(continuationName.trimStart(' ', '\t')).append(':').append(continuationValue)
+            }
+        }
+
+        fun value(): String = folded?.toString() ?: firstValue
+    }
 
     private fun toSdkProtocol(p: OkProtocol): Protocol =
         when (p) {

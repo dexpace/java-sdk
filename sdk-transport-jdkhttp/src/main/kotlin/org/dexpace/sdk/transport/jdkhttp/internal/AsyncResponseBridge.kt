@@ -44,10 +44,15 @@ internal fun bridgeAsyncResponse(
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         when {
-            error != null ->
-                result.completeExceptionally(
-                    TransportFailures.classifyAsync(normalizeTransportFailure(error), call),
-                )
+            error != null -> {
+                val bodyFailure = findBodyWriteFailure(error)?.original
+                if (bodyFailure != null && bodyFailure !is IOException) {
+                    result.completeExceptionally(bodyFailure)
+                } else {
+                    val normalized = bodyFailure ?: normalizeJdkFailure(error)
+                    result.completeExceptionally(TransportFailures.classifyAsync(normalized, call))
+                }
+            }
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             result.isDone -> closeQuietly(jdkResponse.body())
@@ -83,14 +88,20 @@ internal fun bridgeAsyncResponse(
 
 /**
  * Classifies [error], what a JDK `sendAsync` future failed with, on the thread that called `execute` and
- * awaited it. The JDK delivers it as it does to an async caller, but an interrupt of this thread is the
- * caller's own and ends the call whatever the failure's type (TRANSPORT-32).
+ * awaited it. When a [BodyWriteFailure] carries a non-[IOException] thrown by the request body itself
+ * (including [UncheckedIOException] or `CompletionException`), returns it unchanged without passing it
+ * through [TransportFailures] or [Futures.unwrap] (TRANSPORT-18). Otherwise, an interrupt of this thread
+ * is the caller's own and ends the call (TRANSPORT-32).
  */
 internal fun classifyExecutionFailure(
     error: ExecutionException,
     call: Call,
 ): Throwable {
-    val cause = normalizeTransportFailure(error)
+    val bodyFailure = findBodyWriteFailure(error)?.original
+    if (bodyFailure != null && bodyFailure !is IOException) {
+        return bodyFailure
+    }
+    val cause = bodyFailure ?: normalizeJdkFailure(error)
     val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
     return if (io != null && Thread.currentThread().isInterrupted) {
         TransportFailures.classify(io, call)
@@ -100,15 +111,11 @@ internal fun classifyExecutionFailure(
 }
 
 /**
- * Returns the original failure carried by a [BodyWriteFailure] in [error]'s cause chain, if any,
- * so non-`IOException` body failures propagate unchanged and non-retryable length-mismatch or
- * classified [org.dexpace.sdk.core.client.NetworkException]s keep their flags (TRANSPORT-18).
- * Otherwise unwraps [error] and turns the JDK client's own [InternalError] (raised when an HTTP/2
- * upload takes window just after the server's early answer closed its stream) into an
- * [IOException] (TRANSPORT-20).
+ * Unwraps [error] and turns the JDK client's own [InternalError] (raised when an HTTP/2 upload
+ * takes window just after the server's early answer closed its stream) into an [IOException]
+ * (TRANSPORT-20).
  */
-private fun normalizeTransportFailure(error: Throwable): Throwable {
-    findBodyWriteFailure(error)?.let { return it.original }
+private fun normalizeJdkFailure(error: Throwable): Throwable {
     val cause = Futures.unwrap(error)
     return if (cause is InternalError) IOException(cause.message, cause) else cause
 }

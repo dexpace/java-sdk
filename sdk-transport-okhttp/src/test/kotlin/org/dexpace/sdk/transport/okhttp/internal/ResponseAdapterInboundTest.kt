@@ -95,6 +95,38 @@ class ResponseAdapterInboundTest {
         }
     }
 
+    @Test
+    fun `adapt unfolds 10000 obs-fold continuation lines in linear time`() {
+        val builder = Headers.Builder()
+        val addLenient =
+            Headers.Builder::class.java.getDeclaredMethod("addLenient\$okhttp", String::class.java, String::class.java)
+        addLenient.isAccessible = true
+        addLenient.invoke(builder, "X-Fold", "a")
+        val continuations = 10_000
+        repeat(continuations) {
+            addLenient.invoke(builder, "", "b")
+        }
+        val okResponse =
+            Response.Builder()
+                .request(OkRequest.Builder().url("http://example.test/inbound").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .headers(builder.build())
+                .body("ok".toResponseBody(null))
+                .build()
+        val adapter = ResponseAdapter(ClientLogger("test.ResponseAdapterInboundTest"))
+
+        val startNanos = System.nanoTime()
+        adapter.adapt(simpleRequest(), okResponse).use { sdkResponse ->
+            val unfolded = sdkResponse.headers.get("X-Fold")
+            assertEquals(1 + continuations * 2, unfolded?.length)
+            assertEquals("a" + " b".repeat(continuations), unfolded)
+        }
+        val elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+        kotlin.test.assertTrue(elapsedMs < 2_000L, "unfolding 10,000 lines must stay linear, took $elapsedMs ms")
+    }
+
     private fun simpleRequest(): SdkRequest =
         SdkRequest.builder()
             .method(Method.GET)

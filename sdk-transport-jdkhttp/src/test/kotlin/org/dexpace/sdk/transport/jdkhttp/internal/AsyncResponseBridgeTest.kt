@@ -85,8 +85,12 @@ class AsyncResponseBridgeTest {
         val illegalState = IllegalStateException("serializer bug")
         val assertionError = AssertionError("body bug")
         val userInternalError = InternalError("user internal error")
+        val uncheckedIo = UncheckedIOException("body unchecked io", IOException("inner"))
+        val completionIo = java.util.concurrent.CompletionException("body completion io", IOException("inner"))
 
-        for (original in listOf<Throwable>(illegalState, assertionError, userInternalError)) {
+        val nonIoFailures =
+            listOf<Throwable>(illegalState, assertionError, userInternalError, uncheckedIo, completionIo)
+        for (original in nonIoFailures) {
             val wrapped = IOException("jdk wrap", BodyWriteFailure(original, "write failed"))
             val inFlight = CompletableFuture.failedFuture<HttpResponse<InputStream>>(wrapped)
             val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }

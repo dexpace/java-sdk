@@ -81,8 +81,17 @@ class HttpTransportContractSelfTest {
                 "remainingZeroAtWatchdogArmingStillBoundsHeaders",
                 "hostHeaderIsDroppedInFavourOfUrlAuthority",
                 "defaultPipelineResolvesRelativeRedirectLocationsPerRfc3986",
+                "perCallTimeoutAppliesOnlyToThatCallAndLeavesClientUntouched",
                 "nativeRejectedHeaderIsDroppedWhileValidHeadersAndBodyDispatch",
+                "closeLeavesUnmanagedClientUsable",
+                "singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest",
+                "bodyWriteRuntimeExceptionPropagatesUnchangedAndIsNotRetried",
+                "bodyWriteIoExceptionIsRetriedAtSmallAndLargeSizes",
+                "knownLengthMismatchIsNonRetryableAtSmallAndLargeSizes",
+                "streamedBodyFailureAfterWritingReportsMayHaveReachedServerAndHonoursFinalCause",
+                "connectionRefusedSurfacesAsRetryableNotReachedNetworkException",
                 "nonStandardStatusCodesSurfaceFaithfullyWithReadableAndCloseableBody",
+                "responseBodyStreamsLazilyAndCloseReleasesConnection",
                 "serviceUnavailableWithZeroRetryAfterIsNotNativelyResent",
                 "rawSocketUtf8AndFoldedHeadersAgreeAcrossTransports",
             )
@@ -115,6 +124,8 @@ class HttpTransportContractSelfTest {
                 CloseClearsInterruptFaultContract::class.java to
                     "closeIsIdempotentAndPreservesInterruptFlag",
                 DoubleWriteSingleUseFaultContract::class.java to
+                    "singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest",
+                FailedWriteDispatchesFaultContract::class.java to
                     "singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest",
                 WrapRuntimeAsNetworkFaultContract::class.java to
                     "bodyWriteRuntimeExceptionPropagatesUnchangedAndIsNotRetried",
@@ -342,6 +353,34 @@ internal class DoubleWriteSingleUseFaultContract : FaultyTransportContractBase()
                 val body = request.body
                 if (body != null && !body.isReplayable()) {
                     body.writeTo(Io.provider.buffer())
+                }
+                return delegate.execute(request, call)
+            }
+        }
+}
+
+/** Violates TRANSPORT-17 by letting a failed body write complete a request on the wire before throwing. */
+@Tag("known-bad")
+internal class FailedWriteDispatchesFaultContract : FaultyTransportContractBase() {
+    override fun wrapManaged(delegate: HttpTransport): HttpTransport =
+        object : HttpTransport by delegate {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response {
+                if (request.url.path == "/t17-fail") {
+                    val body = requireNotNull(request.body)
+                    val writeFailure =
+                        try {
+                            body.writeTo(Io.provider.buffer())
+                            null
+                        } catch (io: IOException) {
+                            io
+                        }
+                    // Dispatch a truncated request as an unshielded close would, then still fail.
+                    val truncated = Request.builder().method(Method.POST).url(request.url).build()
+                    delegate.execute(truncated, call).close()
+                    throw NetworkException("failed after completing truncated request", writeFailure)
                 }
                 return delegate.execute(request, call)
             }

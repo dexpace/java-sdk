@@ -1652,4 +1652,214 @@ class OkHttpTransportTest {
             }
         }
     }
+
+    @Test
+    fun `503 with UTF-8, lone 0xE9, or control-byte Retry-After preserves TRANSPORT-14`() {
+        val utf8Raw =
+            buildRawHttpResponse(
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: caf".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0xC3.toByte(), 0xA9.toByte()),
+                "\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy".toByteArray(Charsets.US_ASCII),
+            )
+        serveRawOnce(utf8Raw) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { resp ->
+                assertEquals(503, resp.status.code)
+                assertEquals("café", resp.headers.get("Retry-After"))
+            }
+        }
+
+        val loneE9Raw =
+            buildRawHttpResponse(
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: caf".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0xE9.toByte()),
+                "\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy".toByteArray(Charsets.US_ASCII),
+            )
+        serveRawOnce(loneE9Raw) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { resp ->
+                assertEquals(503, resp.status.code)
+                assertEquals("caf\uFFFD", resp.headers.get("Retry-After"))
+            }
+        }
+
+        val ctrlRaw =
+            buildRawHttpResponse(
+                "HTTP/1.1 503 Service Unavailable\r\nX-Good: ok\r\nRetry-After: 0".toByteArray(Charsets.US_ASCII),
+                byteArrayOf(0x01),
+                "\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy".toByteArray(Charsets.US_ASCII),
+            )
+        serveRawOnce(ctrlRaw) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { resp ->
+                assertEquals(503, resp.status.code)
+                assertEquals("ok", resp.headers.get("X-Good"))
+                assertNull(resp.headers.get("Retry-After"), "control-byte Retry-After must be dropped")
+            }
+        }
+    }
+
+    @Test
+    fun `503 with obs-fold continuation after Retry-After preserves header order`() {
+        val foldedHeaders =
+            "HTTP/1.1 503 Service Unavailable\r\n" +
+                "X-Foo: bar\r\n" +
+                "Retry-After: 120\r\n" +
+                " extra\r\n" +
+                "Content-Length: 4\r\n" +
+                "Connection: close\r\n\r\nbusy"
+        serveRawOnce(foldedHeaders.toByteArray(Charsets.US_ASCII)) { url ->
+            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).use { resp ->
+                assertEquals(503, resp.status.code)
+                assertEquals("bar", resp.headers.get("X-Foo"))
+                assertEquals("120 extra", resp.headers.get("Retry-After"))
+            }
+        }
+    }
+
+    @Test
+    fun `503 Retry-After mask preserves BYO gzip inflation`() {
+        val plain = "compressed busy payload".repeat(8)
+        val compressed = gzipBytes(plain.toByteArray(Charsets.UTF_8))
+        val byoCalls = AtomicInteger(0)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (byoCalls.incrementAndGet() == 1) {
+                        MockResponse.Builder()
+                            .code(503)
+                            .addHeader("Retry-After", "0")
+                            .addHeader("Content-Encoding", "gzip")
+                            .body(okio.Buffer().write(compressed))
+                            .build()
+                    } else {
+                        MockResponse.Builder().code(200).body("unexpected-retry").build()
+                    }
+            }
+        val byoClient = OkHttpClient()
+        try {
+            OkHttpTransport.create(byoClient).use { byoTransport ->
+                byoTransport.execute(simpleGet("/byo-503-gzip"), Call.NONE).use { resp ->
+                    assertEquals(503, resp.status.code)
+                    assertEquals("0", resp.headers.get("Retry-After"))
+                    assertNull(resp.headers.get("Content-Encoding"), "BridgeInterceptor gzip strip must survive")
+                    assertEquals(plain, resp.body.string())
+                }
+            }
+            assertEquals(1, byoCalls.get(), "BYO 503 + Retry-After: 0 must not resend")
+        } finally {
+            byoClient.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test
+    fun `503 Retry-After mask falls back cleanly when caller network interceptor drops request tags`() {
+        val tagDropCalls = AtomicInteger(0)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (tagDropCalls.incrementAndGet() == 1) {
+                        MockResponse.Builder().code(503).addHeader("Retry-After", "0").body("busy").build()
+                    } else {
+                        MockResponse.Builder().code(200).body("unexpected-retry").build()
+                    }
+            }
+        val tagDroppingInterceptor =
+            Interceptor { chain ->
+                val rebuilt = okhttp3.Request.Builder().url(chain.request().url).get().build()
+                chain.proceed(rebuilt)
+            }
+        OkHttpTransport.builder()
+            .buildWith(OkHttpClient.Builder().addNetworkInterceptor(tagDroppingInterceptor))
+            .use { okTransport ->
+                okTransport.execute(simpleGet("/tag-drop-503"), Call.NONE).use { resp ->
+                    assertEquals(503, resp.status.code)
+                    assertEquals("0", resp.headers.get("Retry-After"))
+                    assertEquals("busy", resp.body.string())
+                }
+            }
+        assertEquals(1, tagDropCalls.get(), "tag-dropped fallback must still suppress 503 resend")
+    }
+
+    @Test
+    fun `non-timeout InterruptedIOException from streamed body preserves identity on interrupted thread`() {
+        val iio = java.io.InterruptedIOException("body interrupted")
+        val body =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 1024L
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                    Thread.currentThread().interrupt()
+                    throw iio
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("never").build())
+        val req = Request.builder().method(Method.POST).url(server.url("/body-iio").toUrl()).body(body).build()
+        try {
+            val thrown = assertFailsWith<java.io.InterruptedIOException> { transport.execute(req, Call.NONE).close() }
+            assertSame(
+                iio,
+                thrown,
+                "non-timeout InterruptedIOException must pass through without NetworkException wrap",
+            )
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `http2 over TLS failed unknown-length body that closes its sink never dispatches`() {
+        val cert =
+            okhttp3.tls.HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val serverCerts = okhttp3.tls.HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val clientCerts = okhttp3.tls.HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        val dispatches = AtomicInteger(0)
+        MockWebServer().use { tlsServer ->
+            tlsServer.useHttps(serverCerts.sslSocketFactory())
+            tlsServer.protocols = listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1)
+            tlsServer.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        dispatches.incrementAndGet()
+                        return MockResponse.Builder().code(200).body("must-not-succeed").build()
+                    }
+                }
+            tlsServer.start()
+            OkHttpTransport.builder()
+                .buildWith(
+                    OkHttpClient.Builder()
+                        .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager),
+                )
+                .use { h2Transport ->
+                    val closeThenFail =
+                        object : RequestBody() {
+                            override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                            override fun contentLength(): Long = -1L
+
+                            override fun isReplayable(): Boolean = false
+
+                            override fun writeTo(sink: org.dexpace.sdk.core.io.BufferedSink) {
+                                sink.write(ByteArray(8 * 1024))
+                                sink.close()
+                                Thread.sleep(200L)
+                                throw IOException("failed after closing sink on H2")
+                            }
+                        }
+                    val req =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(tlsServer.url("/h2-t17-fail").toUrl())
+                            .body(closeThenFail)
+                            .build()
+                    assertFailsWith<NetworkException> { h2Transport.execute(req, Call.NONE).close() }
+                    assertEquals(0, dispatches.get(), "H2 server must never dispatch a truncated failed body")
+                }
+        }
+    }
 }

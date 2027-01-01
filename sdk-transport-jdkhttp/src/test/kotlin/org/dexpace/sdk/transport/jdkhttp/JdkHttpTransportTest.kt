@@ -3150,7 +3150,101 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `http2 over TLS streams known-length body, strips colon status, and handles mid-write and withheld failures`() {
+    fun `http2 over TLS streams known-length body and strips colon status pseudo-header`() {
+        withHttp2TlsServer { tlsServer, h2Transport ->
+            val payload = randomBytes(128 * 1024, seed = 504L)
+            tlsServer.enqueue(MockResponse.Builder().code(200).addHeader("X-H2", "yes").body("ok").build())
+            val wholeReq =
+                Request.builder()
+                    .method(Method.POST)
+                    .url(tlsServer.url("/h2-stream").toUrl())
+                    .body(RequestBody.create(payload, CommonMediaTypes.APPLICATION_OCTET_STREAM))
+                    .build()
+            h2Transport.execute(wholeReq).use { response ->
+                assertEquals(Protocol.HTTP_2, response.protocol, "must negotiate HTTP/2 over TLS")
+                assertEquals(200, response.status.code)
+                assertNull(response.headers.get(":status"), ":status pseudo-header must be stripped")
+                assertTrue(
+                    response.headers.names().none { it.startsWith(':') },
+                    "no HTTP/2 pseudo-header may appear in response headers: ${response.headers.names()}",
+                )
+                assertEquals("yes", response.headers.get("X-H2"))
+                assertEquals("ok", response.body.string())
+            }
+            val recorded = tlsServer.takeRequest()
+            assertEquals(payload.size.toString(), recorded.headers["Content-Length"])
+            assertContentEquals(payload, recorded.body?.toByteArray())
+        }
+    }
+
+    @Test
+    fun `http2 over TLS fails promptly on mid-write body IOException for sync and async`() {
+        withHttp2TlsServer { tlsServer, h2Transport ->
+            for (async in listOf(false, true)) {
+                tlsServer.enqueue(MockResponse.Builder().code(200).body("never").build())
+                val failReq =
+                    Request.builder()
+                        .method(Method.POST)
+                        .url(tlsServer.url("/h2-mid-fail-$async").toUrl())
+                        .body(
+                            PartialThenFailingBody(
+                                CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                                declaredLength = 128L * 1024L,
+                                replayable = false,
+                            ),
+                        )
+                        .build()
+                assertSendFailsPromptlyWith("simulated mid-write failure", "h2 async=$async") {
+                    if (async) {
+                        try {
+                            h2Transport.executeAsync(failReq, Call.NONE)
+                                .toCompletableFuture()
+                                .get(15, TimeUnit.SECONDS)
+                                .close()
+                        } catch (e: ExecutionException) {
+                            throw e.cause ?: e
+                        }
+                    } else {
+                        h2Transport.execute(failReq).close()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `http2 over TLS withholds final declared byte when body fails after every byte`() {
+        withHttp2TlsServer { tlsServer, h2Transport ->
+            val declared = 96 * 1024
+            val bytes = randomBytes(declared, seed = 5040L)
+            val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
+            tlsServer.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        dispatched.add(request)
+                        return MockResponse.Builder().code(200).build()
+                    }
+                }
+            val failure = IOException("failed after every declared h2 byte")
+            val endFailReq =
+                Request.builder()
+                    .method(Method.PUT)
+                    .url(tlsServer.url("/h2-end-fail").toUrl())
+                    .body(WriteAllThenWaitBody(bytes, proceed = null, failure))
+                    .build()
+            assertSendFailsPromptlyWith(failure.message!!, "h2 withheld final byte") {
+                h2Transport.execute(endFailReq).close()
+            }
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+            while (System.nanoTime() < deadline) {
+                val complete = dispatched.filter { it.failure == null && it.bodySize == declared.toLong() }
+                assertTrue(complete.isEmpty(), "server must never receive complete H2 body, got $complete")
+                Thread.sleep(50)
+            }
+        }
+    }
+
+    private fun withHttp2TlsServer(block: (MockWebServer, JdkHttpTransport) -> Unit) {
         val cert =
             okhttp3.tls.HeldCertificate.Builder()
                 .addSubjectAlternativeName("localhost")
@@ -3162,96 +3256,156 @@ class JdkHttpTransportTest {
             tlsServer.useHttps(serverCerts.sslSocketFactory())
             tlsServer.protocols = listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1)
             tlsServer.start()
-
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_2)
                 .buildWith(HttpClient.newBuilder().sslContext(clientCerts.sslContext()))
-                .use { h2Transport ->
-                    // 1. Streamed known-length body (> 64 KiB) arrives whole with Content-Length and no :status.
-                    val payload = randomBytes(128 * 1024, seed = 504L)
-                    tlsServer.enqueue(MockResponse.Builder().code(200).addHeader("X-H2", "yes").body("ok").build())
-                    val wholeReq =
-                        Request.builder()
-                            .method(Method.POST)
-                            .url(tlsServer.url("/h2-stream").toUrl())
-                            .body(RequestBody.create(payload, CommonMediaTypes.APPLICATION_OCTET_STREAM))
-                            .build()
-                    h2Transport.execute(wholeReq).use { response ->
-                        assertEquals(Protocol.HTTP_2, response.protocol, "must negotiate HTTP/2 over TLS")
-                        assertEquals(200, response.status.code)
-                        assertNull(response.headers.get(":status"), ":status pseudo-header must be stripped")
-                        assertTrue(
-                            response.headers.names().none { it.startsWith(':') },
-                            "no HTTP/2 pseudo-header may appear in response headers: ${response.headers.names()}",
-                        )
-                        assertEquals("yes", response.headers.get("X-H2"))
-                        assertEquals("ok", response.body.string())
-                    }
-                    val recorded = tlsServer.takeRequest()
-                    assertEquals(payload.size.toString(), recorded.headers["Content-Length"])
-                    assertContentEquals(payload, recorded.body?.toByteArray())
-
-                    // 2. Mid-write IOException over HTTP/2 + TLS fails promptly with NetworkException (sync + async).
-                    for (async in listOf(false, true)) {
-                        tlsServer.enqueue(MockResponse.Builder().code(200).body("never").build())
-                        val failReq =
-                            Request.builder()
-                                .method(Method.POST)
-                                .url(tlsServer.url("/h2-mid-fail-$async").toUrl())
-                                .body(
-                                    PartialThenFailingBody(
-                                        CommonMediaTypes.APPLICATION_OCTET_STREAM,
-                                        declaredLength = 128L * 1024L,
-                                        replayable = false,
-                                    ),
-                                )
-                                .build()
-                        assertSendFailsPromptlyWith("simulated mid-write failure", "h2 async=$async") {
-                            if (async) {
-                                try {
-                                    h2Transport.executeAsync(failReq, Call.NONE)
-                                        .toCompletableFuture()
-                                        .get(15, TimeUnit.SECONDS)
-                                        .close()
-                                } catch (e: ExecutionException) {
-                                    throw e.cause ?: e
-                                }
-                            } else {
-                                h2Transport.execute(failReq).close()
-                            }
-                        }
-                    }
-
-                    // 3. Known-length body failing after writing every declared byte never arrives complete on H2.
-                    val declared = 96 * 1024
-                    val bytes = randomBytes(declared, seed = 5040L)
-                    val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
-                    tlsServer.dispatcher =
-                        object : Dispatcher() {
-                            override fun dispatch(request: RecordedRequest): MockResponse {
-                                dispatched.add(request)
-                                return MockResponse.Builder().code(200).build()
-                            }
-                        }
-                    val failure = IOException("failed after every declared h2 byte")
-                    val endFailReq =
-                        Request.builder()
-                            .method(Method.PUT)
-                            .url(tlsServer.url("/h2-end-fail").toUrl())
-                            .body(WriteAllThenWaitBody(bytes, proceed = null, failure))
-                            .build()
-                    assertSendFailsPromptlyWith(failure.message!!, "h2 withheld final byte") {
-                        h2Transport.execute(endFailReq).close()
-                    }
-                    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
-                    while (System.nanoTime() < deadline) {
-                        val complete = dispatched.filter { it.failure == null && it.bodySize == declared.toLong() }
-                        assertTrue(complete.isEmpty(), "server must never receive complete H2 body, got $complete")
-                        Thread.sleep(50)
-                    }
-                }
+                .use { h2Transport -> block(tlsServer, h2Transport) }
         }
     }
+
+    @Test
+    fun `streamed body UncheckedIOException propagates unchanged after one attempt`() {
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).executor { it.run() }.build()
+        for (async in listOf(false, true)) {
+            val uio = UncheckedIOException("body unchecked io", IOException("inner"))
+            val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+            val body = failingReplayableBody(70_000L, attempts, uio)
+            server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+            val req = Request.builder().method(Method.POST).url(server.url("/uio-$async").toUrl()).body(body).build()
+            val thrown =
+                assertFails("async=$async") {
+                    if (async) {
+                        try {
+                            pipeline.sendAsync(req).get(15, TimeUnit.SECONDS).close()
+                        } catch (e: ExecutionException) {
+                            throw e.cause ?: e
+                        }
+                    } else {
+                        pipeline.send(req).close()
+                    }
+                }
+            assertSame(uio, thrown, "async=$async: streamed UncheckedIOException must propagate unchanged")
+            assertEquals(1, attempts.get(), "async=$async: streamed UncheckedIOException must not retry")
+        }
+    }
+
+    @Test
+    fun `streamed body CompletionException over IOException propagates unchanged on sync`() {
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+        val ce = java.util.concurrent.CompletionException("body completion io", IOException("inner"))
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+        val req =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/ce-sync").toUrl())
+                .body(failingReplayableBody(70_000L, attempts, ce))
+                .build()
+        val thrown = assertFails { pipeline.send(req).close() }
+        assertSame(ce, thrown, "streamed CompletionException(IOException) sync must propagate unchanged")
+        assertEquals(1, attempts.get(), "streamed CompletionException(IOException) sync must not retry")
+    }
+
+    @Test
+    fun `streamed non-timeout InterruptedIOException preserves identity on interrupted caller`() {
+        val iio = InterruptedIOException("body interrupted")
+        val iioBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 128L * 1024L
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: BufferedSink) {
+                    throw iio
+                }
+            }
+        val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(iioBody)
+        val streamEx = stream.use { assertFailsWith<UncheckedIOException> { it.readBytes() } }
+        assertSame(iio, streamEx.cause, "non-timeout InterruptedIOException must not be wrapped in NetworkException")
+        Thread.currentThread().interrupt()
+        try {
+            val classified =
+                org.dexpace.sdk.transport.jdkhttp.internal.classifyExecutionFailure(
+                    ExecutionException(streamEx),
+                    Call.NONE,
+                )
+            assertSame(iio, classified, "interrupted caller must receive original InterruptedIOException unchanged")
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `eager body IOException over final NetworkException is non-retryable and not reached`() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val eagerFinalBody =
+            object : RequestBody() {
+                override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                override fun contentLength(): Long = 10L
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: BufferedSink) {
+                    attempts.incrementAndGet()
+                    throw IOException(
+                        "outer",
+                        NetworkException("final", isRetryable = false, mayHaveReachedServer = false),
+                    )
+                }
+            }
+        server.enqueue(MockResponse.Builder().code(200).body("never").build())
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .maxRetries(2)
+                .baseDelay(Duration.ofMillis(1))
+                .build()
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+        val req =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/eager-final").toUrl())
+                .body(eagerFinalBody)
+                .build()
+        val ex = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { pipeline.send(req).close() }
+        assertFalse(ex.isRetryable, "eager IOException over final cause must not be retryable")
+        assertFalse(ex.mayHaveReachedServer, "eager copy failure runs before dispatch (mayHaveReachedServer=false)")
+        assertEquals(1, attempts.get(), "eager final failure must not be retried")
+        assertEquals(0, server.requestCount, "eager failure must not dispatch a request")
+    }
+
+    private fun failingReplayableBody(
+        declaredLength: Long,
+        attempts: java.util.concurrent.atomic.AtomicInteger,
+        failure: Throwable,
+    ): RequestBody =
+        object : RequestBody() {
+            override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+            override fun contentLength(): Long = declaredLength
+
+            override fun isReplayable(): Boolean = true
+
+            override fun writeTo(sink: BufferedSink) {
+                attempts.incrementAndGet()
+                sink.write(ByteArray(1024))
+                sink.flush()
+                throw failure
+            }
+        }
 
     @Test
     fun `raw socket obs-text decodes valid UTF-8 and falls back to ISO-8859-1 on both JDK 11 and 21`() {

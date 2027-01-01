@@ -1858,7 +1858,11 @@ public abstract class HttpTransportContract {
                     pool,
                 )
             val shortFailure = shortFuture.get(10, TimeUnit.SECONDS)
-            assertInstanceOf(CallTimeoutException::class.java, shortFailure, "short call must time out")
+            assertInstanceOf(
+                CallTimeoutException::class.java,
+                shortFailure,
+                "short call must time out, got $shortFailure",
+            )
             assertInstanceOf(DeadlineExceededException::class.java, shortFailure.cause)
             assertEquals("long-ok", longFuture.get(10, TimeUnit.SECONDS), "concurrent long call must succeed")
             val after =
@@ -1965,9 +1969,10 @@ public abstract class HttpTransportContract {
      * its own sink before throwing) fails the send rather than completing the request (TRANSPORT-17).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest() {
         val lastOnceBody = AtomicReference<ByteArray?>()
+        val failDispatches = AtomicInteger(0)
         server.dispatcher =
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -1975,70 +1980,80 @@ public abstract class HttpTransportContract {
                         lastOnceBody.set(request.body?.toByteArray())
                         return MockResponse.Builder().code(200).body("ok").build()
                     }
+                    if (request.target == "/t17-fail") {
+                        failDispatches.incrementAndGet()
+                    }
                     return MockResponse.Builder().code(200).body("must-not-succeed").build()
                 }
             }
         managedTransport().use { transport ->
             for (view in transportViews(transport)) {
-                lastOnceBody.set(null)
-                val payload = ByteArray(8 * 1024) { i -> (i and 0xFF).toByte() }
-                val writes = AtomicInteger(0)
-                val singleUse =
-                    object : RequestBody() {
-                        override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
-
-                        override fun contentLength(): Long = payload.size.toLong()
-
-                        override fun isReplayable(): Boolean = false
-
-                        override fun writeTo(sink: SdkBufferedSink) {
-                            check(writes.incrementAndGet() == 1) { "single-use body written more than once" }
-                            sink.write(payload)
-                            sink.flush()
-                        }
-                    }
-                val req =
-                    Request.builder()
-                        .method(Method.POST)
-                        .url(server.url("/t17-once").toUrl())
-                        .body(singleUse)
-                        .build()
-                HttpPipeline.builder(view).build().sendThrough(view, req).use { resp ->
-                    assertEquals(200, resp.status.code)
-                    assertEquals("ok", resp.body.string())
-                }
-                assertEquals(1, writes.get(), "single-use body must be written exactly once")
-                assertArrayEquals(payload, lastOnceBody.get(), "single-use body bytes must match")
-
-                // Unknown-length single-use body closing its sink then throwing must fail the send.
-                val failWrites = AtomicInteger(0)
-                val closeThenFail =
-                    object : RequestBody() {
-                        override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
-
-                        override fun contentLength(): Long = -1L
-
-                        override fun isReplayable(): Boolean = false
-
-                        override fun writeTo(sink: SdkBufferedSink) {
-                            failWrites.incrementAndGet()
-                            sink.write(ByteArray(8 * 1024))
-                            sink.close()
-                            throw IOException("failed after closing sink")
-                        }
-                    }
-                val failReq =
-                    Request.builder()
-                        .method(Method.POST)
-                        .url(server.url("/t17-fail").toUrl())
-                        .body(closeThenFail)
-                        .build()
-                val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
-                val failure = expectFailure { noRetry.sendThrough(view, failReq).close() }
-                assertInstanceOf(TransportException::class.java, failure, "failed write must not succeed")
-                assertEquals(1, failWrites.get(), "failed single-use body must not be rewritten")
+                verifySingleUseBodyWritesOnce(view, lastOnceBody)
+                verifyFailedWriteAfterSinkCloseNeverCompletes(view, failDispatches)
             }
         }
+    }
+
+    private fun verifySingleUseBodyWritesOnce(
+        view: HttpTransport,
+        lastOnceBody: AtomicReference<ByteArray?>,
+    ) {
+        lastOnceBody.set(null)
+        val payload = ByteArray(8 * 1024) { i -> (i and 0xFF).toByte() }
+        val writes = AtomicInteger(0)
+        val singleUse =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
+
+                override fun contentLength(): Long = payload.size.toLong()
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: SdkBufferedSink) {
+                    check(writes.incrementAndGet() == 1) { "single-use body written more than once" }
+                    sink.write(payload)
+                    sink.flush()
+                }
+            }
+        val req = postRequest("/t17-once", singleUse)
+        HttpPipeline.builder(view).build().sendThrough(view, req).use { resp ->
+            assertEquals(200, resp.status.code)
+            assertEquals("ok", resp.body.string())
+        }
+        assertEquals(1, writes.get(), "single-use body must be written exactly once")
+        assertArrayEquals(payload, lastOnceBody.get(), "single-use body bytes must match")
+    }
+
+    private fun verifyFailedWriteAfterSinkCloseNeverCompletes(
+        view: HttpTransport,
+        failDispatches: AtomicInteger,
+    ) {
+        failDispatches.set(0)
+        val failWrites = AtomicInteger(0)
+        val closeThenFail =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
+
+                override fun contentLength(): Long = -1L
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: SdkBufferedSink) {
+                    failWrites.incrementAndGet()
+                    sink.write(ByteArray(8 * 1024))
+                    sink.close()
+                    // Give an unshielded close time to terminate the chunked request on the wire
+                    // before the failure is thrown (TRANSPORT-17).
+                    Thread.sleep(200L)
+                    throw IOException("failed after closing sink")
+                }
+            }
+        val failReq = postRequest("/t17-fail", closeThenFail)
+        val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+        val failure = expectFailure { noRetry.sendThrough(view, failReq).close() }
+        assertInstanceOf(TransportException::class.java, failure, "failed write must not succeed, got $failure")
+        assertEquals(1, failWrites.get(), "failed single-use body must not be rewritten")
+        assertEquals(0, failDispatches.get(), "server must never dispatch a complete request for a failed write")
     }
 
     /**
@@ -2136,7 +2151,12 @@ public abstract class HttpTransportContract {
                     val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
                     val pipeline = HttpPipeline.builder(view).install(retry).build()
                     val failure = expectFailure { pipeline.sendThrough(view, postRequest("/t18-len", body)).close() }
-                    val transportEx = assertInstanceOf(TransportException::class.java, failure)
+                    val transportEx =
+                        assertInstanceOf(
+                            TransportException::class.java,
+                            failure,
+                            "declared=$declared actual=$actual: expected TransportException, got $failure",
+                        )
                     assertFalse(
                         transportEx.isRetryable,
                         "declared=$declared actual=$actual: length mismatch must not be retryable",
@@ -2181,10 +2201,13 @@ public abstract class HttpTransportContract {
                 sink.flush()
                 throw ConnectException("connect refused after writing")
             }
+        val connectReq = postRequest("/t18-connect", connectBody)
+        val connectFailure = expectFailure { noRetry.sendThrough(view, connectReq).close() }
         val connectEx =
             assertInstanceOf(
                 TransportException::class.java,
-                expectFailure { noRetry.sendThrough(view, postRequest("/t18-connect", connectBody)).close() },
+                connectFailure,
+                "expected TransportException for streamed connect failure, got $connectFailure",
             )
         assertTrue(connectEx.mayHaveReachedServer, "ConnectException after 100,000 bytes may have reached server")
         assertTrue(unwrapWireCause<NetworkException>(connectEx).mayHaveReachedServer)
@@ -2198,10 +2221,12 @@ public abstract class HttpTransportContract {
                 nestedPipeline.send(Request.builder().get().url(URL("http://127.0.0.1:$deadPort/dead")).build())
                     .close()
             }
+        val nestedFailure = expectFailure { noRetry.sendThrough(view, postRequest("/t18-nested", nestedBody)).close() }
         val nestedEx =
             assertInstanceOf(
                 TransportException::class.java,
-                expectFailure { noRetry.sendThrough(view, postRequest("/t18-nested", nestedBody)).close() },
+                nestedFailure,
+                "expected TransportException for nested refusal, got $nestedFailure",
             )
         assertTrue(nestedEx.mayHaveReachedServer, "nested refused send after 100,000 bytes may have reached server")
         assertTrue(unwrapWireCause<NetworkException>(nestedEx).mayHaveReachedServer)
@@ -2221,10 +2246,12 @@ public abstract class HttpTransportContract {
             }
         val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
         val pipeline = HttpPipeline.builder(view).install(retry).build()
+        val finalFailure = expectFailure { pipeline.sendThrough(view, postRequest("/t18-final", finalBody)).close() }
         val finalEx =
             assertInstanceOf(
                 TransportException::class.java,
-                expectFailure { pipeline.sendThrough(view, postRequest("/t18-final", finalBody)).close() },
+                finalFailure,
+                "expected TransportException for final cause, got $finalFailure",
             )
         assertFalse(finalEx.isRetryable, "IOException over final NetworkException must not be retryable")
         assertTrue(finalEx.mayHaveReachedServer, "failure after writing 100,000 bytes may have reached server")
@@ -2266,10 +2293,12 @@ public abstract class HttpTransportContract {
 
             for (view in transportViews(transport)) {
                 val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+                val pipedFailure = expectFailure { noRetry.sendThrough(view, req).close() }
                 val piped =
                     assertInstanceOf(
                         TransportException::class.java,
-                        expectFailure { noRetry.sendThrough(view, req).close() },
+                        pipedFailure,
+                        "refused pipeline send must throw TransportException, got $pipedFailure",
                     )
                 assertTrue(piped.isRetryable)
                 assertFalse(piped.mayHaveReachedServer)
@@ -2450,6 +2479,7 @@ public abstract class HttpTransportContract {
                     verifyRawHeadersAndFoldedLocation(rawServer, view)
                 }
                 val syncPipeline = HttpPipeline.builder(syncOnlyView(transport)).build()
+                rawServer.recordedTargets.clear()
                 val linkReq = Request.builder().method(Method.GET).url(rawServer.url("/utf8-link")).build()
                 val strategy = LinkHeaderPaginationStrategy<String>({ r -> listOf(r.body.string()) })
                 val items = Paginator(syncPipeline, linkReq, strategy).stream().collect(Collectors.toList())
@@ -2496,6 +2526,7 @@ public abstract class HttpTransportContract {
         }
 
         // Raw UTF-8 Location: /là followed by Redirect hits /l%C3%A0.
+        rawServer.recordedTargets.clear()
         val utf8LocReq = Request.builder().method(Method.GET).url(rawServer.url("/utf8-location")).build()
         pipeline.sendThrough(view, utf8LocReq).use { followed ->
             assertEquals(200, followed.status.code)

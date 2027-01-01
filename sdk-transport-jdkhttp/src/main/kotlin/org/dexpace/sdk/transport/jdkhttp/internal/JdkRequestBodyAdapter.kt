@@ -119,7 +119,7 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * On both paths, a non-[IOException] thrown by the body's own `writeTo` (such as a consume-once
  * `IllegalStateException`, a serialisation bug, or an `Error`) propagates unchanged after one
  * attempt; on the streaming path [BodyWriteFailure] carries the original throwable across the
- * publisher boundary so `normalizeTransportFailure` restores it. A streamed [IOException] (or
+ * publisher boundary so `bridgeAsyncResponse` and `classifyExecutionFailure` restore it. A streamed [IOException] (or
  * wire-failure `SdkException` from a nested send), other than a non-timeout
  * [InterruptedIOException], is wrapped as a [NetworkException] with `mayHaveReachedServer = true`
  * and `isRetryable` derived from [TransportFailures]'s classification table and cause chain.
@@ -221,8 +221,8 @@ internal object JdkRequestBodyAdapter {
      *
      * A non-[IOException] failure thrown by the body's own `writeTo` is not caught: it propagates
      * unchanged out of request adaptation, before dispatch, matching the streaming path and OkHttp.
-     * An [IOException] thrown by `writeTo` is classified by [JdkHttpTransport] with
-     * `mayHaveReachedServer = false`.
+     * An [IOException] thrown by `writeTo` is classified by
+     * [org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport] with `mayHaveReachedServer = false`.
      *
      * The copy runs on the caller's thread and ignores its interrupt flag (see [CopySink]); a body
      * whose own `writeTo` does blocking I/O still honours an interrupt there.
@@ -828,9 +828,9 @@ internal object JdkRequestBodyAdapter {
 
 /**
  * Marker carrying a streamed request-body writer's failure across the `BodyPublisher` boundary so
- * `normalizeTransportFailure` can unwrap it, letting non-`IOException` failures propagate unchanged
- * and preserving non-retryable length-mismatch or classified [NetworkException] flags
- * (TRANSPORT-18).
+ * `bridgeAsyncResponse` and `classifyExecutionFailure` can unwrap it, letting non-`IOException`
+ * failures propagate unchanged and preserving non-retryable length-mismatch or classified
+ * [NetworkException] flags (TRANSPORT-18).
  *
  * Extends [UncheckedIOException] because the JDK 11 `ofInputStream` reader treats a checked
  * `IOException` from `read` as clean end-of-stream and rethrows an [UncheckedIOException] out of
