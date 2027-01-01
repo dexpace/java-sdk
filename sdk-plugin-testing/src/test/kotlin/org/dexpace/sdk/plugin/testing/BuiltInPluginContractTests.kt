@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
@@ -248,4 +249,9 @@ class RateLimitPluginContractTest : BuiltInPluginContractBase() {
     private val instance = RateLimit.builder().permits(1_000, Duration.ofSeconds(1)).burst(128).build()
 
     override fun plugin(): HttpPlugin = instance
+}
+
+/** Contract suite for the built-in [Decompression] plugin (§10.2). */
+class DecompressionPluginContractTest : BuiltInPluginContractBase() {
+    override fun plugin(): HttpPlugin = Decompression.INSTANCE
 }

@@ -539,6 +539,7 @@ internal object PipelineCompiler {
             add(Stage.OutboundSecretFilterStage)
             slots.slots[SlotKind.TRACING]?.let { add(Stage.SlotDescriptor(SlotKind.TRACING, it)) }
             slots.slots[SlotKind.LOGGING]?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
+            slots.slots[SlotKind.DECOMPRESSION]?.let { add(Stage.SlotDescriptor(SlotKind.DECOMPRESSION, it)) }
             add(Stage.TransportStage)
         }.toTypedArray()
 

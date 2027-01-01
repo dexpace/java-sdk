@@ -114,6 +114,7 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OutboundSecretFilterTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SegmentFailureTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.DecompressionTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.RateLimitTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")

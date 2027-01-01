@@ -23,6 +23,7 @@ internal enum class SlotKind(
     AUTH("Auth"),
     TRACING("Tracing"),
     LOGGING("Logging"),
+    DECOMPRESSION("Decompression"),
 }
 
 /**

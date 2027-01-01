@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.io.Buffer
+import org.dexpace.sdk.core.io.CountingRequestBody
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Sink
 import java.io.IOException
@@ -68,7 +69,9 @@ internal fun prepareRequestForLogging(
         return PreparedRequest(request, replayablePreview = null, wrappedOneShot = null)
     }
     if (body.isReplayable()) {
-        val captured = BlockingRegions.run(call) { captureReplayablePreview(call, body, maxPreviewBytes, logger) }
+        val previewTarget = if (body is CountingRequestBody) body.uncounted() else body
+        val captured =
+            BlockingRegions.run(call) { captureReplayablePreview(call, previewTarget, maxPreviewBytes, logger) }
         return PreparedRequest(request, replayablePreview = captured, wrappedOneShot = null)
     }
     val wrapped = ObservedRequestBody(body, maxPreviewBytes.toLong())

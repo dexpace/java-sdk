@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.QueryParams
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
+import org.dexpace.sdk.core.io.CountingRequestBody
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.IO_CHUNK_BYTES_INT
 import org.dexpace.sdk.core.io.Io
@@ -98,6 +99,9 @@ public abstract class RequestBody {
         }
         if (isReplayable()) {
             return this
+        }
+        if (this is CountingRequestBody) {
+            return rewrap(uncounted().toReplayable(maxBytes))
         }
         val declaredLength = contentLength()
         if (declaredLength > maxBytes) {

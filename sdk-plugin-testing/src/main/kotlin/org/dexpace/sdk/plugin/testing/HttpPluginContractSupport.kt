@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
@@ -137,6 +138,7 @@ internal object ContractDefaults {
             Idempotency.builder().build(),
             UserAgent.builder().build(),
             DateHeader.INSTANCE,
+            Decompression.INSTANCE,
             HttpErrorMapping.INSTANCE,
             Monitor.create(),
         )

@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
@@ -100,14 +101,15 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
         Auth::class.java,
+        DateHeader::class.java,
+        Decompression::class.java,
+        HttpErrorMapping::class.java,
         Idempotency::class.java,
         Logging::class.java,
         Monitor::class.java,
         RateLimit::class.java,
         Redirect::class.java,
         Retry::class.java,
-        DateHeader::class.java,
-        HttpErrorMapping::class.java,
         Tracing::class.java,
         UserAgent::class.java,
     )
