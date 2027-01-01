@@ -93,6 +93,17 @@ public class ClientCredentialsGrant private constructor(
     /** Returns a new [Builder] prefilled with this grant's settings. */
     public fun newBuilder(): Builder = Builder.from(this)
 
+    /**
+     * Fetches a fresh [BearerToken] from the configured HTTPS token endpoint using the OAuth 2.0
+     * client credentials grant.
+     *
+     * A non-2xx token response (any `4xx` or `5xx`, including `401 Unauthorized`) throws
+     * [org.dexpace.sdk.core.errors.HttpException]; inspect `HttpException.response.url` to
+     * distinguish a token-endpoint `401` from an API `401`. A `2xx` response that cannot be
+     * decoded or lacks a valid `access_token` / `Bearer` `token_type` throws
+     * [DeserializationException] naming only the token endpoint's origin and missing/invalid field,
+     * with no part of the response body or decoder exception attached (`AUTH-46`).
+     */
     @Throws(IOException::class)
     override fun getToken(
         request: TokenRequest,
@@ -149,7 +160,7 @@ public class ClientCredentialsGrant private constructor(
             )
         }
         val rawType = fields["token_type"]
-        if (rawType !is String || !rawType.equals("Bearer", ignoreCase = true)) {
+        if (rawType !is String || !UrlSyntax.asciiEqualsIgnoreCase(rawType, "Bearer")) {
             throw DeserializationException(
                 "Token response from $tokenOrigin has missing or unsupported 'token_type' field",
             )
@@ -185,8 +196,16 @@ public class ClientCredentialsGrant private constructor(
     )
 
     /**
-     * Mutable builder for [ClientCredentialsGrant]. Construct via [ClientCredentialsGrant.builder]
-     * or [ClientCredentialsGrant.newBuilder].
+     * Mutable builder for [ClientCredentialsGrant].
+     *
+     * **Cross-origin token endpoints:** with the default [ClientAuthentication.BASIC], if the
+     * token endpoint is on a different origin from the API being called, you must register the
+     * token endpoint's origin via `HttpPipeline.Builder.addTrustedOrigin(...)` so the side
+     * pipeline permits the `Authorization` header (`TRUST-8`). Note that trusting that origin
+     * trusts it with every credential configured on the pipeline. [ClientAuthentication.REQUEST_BODY]
+     * sends credentials in the form body and requires no `addTrustedOrigin` setting.
+     *
+     * Construct via [ClientCredentialsGrant.builder] or [ClientCredentialsGrant.newBuilder].
      */
     public class Builder private constructor() : SdkBuilder<ClientCredentialsGrant> {
         private var tokenUrl: URL? = null
@@ -244,7 +263,10 @@ public class ClientCredentialsGrant private constructor(
                 clientSecret = value
             }
 
-        /** Sets the [Serde] used to decode token endpoint JSON responses. Required before [build]. */
+        /**
+         * Sets the [Serde] used to decode token endpoint JSON responses. The supplied [Serde] must
+         * support decoding `Map<String, Any>`. Required before [build].
+         */
         public fun serde(value: Serde): Builder =
             apply {
                 serde = value
@@ -352,6 +374,7 @@ public class ClientCredentialsGrant private constructor(
             TypeRef.mapOf(TypeRef.of(String::class.java), TypeRef.of(Any::class.java))
         private const val EVENT_EXPIRES_IN_INVALID = "http.auth.token_expires_in_invalid"
         private const val HTTPS_SCHEME = "https"
+        private const val MAX_LONG_DIGITS = 19L
 
         /** Returns a fresh [Builder]. */
         @JvmStatic
@@ -415,10 +438,12 @@ public class ClientCredentialsGrant private constructor(
                 else -> null
             }
 
+        @Suppress("ReturnCount")
         private fun parseBigDecimalSeconds(value: BigDecimal): Long? {
             if (value.signum() <= 0) return null
             val stripped = value.stripTrailingZeros()
             if (stripped.scale() > 0) return null
+            if (stripped.precision().toLong() - stripped.scale().toLong() > MAX_LONG_DIGITS) return null
             val intVal = stripped.toBigIntegerExact()
             return if (intVal <= MAX_LONG_BIG_INT) intVal.toLong() else null
         }

@@ -59,7 +59,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
  * @param password Digest password; may be empty.
  * @throws IllegalArgumentException if [scheme] is blank or [username] is empty.
  */
-public class HttpDigestAuthenticator internal constructor(
+public class HttpDigestAuthenticator private constructor(
     override val scheme: String,
     private val username: String,
     private val password: String,
@@ -207,6 +207,10 @@ public class HttpDigestAuthenticator internal constructor(
         }
         builder.log(message)
     }
+
+    @JvmSynthetic
+    internal fun withLoggerForTesting(testLogger: ClientLogger): HttpDigestAuthenticator =
+        HttpDigestAuthenticator(scheme, username, password, testLogger)
 
     private companion object {
         private val DEFAULT_LOGGER = ClientLogger(HttpDigestAuthenticator::class.java)

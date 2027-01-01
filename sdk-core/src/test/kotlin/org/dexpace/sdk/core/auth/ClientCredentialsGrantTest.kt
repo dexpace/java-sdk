@@ -290,6 +290,59 @@ class ClientCredentialsGrantTest {
         }
     }
 
+    @Test
+    fun `expires_in handles Double, Float, BigDecimal, and BigInteger variants safely`() {
+        val base = Instant.parse("2026-06-01T10:00:00Z")
+        val defaultLife = Duration.ofMinutes(30)
+        val validNumericValues = listOf<Any>(3600.0, 3600.0f, BigDecimal("3600.00"), BigInteger.valueOf(3600L))
+        for (num in validNumericValues) {
+            val clock = ManualClock(base)
+            val logs = RecordingSlf4jLogger()
+            val fixedSerde = fixedMapSerde(mapOf("access_token" to "t", "token_type" to "Bearer", "expires_in" to num))
+            val grant =
+                ClientCredentialsGrant.builder()
+                    .tokenUrl("https://auth.example/token")
+                    .clientId("cid")
+                    .clientSecret("csec")
+                    .serde(fixedSerde)
+                    .clock(clock)
+                    .logger(ClientLogger.forTesting(logs))
+                    .build()
+            val transport = FakeHttpTransport().respond { req, _ -> jsonOk(req, "{}") }
+            val token = grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(transport).build())
+            assertEquals(base.plusSeconds(3600), token.expiresAt, "num=$num (${num::class.simpleName})")
+            assertTrue(logs.records.isEmpty(), "valid numeric expires_in must not warn: $num")
+        }
+
+        val badNumericValues =
+            listOf<Any>(
+                Double.NaN,
+                Double.POSITIVE_INFINITY,
+                Float.NaN,
+                BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE),
+                BigDecimal("3600.5"),
+            )
+        for (num in badNumericValues) {
+            val clock = ManualClock(base)
+            val logs = RecordingSlf4jLogger()
+            val fixedSerde = fixedMapSerde(mapOf("access_token" to "t", "token_type" to "Bearer", "expires_in" to num))
+            val grant =
+                ClientCredentialsGrant.builder()
+                    .tokenUrl("https://auth.example/token")
+                    .clientId("cid")
+                    .clientSecret("csec")
+                    .serde(fixedSerde)
+                    .defaultLifetime(defaultLife)
+                    .clock(clock)
+                    .logger(ClientLogger.forTesting(logs))
+                    .build()
+            val transport = FakeHttpTransport().respond { req, _ -> jsonOk(req, "{}") }
+            val token = grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(transport).build())
+            assertEquals(base.plus(defaultLife), token.expiresAt, "bad num=$num")
+            assertEquals(listOf(Level.WARN), logs.eventLevels("http.auth.token_expires_in_invalid"), "bad num=$num")
+        }
+    }
+
     // ---- Secret hygiene on malformed/wrong 2xx token responses (AUTH-46) ----
 
     @Test
@@ -341,9 +394,11 @@ class ClientCredentialsGrantTest {
                     .build()
             }
         val grant = grantWith(ManualClock(), Duration.ofMinutes(10), RecordingSlf4jLogger())
-        assertFailsWith<UnauthorizedException> {
-            grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(transport).build())
-        }
+        val unauthEx =
+            assertFailsWith<UnauthorizedException> {
+                grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(transport).build())
+            }
+        assertEquals("https://auth.example/oauth/token", unauthEx.response.url)
 
         val badReqTransport =
             FakeHttpTransport().respond { req, _ ->
@@ -353,12 +408,156 @@ class ClientCredentialsGrantTest {
                     .status(Status.BAD_REQUEST)
                     .build()
             }
-        assertFailsWith<BadRequestException> {
-            grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(badReqTransport).build())
-        }
+        val badReqEx =
+            assertFailsWith<BadRequestException> {
+                grant.getToken(TokenRequest.of(emptyList()), HttpPipeline.builder(badReqTransport).build())
+            }
+        assertEquals("https://auth.example/oauth/token", badReqEx.response.url)
     }
 
     // ---- End-to-end with HttpBearerAuthenticator (same-origin, cross-origin TRUST-8, 401 refresh) ----
+
+    @Test
+    fun `unreadable or missing expires_in is replaced after defaultLifetime against 401 without WWW-Authenticate`() {
+        val cases =
+            listOf(
+                Triple("missing", null, Duration.ofMinutes(10)),
+                Triple("string-3599", "\"3599\"", Duration.ofSeconds(3599)),
+                Triple("zero", "0", Duration.ofMinutes(10)),
+                Triple("overflow-1e30", "1e30", Duration.ofMinutes(10)),
+            )
+        for ((label, expiresJson, expectedLifetime) in cases) {
+            val base = Instant.parse("2026-06-01T12:00:00Z")
+            val clock = ManualClock(base)
+            val logs = RecordingSlf4jLogger()
+            val fetches = AtomicInteger(0)
+            var currentValidToken = ""
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    if (req.url.path == "/oauth/token") {
+                        val n = fetches.incrementAndGet()
+                        currentValidToken = "tok-$label-$n"
+                        val expField = if (expiresJson != null) ""","expires_in":$expiresJson""" else ""
+                        jsonOk(req, """{"access_token":"$currentValidToken","token_type":"Bearer"$expField}""")
+                    } else {
+                        val auth = req.headers.get(HttpHeaderName.AUTHORIZATION)
+                        if (auth == "Bearer $currentValidToken") {
+                            Response.builder().request(req).protocol(Protocol.HTTP_1_1).status(Status.OK).build()
+                        } else {
+                            // API answers expired tokens with 401 and NO WWW-Authenticate header.
+                            Response.builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .status(Status.UNAUTHORIZED)
+                                .build()
+                        }
+                    }
+                }
+            val grant =
+                ClientCredentialsGrant.builder()
+                    .tokenUrl("https://api.example/oauth/token")
+                    .clientId("cid")
+                    .clientSecret("csec")
+                    .serde(serde)
+                    .defaultLifetime(Duration.ofMinutes(10))
+                    .clock(clock)
+                    .logger(ClientLogger.forTesting(logs))
+                    .build()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(HttpBearerAuthenticator("oauth", grant, Duration.ZERO))
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .build()
+
+            // Initial call fetches tok-1.
+            pipeline.send(Request.builder().get().url("https://api.example/items").build()).use {
+                assertEquals(200, it.status.code, "initial call failed for $label")
+            }
+            assertEquals(1, fetches.get(), "label=$label")
+
+            // Just before expiry, cached tok-1 is reused without refetching.
+            clock.advance(expectedLifetime.minusSeconds(1))
+            pipeline.send(Request.builder().get().url("https://api.example/items").build()).use {
+                assertEquals(200, it.status.code, "cached call failed for $label")
+            }
+            assertEquals(1, fetches.get(), "token must stay cached until expiry for $label")
+
+            // Server expires tok-1 once expectedLifetime elapses; API sends 401 with NO WWW-Authenticate.
+            // Because ClientCredentialsGrant assigned a bounded expiry (never unlimited), the cache
+            // must replace tok-1 with tok-2 on the next call instead of getting stuck on 401.
+            clock.advance(Duration.ofSeconds(2))
+            currentValidToken = "tok-$label-expired"
+            pipeline.send(Request.builder().get().url("https://api.example/items").build()).use {
+                assertEquals(200, it.status.code, "expired token must be replaced after $expectedLifetime for $label")
+            }
+            assertEquals(2, fetches.get(), "expected second token fetch after lifetime for $label")
+            assertEquals(
+                "Bearer tok-$label-2",
+                transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION),
+                "label=$label",
+            )
+        }
+    }
+
+    @Test
+    fun `malformed 2xx token response through HttpBearerAuthenticator leaks no token in exception or logs`() {
+        val secret = "PLANTED_REFRESH_TOKEN_7731"
+        val badBodies =
+            listOf(
+                secret,
+                """"$secret"""",
+                """{"access_token":"$secret"""",
+            )
+        for (body in badBodies) {
+            val clock = ManualClock(Instant.parse("2026-06-01T12:00:00Z"))
+            val logs = RecordingSlf4jLogger()
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    if (req.url.path == "/oauth/token") {
+                        jsonOk(req, body)
+                    } else {
+                        Response.builder().request(req).protocol(Protocol.HTTP_1_1).status(Status.OK).build()
+                    }
+                }
+            val grant =
+                ClientCredentialsGrant.builder()
+                    .tokenUrl("https://api.example/oauth/token")
+                    .clientId("cid")
+                    .clientSecret("csec")
+                    .serde(serde)
+                    .clock(clock)
+                    .logger(ClientLogger.forTesting(logs))
+                    .build()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(HttpBearerAuthenticator("oauth", grant))
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .build()
+
+            val ex =
+                assertFailsWith<DeserializationException> {
+                    pipeline.send(Request.builder().get().url("https://api.example/items").build())
+                }
+            val dump = dumpThrowableTree(ex)
+            assertFalse(secret in dump, "Token leaked in exception chain for body=[$body]: $dump")
+            assertNull(ex.cause, "Cause must be omitted for body=[$body]")
+            assertTrue(ex.suppressed.isEmpty(), "Suppressed must be empty for body=[$body]")
+            for (record in logs.records) {
+                val rendered = "${record.message} ${record.keyValues} ${record.cause?.let(::dumpThrowableTree)}"
+                assertFalse(secret in rendered, "Token leaked in logs for body=[$body]: $rendered")
+            }
+        }
+    }
 
     @Test
     fun `cross-origin BASIC requires addTrustedOrigin while REQUEST_BODY works without it`() {
@@ -521,6 +720,23 @@ class ClientCredentialsGrantTest {
                 }
                 cur = cur.cause
             }
+        }
+
+    private fun fixedMapSerde(map: Map<String, Any?>): Serde =
+        object : Serde {
+            override val mediaType: MediaType = CommonMediaTypes.APPLICATION_JSON
+
+            override fun <T : Any> encode(
+                value: T,
+                type: TypeRef<T>,
+                output: OutputStream,
+            ) = throw UnsupportedOperationException()
+
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : Any> decode(
+                input: InputStream,
+                type: TypeRef<T>,
+            ): T = map as T
         }
 
     /**

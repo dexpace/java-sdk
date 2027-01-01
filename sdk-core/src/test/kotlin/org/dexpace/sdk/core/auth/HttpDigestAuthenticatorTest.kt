@@ -147,6 +147,49 @@ class HttpDigestAuthenticatorTest {
     }
 
     @Test
+    fun `RFC 2617 section 3-5 MD5 and RFC 7616 section 3-9-1 SHA-256 known-answer vectors match specification`() {
+        // RFC 2617 §3.5 MD5 known-answer vector (with fixed cnonce 0a4f113b and nc 00000001).
+        val md5Challenge =
+            DigestChallenge(
+                realm = "testrealm@host.com",
+                nonce = "dcd98b7102dd2f0e8b11d0f600bfb0c093",
+                opaque = "5ccc069c403ebaf9f0171e9517f40e41",
+                algorithm = DigestAlgorithm.MD5,
+                qopAuth = true,
+                charset = Charsets.ISO_8859_1,
+                userhash = false,
+            )
+        val md5Session = sessionWithFixedCnonce(md5Challenge, "Mufasa", "Circle Of Life", "0a4f113b")
+        val md5Parsed = parseDigestHeader(md5Session.buildAuthorizationHeader(Method.GET, "/dir/index.html"))
+        assertEquals("6629fae49393a05397450978507c4ef1", md5Parsed["response"])
+        assertEquals("00000001", md5Parsed["nc"])
+        assertEquals("5ccc069c403ebaf9f0171e9517f40e41", md5Parsed["opaque"])
+
+        // RFC 7616 §3.9.1 SHA-256 known-answer vector (fixed cnonce and nc 00000001).
+        val shaChallenge =
+            DigestChallenge(
+                realm = "http-auth@example.org",
+                nonce = "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v",
+                opaque = "FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS",
+                algorithm = DigestAlgorithm.SHA_256,
+                qopAuth = true,
+                charset = Charsets.UTF_8,
+                userhash = false,
+            )
+        val shaSession =
+            sessionWithFixedCnonce(
+                shaChallenge,
+                "Mufasa",
+                "Circle of Life",
+                "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ",
+            )
+        val shaParsed = parseDigestHeader(shaSession.buildAuthorizationHeader(Method.GET, "/dir/index.html"))
+        assertEquals("753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1", shaParsed["response"])
+        assertEquals("00000001", shaParsed["nc"])
+        assertEquals("SHA-256", shaParsed["algorithm"])
+    }
+
+    @Test
     fun `strongest usable algorithm wins regardless of header order, ties go to first`() {
         val transport =
             FakeHttpTransport().respond { req, _ ->
@@ -266,7 +309,9 @@ class HttpDigestAuthenticatorTest {
     @Test
     fun `password unencodable in ISO-8859-1 declines challenge without UTF-8 and logs warning`() {
         val logs = RecordingSlf4jLogger()
-        val auth = HttpDigestAuthenticator("digest", "alice", "p€ss", ClientLogger.forTesting(logs))
+        val auth =
+            HttpDigestAuthenticator("digest", "alice", "p€ss")
+                .withLoggerForTesting(ClientLogger.forTesting(logs))
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 unauthorized(req, """Digest realm="r", nonce="n1", qop="auth", algorithm=SHA-256""")
@@ -283,7 +328,7 @@ class HttpDigestAuthenticatorTest {
         assertFalse("alice" in "${record.message} ${record.keyValues}")
     }
 
-    // ---- Unusable challenges (#288, M44) ----
+    // ---- Unusable challenges (#288, AUTH-16) ----
 
     @Test
     fun `unusable challenges including sess without qop and unsafe or oversized fields are never stored`() {
@@ -299,11 +344,11 @@ class HttpDigestAuthenticatorTest {
                 // missing realm or nonce
                 """Digest nonce="n1", qop="auth"""",
                 """Digest realm="r", qop="auth"""",
-                // M44: non-ASCII in realm/nonce/opaque (header-unsafe)
+                // AUTH-16: non-ASCII in realm/nonce/opaque (header-unsafe)
                 """Digest realm="café", nonce="n1", qop="auth"""",
                 """Digest realm="r", nonce="n1é", qop="auth"""",
                 """Digest realm="r", nonce="n1", opaque="opé", qop="auth"""",
-                // M44: > 4 KiB combined fields
+                // AUTH-16: > 4 KiB combined fields
                 """Digest realm="r", nonce="${"a".repeat(4097)}", qop="auth"""",
             )
         for (header in unusableHeaders) {
@@ -327,7 +372,9 @@ class HttpDigestAuthenticatorTest {
                     }
                 }
             val logs = RecordingSlf4jLogger()
-            val auth = HttpDigestAuthenticator("digest", "alice", "secret", ClientLogger.forTesting(logs))
+            val auth =
+                HttpDigestAuthenticator("digest", "alice", "secret")
+                    .withLoggerForTesting(ClientLogger.forTesting(logs))
             val pipeline = buildPipeline(transport, auth)
 
             // Call 1 receives unusable challenge -> must return 401 without replay AND without storing a session.
@@ -336,7 +383,7 @@ class HttpDigestAuthenticatorTest {
             }
             assertEquals(1, transport.requests.size, "Must send only 1 request for unusable: $header")
 
-            // Call 2 to same origin must NOT throw before reaching server (M44) and must carry no Authorization!
+            // Call 2 to same origin must NOT throw before reaching server and must carry no Authorization.
             pipeline.send(Request.builder().get().url("https://api.example/second").build()).use {
                 assertEquals(200, it.status.code, "Subsequent call must reach server cleanly after: $header")
             }
@@ -350,8 +397,8 @@ class HttpDigestAuthenticatorTest {
     // ---- Alternating fixed nonces (#289) ----
 
     @Test
-    fun `two fixed nonces alternating over 50 calls never repeat a nonce count`() {
-        val seenCounts = mapOf("nonce-A" to HashSet<String>(), "nonce-B" to HashSet<String>())
+    fun `two fixed nonces alternating over 50 calls each start at 1 and never repeat a nonce count`() {
+        val seenCounts = mapOf("nonce-A" to LinkedHashSet<String>(), "nonce-B" to LinkedHashSet<String>())
         val callIndex = AtomicInteger(0)
         val transport =
             FakeHttpTransport().respond { req, _ ->
@@ -361,8 +408,16 @@ class HttpDigestAuthenticatorTest {
                     val parsed = parseDigestHeader(auth)
                     if (parsed["nonce"] == expectedNonce) {
                         val nc = parsed["nc"]!!
+                        val bucket = seenCounts[expectedNonce]!!
+                        if (bucket.isEmpty()) {
+                            assertEquals(
+                                "00000001",
+                                nc,
+                                "First count for $expectedNonce must start at 00000001, got $nc",
+                            )
+                        }
                         assertTrue(
-                            seenCounts[expectedNonce]!!.add(nc),
+                            bucket.add(nc),
                             "Repeated nc=$nc for $expectedNonce on call ${callIndex.get()}",
                         )
                         callIndex.incrementAndGet()
@@ -394,7 +449,9 @@ class HttpDigestAuthenticatorTest {
                     val n = if (rotateNonce) "n-${nonceSeq.incrementAndGet()}" else "fixed-nonce"
                     unauthorized(req, """Digest realm="api", nonce="$n", qop="auth", algorithm=SHA-256""")
                 }
-            val auth = HttpDigestAuthenticator("digest", "alice", "wrong-pass", ClientLogger.forTesting(logs))
+            val auth =
+                HttpDigestAuthenticator("digest", "alice", "wrong-pass")
+                    .withLoggerForTesting(ClientLogger.forTesting(logs))
             val pipeline = buildPipeline(transport, auth)
 
             repeat(5) { i ->
@@ -451,7 +508,7 @@ class HttpDigestAuthenticatorTest {
         assertEquals(4, transport.requests.size)
     }
 
-    // ---- Multi-node without stale=true (M55, M63) ----
+    // ---- Multi-node without stale=true (AUTH-47) ----
 
     @Test
     fun `two nodes with disjoint nonces and no stale flag succeed on 200 of 200 calls including 404 403 and 409`() {
@@ -463,13 +520,7 @@ class HttpDigestAuthenticatorTest {
             val transport =
                 FakeHttpTransport().respond { req, _ ->
                     // Sticky per call (initial + its replay hit the same node), alternating nodes between calls.
-                    val auth = req.headers.get(HttpHeaderName.AUTHORIZATION)
-                    if (auth == null || !currentNode.knowsNonce(auth)) {
-                        // First request of a new call may switch nodes; replay stays on the same node.
-                        currentNode.handle(req)
-                    } else {
-                        currentNode.handle(req)
-                    }
+                    currentNode.handle(req)
                 }
             val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
 
@@ -487,39 +538,98 @@ class HttpDigestAuthenticatorTest {
     }
 
     @Test
-    fun `server restart with two active realms keeps acceptance marks for both realms`() {
-        var generation = 1
-        val realmA = DigestTestServer("alice", "secret", realm = "realm-a", noncePrefix = "gen1-a-")
-        val realmB = DigestTestServer("alice", "secret", realm = "realm-b", noncePrefix = "gen1-b-")
-        var currentA = realmA
-        var currentB = realmB
+    fun `another realm on the same origin with its own nonce succeeds and starts nc at 1`() {
+        val realmA = DigestTestServer("alice", "secret", realm = "realm-a", noncePrefix = "a-")
+        val realmB = DigestTestServer("alice", "secret", realm = "realm-b", noncePrefix = "b-")
         val transport =
             FakeHttpTransport().respond { req, _ ->
-                if (req.url.path.startsWith("/a")) currentA.handle(req) else currentB.handle(req)
+                if (req.url.path.startsWith("/a")) realmA.handle(req) else realmB.handle(req)
             }
         val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
 
-        // Establish acceptance for realm-a first, then realm-b (both returning 404 to cover non-2xx too).
         pipeline.send(Request.builder().get().url("https://api.example/a/1").build()).use {
+            assertEquals(200, it.status.code)
+        }
+        pipeline.send(Request.builder().get().url("https://api.example/a/2").build()).use {
             assertEquals(200, it.status.code)
         }
         pipeline.send(Request.builder().get().url("https://api.example/b/1").build()).use {
             assertEquals(200, it.status.code)
         }
+        val bAuth = parseDigestHeader(transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION)!!)
+        assertEquals("realm-b", bAuth["realm"])
+        assertEquals("00000001", bAuth["nc"], "distinct nonce for second realm must start at 00000001")
+    }
 
-        // Simulate server restart: both realms forget old nonces and emit fresh ones with NO stale=true.
-        generation++
-        currentA = DigestTestServer("alice", "secret", realm = "realm-a", noncePrefix = "gen$generation-a-")
-        currentB = DigestTestServer("alice", "secret", realm = "realm-b", noncePrefix = "gen$generation-b-")
+    @Test
+    fun `server restart while calls of two realms are in flight keeps acceptance marks for both realms`() {
+        val currentA =
+            java.util.concurrent.atomic.AtomicReference(
+                DigestTestServer("alice", "secret", realm = "realm-a", noncePrefix = "gen1-a-"),
+            )
+        val currentB =
+            java.util.concurrent.atomic.AtomicReference(
+                DigestTestServer("alice", "secret", realm = "realm-b", noncePrefix = "gen1-b-"),
+            )
+        val inFlightStamped = CountDownLatch(1)
+        val allowInFlightToReachRestartedServer = CountDownLatch(1)
+        val holdInFlightOnce = AtomicInteger(0)
 
-        // realm-b succeeds first after restart (must NOT wipe realm-a's accepted mark!).
-        pipeline.send(Request.builder().get().url("https://api.example/b/2").build()).use {
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                if (req.url.path == "/a/in-flight" && holdInFlightOnce.compareAndSet(0, 1)) {
+                    // Request already carries up-front Authorization for realm-a (gen1-a-1).
+                    // Hold it while realm-b succeeds and the server restarts.
+                    inFlightStamped.countDown()
+                    assertTrue(allowInFlightToReachRestartedServer.await(10, TimeUnit.SECONDS))
+                }
+                if (req.url.path.startsWith("/a")) currentA.get().handle(req) else currentB.get().handle(req)
+            }
+        val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
+
+        // 1. Establish acceptance for realm-a (session current = gen1-a-1).
+        pipeline.send(Request.builder().get().url("https://api.example/a/1").build()).use {
             assertEquals(200, it.status.code)
         }
-        // Now realm-a hits post-restart server -> its up-front nonce is unknown (401 without stale=true),
-        // and because realm-a is STILL marked accepted, Digest replays once and succeeds!
-        pipeline.send(Request.builder().get().url("https://api.example/a/2").build()).use {
-            assertEquals(200, it.status.code, "realm-a must remain accepted after realm-b succeeded")
+
+        // 2. Start /a/in-flight so AuthStage stamps gen1-a-1 (realm-a) up front, then pauses in transport.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val inFlightFuture =
+                pool.submit<Int> {
+                    pipeline.send(Request.builder().get().url("https://api.example/a/in-flight").build()).use {
+                        it.status.code
+                    }
+                }
+            assertTrue(inFlightStamped.await(5, TimeUnit.SECONDS))
+
+            // 3. While /a/in-flight is suspended, /b/1 succeeds on realm-b (marks realm-b accepted).
+            //    If DigestSessions only kept one accepted realm per origin, this overwrites realm-a!
+            pipeline.send(Request.builder().get().url("https://api.example/b/1").build()).use {
+                assertEquals(200, it.status.code)
+            }
+
+            // 4. Server restarts: both realms forget gen1 nonces and issue fresh gen2 nonces without stale=true.
+            currentA.set(DigestTestServer("alice", "secret", realm = "realm-a", noncePrefix = "gen2-a-"))
+            currentB.set(DigestTestServer("alice", "secret", realm = "realm-b", noncePrefix = "gen2-b-"))
+
+            // /b/2 hits restarted realm-b and succeeds via replay.
+            pipeline.send(Request.builder().get().url("https://api.example/b/2").build()).use {
+                assertEquals(200, it.status.code)
+            }
+
+            // 5. Release /a/in-flight (which carried realm-a gen1-a-1): restarted currentA returns
+            //    401 realm="realm-a" with no stale=true. Because realm-a is STILL marked accepted
+            //    alongside realm-b, Digest replays once and succeeds with 200!
+            allowInFlightToReachRestartedServer.countDown()
+            assertEquals(
+                200,
+                inFlightFuture.get(10, TimeUnit.SECONDS),
+                "in-flight realm-a call must recover after realm-b succeeded and server restarted",
+            )
+        } finally {
+            allowInFlightToReachRestartedServer.countDown()
+            pool.shutdownNow()
         }
     }
 
@@ -527,7 +637,8 @@ class HttpDigestAuthenticatorTest {
     fun `same fixed nonce offered for a second realm re-derives ha1 and continues nc`() {
         val fixedNonce = "device-fixed-nonce"
         val realmA = DigestTestServer("alice", "secret", realm = "realm-a", fixedNonce = fixedNonce)
-        val realmB = DigestTestServer("alice", "secret", realm = "realm-b", fixedNonce = fixedNonce)
+        val realmB =
+            DigestTestServer("alice", "secret", realm = "realm-b", fixedNonce = fixedNonce, requireStartAtOne = false)
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 if (req.url.path.startsWith("/a")) realmA.handle(req) else realmB.handle(req)
@@ -551,18 +662,18 @@ class HttpDigestAuthenticatorTest {
     }
 
     @Test
-    fun `concurrent requests on one nonce receive unique non-repeating nc values`() {
+    fun `64 concurrent calls on one nonce receive unique non-repeating nc values`() {
         val server = DigestTestServer("alice", "secret", fixedNonce = "concurrent-nonce")
         val transport = FakeHttpTransport().respond { req, _ -> server.handle(req) }
         val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "secret"))
 
-        // Warm up the session once so all worker threads stamp up front concurrently.
+        // Warm up the session once so all 64 worker threads stamp up front concurrently.
         pipeline.send(Request.builder().get().url("https://api.example/warmup").build()).use {
             assertEquals(200, it.status.code)
         }
 
-        val threads = 8
-        val perThread = 50
+        val threads = 64
+        val perThread = 10
         val pool = Executors.newFixedThreadPool(threads)
         val start = CountDownLatch(1)
         val done = CountDownLatch(threads)
@@ -583,7 +694,7 @@ class HttpDigestAuthenticatorTest {
                 }
             }
             start.countDown()
-            assertTrue(done.await(15, TimeUnit.SECONDS))
+            assertTrue(done.await(30, TimeUnit.SECONDS))
         } finally {
             pool.shutdownNow()
         }
@@ -597,7 +708,115 @@ class HttpDigestAuthenticatorTest {
         assertEquals(expectedCount, seenNc.toSet().size, "every concurrent request must get a unique nc")
     }
 
+    @Test
+    fun `unusable challenge logs WARN on change, DEBUG on repeat, and stays silent on non-Digest 401`() {
+        val logs = RecordingSlf4jLogger()
+        val headers =
+            ArrayDeque(
+                listOf(
+                    """Basic realm="other"""",
+                    """Digest realm="r", nonce="n1", qop="auth-int"""",
+                    """Digest realm="r", nonce="n2", qop="auth-int"""",
+                    """Digest realm="r", nonce="n3", qop="auth", algorithm=SHA-512-256""",
+                ),
+            )
+        val transport = FakeHttpTransport().respond { req, _ -> unauthorized(req, headers.removeFirst()) }
+        val auth =
+            HttpDigestAuthenticator("digest", "alice", "secret")
+                .withLoggerForTesting(ClientLogger.forTesting(logs))
+        val pipeline = buildPipeline(transport, auth)
+
+        repeat(4) {
+            pipeline.send(Request.builder().get().url("https://api.example/x").build()).use {
+                assertEquals(401, it.status.code)
+            }
+        }
+        assertEquals(
+            listOf(Level.WARN, Level.DEBUG, Level.WARN),
+            logs.eventLevels("http.auth.digest_challenge_unusable"),
+        )
+    }
+
+    @Test
+    fun `server password rotation after acceptance unmarks realm on failed replay`() {
+        var passwordRotated = false
+        val server = DigestTestServer("alice", "old-pass")
+        val rotatedServer = DigestTestServer("alice", "new-pass")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                if (!passwordRotated) server.handle(req) else rotatedServer.handle(req)
+            }
+        val pipeline = buildPipeline(transport, HttpDigestAuthenticator("digest", "alice", "old-pass"))
+
+        // Call 1 succeeds (2 requests: probe + replay) -> marks realm accepted.
+        pipeline.send(Request.builder().get().url("https://api.example/1").build()).use {
+            assertEquals(200, it.status.code)
+        }
+        assertEquals(2, transport.requests.size)
+
+        // Password rotates on server: call 2 replays once (realm was accepted), fails with 401 -> unmarks realm!
+        passwordRotated = true
+        pipeline.send(Request.builder().get().url("https://api.example/2").build()).use {
+            assertEquals(401, it.status.code)
+        }
+        assertEquals(4, transport.requests.size)
+
+        // Call 3 must NOT replay because call 2's failed replay removed the accepted mark.
+        pipeline.send(Request.builder().get().url("https://api.example/3").build()).use {
+            assertEquals(401, it.status.code)
+        }
+        assertEquals(5, transport.requests.size)
+    }
+
+    @Test
+    fun `DigestSession nc past Int MAX_VALUE renders unsigned 8-char lower-case hex`() {
+        val challenge =
+            DigestChallenge(
+                realm = "r",
+                nonce = "n",
+                opaque = null,
+                algorithm = DigestAlgorithm.SHA_256,
+                qopAuth = true,
+                charset = Charsets.UTF_8,
+                userhash = false,
+            )
+        val session = DigestSession.create(challenge, "u", "p")
+        val counterField = DigestSession::class.java.getDeclaredField("counter").apply { isAccessible = true }
+        val counter = counterField.get(session) as java.util.concurrent.atomic.AtomicLong
+        counter.set(Int.MAX_VALUE.toLong())
+
+        val header = session.buildAuthorizationHeader(Method.GET, "/test")
+        val parsed = parseDigestHeader(header)
+        assertEquals("80000000", parsed["nc"])
+    }
+
     // ---- Helpers ----
+
+    private fun sessionWithFixedCnonce(
+        challenge: DigestChallenge,
+        username: String,
+        password: String,
+        fixedCnonce: String,
+    ): DigestSession {
+        val companion = DigestSession::class.java.getDeclaredField("Companion").get(null)
+        val buildMethod =
+            companion.javaClass.getDeclaredMethod(
+                "build",
+                DigestChallenge::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                java.util.concurrent.atomic.AtomicLong::class.java,
+            ).apply { isAccessible = true }
+        return buildMethod.invoke(
+            companion,
+            challenge,
+            username,
+            password,
+            fixedCnonce,
+            java.util.concurrent.atomic.AtomicLong(0L),
+        ) as DigestSession
+    }
 
     private fun buildPipeline(
         transport: FakeHttpTransport,
@@ -643,8 +862,9 @@ class HttpDigestAuthenticatorTest {
             .build()
 
     /**
-     * Minimal independent RFC 7616 Digest verifier for tests. Does not share implementation code
-     * with [HttpDigestAuthenticator].
+     * Minimal independent RFC 7616 Digest verifier for tests. Checks the response hash, verifies
+     * that each nonce's `nc` starts at `00000001` (when [requireStartAtOne] is `true`) and never
+     * repeats, and verifies the client nonce for `-sess` variants.
      */
     private class DigestTestServer(
         private val username: String,
@@ -659,15 +879,14 @@ class HttpDigestAuthenticatorTest {
         private val noncePrefix: String = "srv-",
         private val pinSessionHa1: Boolean = false,
         private val successStatus: Status = Status.OK,
+        private val requireStartAtOne: Boolean = true,
     ) {
         private val seq = AtomicInteger(0)
         private val activeNonces = ConcurrentHashMap.newKeySet<String>()
         private val pinnedHa1ByNonce = ConcurrentHashMap<String, String>()
-
-        fun knowsNonce(authHeader: String): Boolean {
-            val parsed = parseDigestHeader(authHeader)
-            return parsed["nonce"] in activeNonces
-        }
+        private val pinnedCnonceByNonce = ConcurrentHashMap<String, String>()
+        private val ncLock = java.util.concurrent.locks.ReentrantLock()
+        private val seenNcByNonce = HashMap<String, MutableSet<String>>()
 
         fun handle(req: Request): Response {
             val auth = req.headers.get(HttpHeaderName.AUTHORIZATION)
@@ -727,7 +946,7 @@ class HttpDigestAuthenticatorTest {
                 if (userhash) append(", userhash=true")
             }
 
-        @Suppress("ReturnCount")
+        @Suppress("ReturnCount", "CyclomaticComplexMethod")
         private fun verify(
             method: Method,
             parsed: Map<String, String>,
@@ -746,6 +965,8 @@ class HttpDigestAuthenticatorTest {
             val ha1 =
                 if (isSess) {
                     val cnonce = parsed["cnonce"] ?: return false
+                    val existingCnonce = pinnedCnonceByNonce.putIfAbsent(nonce, cnonce)
+                    if (existingCnonce != null && existingCnonce != cnonce) return false
                     if (pinSessionHa1) {
                         pinnedHa1ByNonce.computeIfAbsent(nonce) { digestHex(jca, "$baseHa1:$nonce:$cnonce", cs) }
                     } else {
@@ -759,7 +980,18 @@ class HttpDigestAuthenticatorTest {
                 if (qop != null) {
                     val nc = parsed["nc"] ?: return false
                     val cnonce = parsed["cnonce"] ?: return false
-                    digestHex(jca, "$ha1:$nonce:$nc:$cnonce:auth:$ha2", cs)
+                    if (nc.length != 8 || !nc.all { it in '0'..'9' || it in 'a'..'f' }) return false
+                    val computed = digestHex(jca, "$ha1:$nonce:$nc:$cnonce:auth:$ha2", cs)
+                    if (computed != resp) return false
+                    ncLock.lock()
+                    try {
+                        val seen = seenNcByNonce.getOrPut(nonce) { HashSet() }
+                        if (requireStartAtOne && seen.isEmpty() && nc != "00000001") return false
+                        if (!seen.add(nc)) return false
+                    } finally {
+                        ncLock.unlock()
+                    }
+                    return true
                 } else {
                     digestHex(jca, "$ha1:$nonce:$ha2", cs)
                 }

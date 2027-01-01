@@ -182,9 +182,27 @@ class HeaderGrammarTest {
                         .build()
                 }
             }
+        val challengedEvents = mutableListOf<org.dexpace.sdk.core.http.pipeline.events.AuthChallenged>()
         val pipeline =
             HttpPipeline.builder(transport)
                 .executor(java.util.concurrent.Executor(Runnable::run))
+                .addEventSink(
+                    object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
+                        override fun observes(
+                            definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>,
+                        ): Boolean = definition == org.dexpace.sdk.core.http.pipeline.events.CoreEvents.AUTH_CHALLENGED
+
+                        override fun <T : Any> accept(
+                            definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
+                            payload: T,
+                            callId: Long,
+                        ) {
+                            if (payload is org.dexpace.sdk.core.http.pipeline.events.AuthChallenged) {
+                                challengedEvents.add(payload)
+                            }
+                        }
+                    },
+                )
                 .install(
                     Auth.builder()
                         .addAuthenticator(authenticator)
@@ -200,6 +218,11 @@ class HeaderGrammarTest {
                 pipeline.send(req)
             }
         resp.use {
+            assertEquals(1, challengedEvents.size, "Expected one AuthChallenged event for lines=$lines")
+            assertEquals(expectEviction, challengedEvents.single().isReplayed)
+            if (lines == listOf("""Basic realm="x""", """Digest realm="y", nonce="z"""")) {
+                assertEquals("digest", challengedEvents.single().scheme)
+            }
             if (expectEviction) {
                 assertEquals(200, it.status.code, "Expected eviction & replay for lines=$lines")
                 assertEquals(2, fetches.get(), "Expected fresh token fetch for lines=$lines")
