@@ -77,6 +77,8 @@ class HttpTransportContractSelfTest {
             listOf(
                 "headersHeldPastTheCallTimeoutEndInDeadlineExceeded",
                 "callTimeoutEndsAtHeadersAndDoesNotCutBodyRead",
+                "callTimeoutDoesNotCutABodySilentForLongerThanIt",
+                "callTimeoutOutlastsTheReadTimeoutUntilTheHeadersOnly",
                 "attemptTimeoutWithCallTimeLeftSurfacesAsRetryableNetworkException",
                 "remainingZeroAtWatchdogArmingStillBoundsHeaders",
                 "hostHeaderIsDroppedInFavourOfUrlAuthority",
@@ -208,7 +210,7 @@ internal open class KnownBadAsyncTransportContract : HttpTransportContract() {
     override val isNonBlockingTransport: Boolean = true
 
     override fun managedTransport(readTimeout: Duration?): HttpTransport =
-        KnownBadAsyncTransport(OkHttpTransport.builder().build())
+        KnownBadAsyncTransport(OkHttpTransport.builder().apply { readTimeout?.let { readTimeout(it) } }.build())
 
     override fun unmanagedClientTransport(): HttpTransport = managedTransport(null)
 

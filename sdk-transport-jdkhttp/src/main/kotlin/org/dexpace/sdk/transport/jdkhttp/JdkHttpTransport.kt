@@ -70,10 +70,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * on its own thread as the headers arrive, so blocking calls finish while the application keeps that
  * pool busy, as when a parallel stream makes them on the pool's own threads. A failure before the
  * headers, such as a refused connection, still arrives through the pool: with none of its threads free,
- * a blocking call reports one only when its wait for the headers ends. From JDK 16 the transport bounds
+ * a blocking call reports one only when its wait for the headers ends, at the call's deadline when it has
+ * one. From JDK 16 the transport bounds
  * that wait itself, cancelling the exchange when it ends, because from JDK 26 `HttpRequest.timeout` also
  * bounds the body read (TRANSPORT-31); on JDK 11–15 it sets that timeout, which there is all that closes
- * the connection of an unanswered request. A response timeout includes sending the request body only on
+ * the connection of an unanswered request, a cancelled one too: it stays open until the call's deadline,
+ * or for the response timeout in a call without one. A response timeout includes sending the request body only on
  * JDK 11–15; see [Builder.responseTimeout].
  *
  * **Closing a response early.** The JDK client closes the connection of a body it is told to stop reading.
@@ -150,7 +152,7 @@ public class JdkHttpTransport private constructor(
     /**
      * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
      * headers interruptibly for `call.remainingTime()`, or the response timeout when the call has no
-     * deadline, and classifying failures via [TransportFailures] (SD-32).
+     * deadline (TRANSPORT-31), and classifying failures via [TransportFailures] (SD-32).
      */
     @Throws(IOException::class)
     override fun execute(
@@ -604,7 +606,7 @@ public class JdkHttpTransport private constructor(
         /**
          * Computes the bound on a request's wait for headers: [remaining], the call's own, when it has
          * one, even if longer than [responseTimeout], which bounds a call without one. It is rounded up
-         * to at least 1 ms, never zero or negative (SD-32, TRANSPORT-6); `null` is no bound.
+         * to at least 1 ms, never zero or negative (TRANSPORT-6, TRANSPORT-31); `null` is no bound.
          */
         @JvmSynthetic
         internal fun effectiveHeadersTimeout(

@@ -1679,7 +1679,9 @@ public abstract class HttpTransportContract {
 
     /**
      * A call timeout longer than the transport's read timeout decides how long the headers may take,
-     * and the read timeout still cuts a body that stalls after them (TRANSPORT-31, TRANSPORT-37, #275).
+     * and the read timeout still cuts a body that stalls after them (TRANSPORT-31, TRANSPORT-37, #275). A
+     * transport that limits the wait for headers by a setting of its own, as the JDK transport does by its
+     * response timeout, tests that one in its own suite: this contract cannot set it.
      */
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)

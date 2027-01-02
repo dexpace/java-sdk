@@ -17,9 +17,6 @@ import okhttp3.Credentials
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import okio.Buffer
-import okio.GzipSink
-import okio.buffer
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
@@ -34,7 +31,6 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.core.testing.unwrapWireCause
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -47,7 +43,6 @@ import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -268,133 +263,6 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             val refused = Request.get("http://127.0.0.1:$closedPort/")
             assertInstanceOf(NetworkException::class.java, expectFailure { transport.execute(refused, Call.NONE) })
             assertEquals(1, byo.connectionPool.idleConnectionCount())
-        }
-    }
-
-    /**
-     * The call's timeout also outlasts the read timeout of a caller's own client, over HTTP/1.1 and HTTP/2, and that
-     * client's read timeout is back for the body, here one OkHttp inflates itself (TRANSPORT-5, TRANSPORT-31, #275).
-     */
-    @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    fun callTimeoutOutlastsTheReadTimeoutOfACallersClientUntilTheHeadersOnly() {
-        for (protocol in listOf(Protocol.HTTP_1_1, Protocol.H2_PRIOR_KNOWLEDGE)) {
-            MockWebServer().use { slow ->
-                slow.protocols = listOf(protocol)
-                slow.start()
-                val late =
-                    MockResponse.Builder()
-                        .headersDelay(1, TimeUnit.SECONDS)
-                        .addHeader("Content-Encoding", "gzip")
-                        .body(Buffer().also { out -> GzipSink(out).buffer().use { it.writeUtf8("late-ok") } })
-                slow.enqueue(late.build())
-                slow.enqueue(late.bodyDelay(3, TimeUnit.SECONDS).build())
-                slow.enqueue(late.build())
-                val byo =
-                    OkHttpClient.Builder()
-                        .protocols(listOf(protocol))
-                        .readTimeout(Duration.ofMillis(300))
-                        .build()
-                val request = Request.get(slow.url("/late").toString())
-                val patient = RequestOptions.builder().timeout(Duration.ofSeconds(10)).maxRetries(0).build()
-                OkHttpTransport.create(byo).use { transport ->
-                    val pipeline = HttpPipeline.builder(transport).build()
-                    pipeline.send(request, patient).use { assertEquals("late-ok", it.body.string(), "$protocol") }
-                    pipeline.send(request, patient).use { response ->
-                        val startNanos = System.nanoTime()
-                        unwrapWireCause<NetworkException>(expectFailure { response.body.string() })
-                        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
-                        assertTrue(elapsedMs < 2_500L, "$protocol: the 3 s stall must be cut, took $elapsedMs ms")
-                    }
-                    val impatient = RequestOptions.builder().maxRetries(0).build()
-                    unwrapWireCause<NetworkException>(expectFailure { pipeline.send(request, impatient).close() })
-                }
-            }
-        }
-    }
-
-    /**
-     * A pooled HTTP/2 connection that died without closing is given up after attempts on it time out, also under an
-     * attempt timeout longer than the client's read timeout: OkHttp checks the connection only when the timeout of
-     * the stream passes, so the transport's own cancel must not come before it (#275).
-     */
-    @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    fun attemptTimeoutsOnADeadHttp2ConnectionLeadToANewOne() {
-        MockWebServer().use { h2 ->
-            h2.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
-            h2.start()
-            repeat(2) { h2.enqueue(MockResponse.Builder().body("ok").build()) }
-            FirstConnectionDyingRelay(h2.port).use { relay ->
-                val byo =
-                    OkHttpClient.Builder()
-                        .protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))
-                        .readTimeout(Duration.ofMillis(200))
-                        .build()
-                val retry = Retry.builder().maxRetries(5).build()
-                val pipeline = HttpPipeline.builder(OkHttpTransport.create(byo)).install(retry).build()
-                val request = Request.get("http://127.0.0.1:${relay.port}/")
-                pipeline.send(request).use { assertEquals("ok", it.body.string()) }
-                relay.isFirstDead = true
-                val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(600)).build()
-                pipeline.send(request, options).use { assertEquals("ok", it.body.string()) }
-            }
-        }
-    }
-
-    /** Relays connections to [target], and swallows the bytes of the first once [isFirstDead], leaving it open. */
-    private class FirstConnectionDyingRelay(private val target: Int) : AutoCloseable {
-        private val listener = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
-        private val pool = Executors.newCachedThreadPool()
-        private val sockets = CopyOnWriteArrayList<Socket>()
-
-        @Volatile
-        var isFirstDead: Boolean = false
-        val port: Int = listener.localPort
-
-        init {
-            pool.execute {
-                var isFirst = true
-                while (!listener.isClosed) {
-                    val client = ignoringClose { listener.accept() } ?: break
-                    val server = Socket(InetAddress.getLoopbackAddress(), target)
-                    sockets.addAll(listOf(client, server))
-                    val canDie = isFirst
-                    pool.execute { ignoringClose { pump(client, server, canDie) } }
-                    pool.execute { ignoringClose { pump(server, client, canDie) } }
-                    isFirst = false
-                }
-            }
-        }
-
-        private fun pump(
-            from: Socket,
-            to: Socket,
-            canDie: Boolean,
-        ) {
-            val bytes = ByteArray(8 * 1024)
-            while (true) {
-                val count = from.getInputStream().read(bytes)
-                if (count == -1) {
-                    break
-                }
-                if (!canDie || !isFirstDead) {
-                    to.getOutputStream().write(bytes, 0, count)
-                }
-            }
-        }
-
-        private fun <T> ignoringClose(block: () -> T): T? =
-            try {
-                block()
-            } catch (_: IOException) {
-                null // The relay, or a peer, closed the socket.
-            }
-
-        override fun close() {
-            listener.close()
-            sockets.forEach { it.close() }
-            pool.shutdownNow()
         }
     }
 

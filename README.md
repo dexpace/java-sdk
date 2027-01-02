@@ -534,7 +534,7 @@ pipeline.send(Request.get("https://api.example.com/slow"), opts).use { response 
 }
 ```
 
-Either one takes the place of the transport's own limit on the wait for an answer, shorter or longer, whether you pass it per call or set it in the pipeline's `defaults`. A call with neither gets the transport's limit: the `readTimeout` of `OkHttpTransport.builder()` (10 s by default) or the `responseTimeout` of `JdkHttpTransport.builder()` (30 s by default). The transport's connect timeout still applies, and so does its `readTimeout` between the bytes of the response body. With `timeout` alone, one slow attempt may use all of it and leave no time for a retry; set `attemptTimeout` too if you want one.
+Either one takes the place of the transport's own limit on the wait for an answer, shorter or longer, whether you pass it per call or set it in the pipeline's `defaults`. A call with neither gets the transport's limit: the `readTimeout` of `OkHttpTransport.builder()` (10 s by default) or the `responseTimeout` of `JdkHttpTransport.builder()` (30 s by default). The transport's other limits still apply: its connect timeout, its `readTimeout` between the bytes of the response body and, on OkHttp, that same `readTimeout` while connecting through a proxy or over TLS, its `writeTimeout` while the request is sent (10 s by default) and a `callTimeout` you set. With `timeout` alone, one slow attempt may use all of it and leave no time for a retry; set `attemptTimeout` too if you want one.
 
 ### Page through a cursor-based resource
 
