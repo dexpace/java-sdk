@@ -57,7 +57,8 @@ import java.util.zip.InflaterInputStream
  * Decodes `gzip`, `x-gzip`, and `deflate` (both RFC 1950 zlib-wrapped and RFC 1951 raw deflate)
  * in any letter case, from the outermost coding inward, stopping at the first unknown coding and
  * leaving any undecoded codings in `Content-Encoding`. Any response naming more than two codings
- * is delivered as received to bound expansion chains.
+ * is delivered as received to bound expansion chains. Brotli (`br`) and Zstandard (`zstd`) are
+ * intentionally left out of scope while the decompression slot remains internal.
  *
  * When a response body is decoded, `Content-Length` is removed, [ResponseBody.contentLength]
  * returns `-1`, and decoding begins lazily on the first read. Bodyless responses (`204`, `304`,

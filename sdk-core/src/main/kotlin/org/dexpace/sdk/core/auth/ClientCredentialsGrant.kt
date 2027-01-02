@@ -42,7 +42,8 @@ import java.util.Base64
  * OAuth 2.0 Client Credentials Grant [TokenCredential] (RFC 6749 §4.4, AUTH-45, AUTH-46).
  *
  * Intended to be passed to [HttpBearerAuthenticator], which provides single-flight token caching,
- * ahead-of-expiry refresh, and `401 Bearer` challenge eviction on top of this grant.
+ * ahead-of-expiry refresh, and `401 Bearer` challenge eviction on top of this grant. OAuth 2.0
+ * refresh-token grants are outside this class and tracked separately in `#214`.
  *
  * ## Wire format and authentication
  * Sends an HTTPS `POST` with `Content-Type: application/x-www-form-urlencoded` and

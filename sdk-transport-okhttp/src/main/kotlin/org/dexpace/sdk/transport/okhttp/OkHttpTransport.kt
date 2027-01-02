@@ -50,12 +50,18 @@ import okhttp3.Call as OkCall
  * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
  * timeout.
  *
- * **Interrupt behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore `Thread.interrupt()`
- * once connected, so a synchronous caller's interrupt aborts the exchange when `execute()` returns
- * (where the pipeline's check closes the response) or when a timeout or cross-thread `onAbort`
- * cancels the call. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
+ * **Interrupt and close behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore
+ * `Thread.interrupt()` once connected, so a synchronous caller's interrupt aborts the exchange
+ * when `execute()` returns (where the pipeline's check closes the response) or when a timeout or
+ * cross-thread `onAbort` cancels the call. Similarly, closing a plain `ResponseBody` from another
+ * thread while a reader is blocked in OkHttp throws on the closing side and leaves the reader
+ * waiting until OkHttp's read timeout expires; cancel the call or close an `EventStream` to wake
+ * the reader immediately. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
  * [InterruptedException] with the interrupt flag cleared; this transport catches it and throws
  * [TransportFailures.classifyInterrupted], restoring the flag.
+ *
+ * **URL normalization.** OkHttp's `HttpUrl` resolves path dot-segments and percent-encodes `'` in
+ * query strings as `%27` on outbound requests.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [OkHttpClient]. [close] is a no-op because the

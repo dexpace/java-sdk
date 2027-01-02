@@ -27,8 +27,9 @@ internal enum class SlotKind(
 }
 
 /**
- * Runtime stage contract implemented by the five built-in plugin slots (Redirect, Retry, Auth,
- * Tracing, Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36).
+ * Runtime stage contract implemented by the seven built-in plugin slots (Redirect, Retry,
+ * RateLimit, Auth, Tracing, Logging, Decompression). Configured exclusively via
+ * `@JvmSynthetic internal` builder methods (SD-36).
  */
 internal interface SlotStage {
     /** Human-readable slot description included in [HttpPipeline.describe]. */

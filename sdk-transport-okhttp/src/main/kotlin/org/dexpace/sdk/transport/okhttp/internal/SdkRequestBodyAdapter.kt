@@ -59,7 +59,8 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * non-timeout [InterruptedIOException], which passes through as-is — is wrapped in a
  * [NetworkException] with `mayHaveReachedServer = true` and `isRetryable` determined by
  * [TransportFailures]'s classification table and cause chain. Non-I/O failures (such as a
- * serializer's `IllegalStateException`) propagate unchanged (TRANSPORT-18).
+ * serializer's `IllegalStateException`) propagate unchanged (TRANSPORT-18). Rejecting over-length
+ * uploads that write past a declared [contentLength] on OkHttp is tracked separately in `#480`.
  */
 internal class SdkRequestBodyAdapter(
     private val sdkBody: SdkRequestBody,
