@@ -149,8 +149,8 @@ public class JdkHttpTransport private constructor(
 
     /**
      * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
-     * headers interruptibly for the smaller of `call.remainingTime()` and the response timeout, and
-     * classifying failures via [TransportFailures] (SD-32).
+     * headers interruptibly for `call.remainingTime()`, or the response timeout when the call has no
+     * deadline, and classifying failures via [TransportFailures] (SD-32).
      */
     @Throws(IOException::class)
     override fun execute(
@@ -253,25 +253,20 @@ public class JdkHttpTransport private constructor(
     }
 
     /**
-     * What is left of the bound on the headers once a wait for them has run out, or `null` for nothing. The call's
-     * deadlines are absolute, but [responseTimeout] counts from the last time the client took some of a streamed
-     * request body: an upload may take longer than it, though not stall for as long.
+     * What is left of the bound on the headers once a wait for them has run out, or `null` for nothing. A call's
+     * deadline is absolute, so nothing is, but [responseTimeout] counts from the last time the client took some of a
+     * streamed request body: an upload may take longer than it, though not stall for as long.
      */
     private fun remainingHeadersTimeout(
         jdkRequest: HttpRequest,
         call: Call,
     ): Duration? {
         val lastRead = JdkRequestBodyAdapter.lastReadNanos(jdkRequest)
-        if (!supportsNativeCancel || responseTimeout == null || lastRead == null) {
+        if (!supportsNativeCancel || responseTimeout == null || lastRead == null || call.remainingTime() != null) {
             return null
         }
         val left = responseTimeout.minusNanos(System.nanoTime() - lastRead)
-        val remaining = call.remainingTime()
-        return if (left <= Duration.ZERO || remaining == Duration.ZERO) {
-            null
-        } else {
-            effectiveHeadersTimeout(remaining, left)
-        }
+        return if (left <= Duration.ZERO) null else effectiveHeadersTimeout(remaining = null, left)
     }
 
     /**
@@ -607,21 +602,16 @@ public class JdkHttpTransport private constructor(
         }
 
         /**
-         * Computes the bound on a request's wait for headers: `min(remaining, responseTimeout)`
-         * rounded up to at least 1 ms, never zero or negative (SD-32, TRANSPORT-6), or `null` for none.
+         * Computes the bound on a request's wait for headers: [remaining], the call's own, when it has
+         * one, even if longer than [responseTimeout], which bounds a call without one. It is rounded up
+         * to at least 1 ms, never zero or negative (SD-32, TRANSPORT-6); `null` is no bound.
          */
         @JvmSynthetic
         internal fun effectiveHeadersTimeout(
             remaining: Duration?,
             responseTimeout: Duration?,
         ): Duration? {
-            val chosen =
-                when {
-                    remaining == null -> responseTimeout
-                    responseTimeout == null -> remaining
-                    remaining <= responseTimeout -> remaining
-                    else -> responseTimeout
-                } ?: return null
+            val chosen = remaining ?: responseTimeout ?: return null
             return Duration.ofMillis(toPositiveMillis(chosen))
         }
     }
@@ -672,7 +662,8 @@ public class JdkHttpTransport private constructor(
 
         /**
          * Sets the per-request response timeout, which bounds the wait for response headers, not body
-         * reads (see [readTimeout]). Defaults to 30 s.
+         * reads (see [readTimeout]). Defaults to 30 s. A call with a `RequestOptions.timeout` or
+         * `attemptTimeout` waits as long as that allows instead, shorter or longer.
          *
          * For a request body of more than 64 KiB, or of unknown length, it counts from the last time the
          * client took some of that body, so it ends an upload that stalls and not one that takes long. On

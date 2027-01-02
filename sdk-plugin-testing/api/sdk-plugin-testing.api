@@ -365,7 +365,9 @@ public abstract class org/dexpace/sdk/plugin/testing/HttpTransportContract {
 	public final fun bodyWriteIoExceptionIsRetriedAtSmallAndLargeSizes ()V
 	public final fun bodyWriteRuntimeExceptionPropagatesUnchangedAndIsNotRetried ()V
 	public final fun bodylessPostPutPatchSendEmptyBodyWithZeroContentLength ()V
+	public final fun callTimeoutDoesNotCutABodySilentForLongerThanIt ()V
 	public final fun callTimeoutEndsAtHeadersAndDoesNotCutBodyRead ()V
+	public final fun callTimeoutOutlastsTheReadTimeoutUntilTheHeadersOnly ()V
 	public final fun canSendMatchesWhatExecuteRefuses ()V
 	public final fun cancelWhileAwaitingHeadersAbortsAndReleasesWire ()V
 	public final fun classificationTableHonoursFlagsBeforeExceptionTypes ()V
