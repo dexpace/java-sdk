@@ -144,6 +144,7 @@ class LeakDetectorTest {
         val sentinel = registerAndDrop("Widget", settings, close = false)
 
         awaitUntil("the leak report") { leakWarnings(fake).isNotEmpty() }
+        LeakTesting.settle()
         val report = leakWarnings(fake).single()
         assertEquals("Widget", resourceOf(report))
         val message = assertNotNull(report.message)
@@ -290,8 +291,8 @@ class LeakDetectorTest {
 
     @Test
     fun `resolve stays disabled when the configuration lookup throws`() {
-        // A SecurityException from the environment, or a LinkageError because slf4j-api is absent at
-        // runtime: either way detection stays off instead of failing class initialisation.
+        // A SecurityException from the environment, or a LinkageError from a broken or
+        // incompatible classpath: either way detection stays off instead of failing class initialisation.
         for (failure in listOf(SecurityException("env access denied"), NoClassDefFoundError("org/slf4j/Logger"))) {
             val throwing =
                 Configuration(
@@ -321,8 +322,9 @@ class LeakDetectorTest {
     @Test
     fun `keys set before the first resource enable detection and stack capture in a fresh copy`() {
         // The whole enable path, from system properties through class initialisation, in a fresh
-        // copy of sdk-core. It stops short of creating a resource: that would start the copy's own
-        // reaper thread, which the single-reaper test above would then count.
+        // copy of sdk-core. It stops short of starting a live reaper: that would leave a second
+        // daemon thread behind, which `the process-wide reaper is a single named daemon reused
+        // across registrations` would then count whatever the test order.
         withLeakSystemProperties(
             "dexpace.leak.detection" to "true",
             "dexpace.leak.detection.capture.stack" to "true",
@@ -334,14 +336,55 @@ class LeakDetectorTest {
                 val settings = assertNotNull(settingsField.get(null), "the keys must enable detection")
                 assertEquals(true, settings.javaClass.getMethod("getCaptureStack").invoke(settings))
 
-                // A reaper that cannot be started turns the copy off, back to the single-read path.
-                val instance = detector.getField("INSTANCE").get(null)
-                detector.getDeclaredMethod("stopTracking").apply { isAccessible = true }.invoke(instance)
-                assertNull(settingsField.get(null))
+                // Replace the copy's registry.newThread to throw OutOfMemoryError on reaper start:
+                // track() must return null AND onStartFailed = ::stopTracking must turn settings off.
+                val registryField = detector.getDeclaredField("registry").apply { isAccessible = true }
+                val registry = assertNotNull(registryField.get(null))
+                val newThreadField = registry.javaClass.getDeclaredField("newThread").apply { isAccessible = true }
+                val failThreadStart: (Runnable) -> Thread = {
+                    throw OutOfMemoryError("unable to create native thread")
+                }
+                newThreadField.set(registry, failThreadStart)
+
                 val track = detector.getMethod("track", Any::class.java, String::class.java)
+                assertNull(track.invoke(null, Any(), "AfterFailedStart"), "failed reaper start must track nothing")
+                assertNull(settingsField.get(null), "failed reaper start must clear settings to turn detection off")
                 assertNull(track.invoke(null, Any(), "AfterStop"), "a stopped detector must track nothing")
             }
         }
+    }
+
+    @Test
+    fun `reaper loop recovers from an unexpected dequeue fault and still reports later leaks`() {
+        val (fake, settings) = recordingSettings()
+        val faultInjected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val registry =
+            LeakDetector.Registry(
+                beforeDequeue = {
+                    if (faultInjected.compareAndSet(false, true)) {
+                        error("transient dequeue failure")
+                    }
+                },
+                newThread = { task -> Thread(task, "leak-test-loop-recovery") },
+            )
+        val sentinel = registerAndDropOn(registry, "RecoveredWidget", settings)
+
+        awaitUntil("the leak report after loop-level fault recovery") {
+            faultInjected.get() && leakWarnings(fake).isNotEmpty()
+        }
+        LeakTesting.settle()
+        assertEquals("RecoveredWidget", resourceOf(leakWarnings(fake).single()))
+        assertNull(sentinel.get())
+    }
+
+    private fun registerAndDropOn(
+        registry: LeakDetector.Registry,
+        description: String,
+        settings: LeakDetector.Settings,
+    ): java.lang.ref.WeakReference<Any> {
+        val resource = Any()
+        assertNotNull(registry.register(resource, description, settings))
+        return java.lang.ref.WeakReference(resource)
     }
 
     @Test

@@ -14,7 +14,7 @@ import java.time.Instant
  * Source of wall-clock time, monotonic time, and interruptible sleeps.
  *
  * Injected into time-dependent components (retry back-off, bearer-token expiry, redirect
- * timing) so tests can drive time deterministically via a `ManualClock` (in `testFixtures`)
+ * timing) so tests can drive time deterministically via `ManualClock` (in `sdk-plugin-testing`)
  * without `Thread.sleep` or `Instant.now()` calls.
  *
  * Production code uses [SYSTEM]; tests pass a fake.
@@ -59,6 +59,7 @@ public interface Clock {
 }
 
 /** The longest single sleep, so a duration of any length is slept in parts that `toMillis` holds. */
+@get:JvmSynthetic
 internal val maxSleepSlice: Duration = Duration.ofDays(365)
 
 private class SystemClock : Clock {

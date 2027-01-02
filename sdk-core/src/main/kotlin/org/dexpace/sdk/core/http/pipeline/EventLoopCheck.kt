@@ -34,6 +34,7 @@ internal object EventLoopCheck {
      * Throws [IllegalStateException] synchronously if [executor]'s class hierarchy contains
      * `io.netty.util.concurrent.EventExecutorGroup`.
      */
+    @JvmSynthetic
     internal fun checkExecutor(executor: Executor) {
         check(!nettyExecutorCache.get(executor.javaClass)) {
             "Event-loop executor (${executor.javaClass.name}) is rejected by sendAsync; " +
@@ -45,6 +46,7 @@ internal object EventLoopCheck {
      * Throws [IllegalStateException] if the current thread's class hierarchy implements
      * `reactor.core.scheduler.NonBlocking`.
      */
+    @JvmSynthetic
     internal fun checkCurrentThread() {
         val thread = Thread.currentThread()
         check(!reactorNonBlockingCache.get(thread.javaClass)) {

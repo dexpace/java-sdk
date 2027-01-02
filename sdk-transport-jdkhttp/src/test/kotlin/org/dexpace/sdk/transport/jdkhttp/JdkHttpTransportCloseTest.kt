@@ -7,10 +7,7 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.http.HttpClient
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -31,17 +28,8 @@ import kotlin.test.assertTrue
  * post-close state. The JDK client provides no public "isShutdown" surface, and runtime
  * behaviour differs across JDK versions; reading the ownership latch directly is the
  * portable assertion.
- *
- * `Io.installProvider(OkioIoProvider)` is invoked in `@BeforeTest` to satisfy the SDK's
- * I/O contract; the close tests don't exercise the IO path but the install is cheap and
- * idempotent.
  */
 class JdkHttpTransportCloseTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `builder-built transport is marked SDK-owned`() {
         val transport = JdkHttpTransport.builder().build()
@@ -117,6 +105,40 @@ class JdkHttpTransportCloseTest {
 
         assertTrue(executed, "use { } must invoke the block")
         assertTrue(extractClosed(transport), "use { } must invoke close() on exit")
+    }
+
+    @Test
+    fun `on JDK 21+ managed close shuts down owned HttpClient while BYO close leaves user client usable`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            Runtime.version().feature() >= 21,
+            "HttpClient.shutdown() exists from JDK 21",
+        )
+        mockwebserver3.MockWebServer().use { server ->
+            server.start()
+            server.enqueue(mockwebserver3.MockResponse.Builder().code(200).body("byo-ok").build())
+
+            val managed = JdkHttpTransport.builder().build()
+            managed.close()
+            val managedReq =
+                org.dexpace.sdk.core.http.request.Request.builder()
+                    .get()
+                    .url(server.url("/after-managed-close").toUrl())
+                    .build()
+            kotlin.test.assertFails { managed.execute(managedReq).close() }
+
+            val userClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+            try {
+                val byo = JdkHttpTransport.create(userClient)
+                byo.close()
+                val rawReq =
+                    java.net.http.HttpRequest.newBuilder(server.url("/after-byo-close").toUri()).GET().build()
+                val rawResp = userClient.send(rawReq, java.net.http.HttpResponse.BodyHandlers.ofString())
+                kotlin.test.assertEquals(200, rawResp.statusCode())
+                kotlin.test.assertEquals("byo-ok", rawResp.body())
+            } finally {
+                (userClient as? AutoCloseable)?.close()
+            }
+        }
     }
 
     /**

@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
@@ -21,7 +20,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,11 +29,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FileRequestBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val tempFiles = mutableListOf<Path>()
 
     @AfterTest
@@ -150,7 +143,7 @@ class FileRequestBodyTest {
         val file = tempFile()
         Files.write(file, "x".toByteArray())
         val body = FileRequestBody(file)
-        assertSame(body, body.toReplayable(Io.provider))
+        assertSame(body, body.toReplayable(64L))
     }
 
     @Test
@@ -184,9 +177,24 @@ class FileRequestBodyTest {
     fun `constructor rejects offset plus length larger than file size`() {
         val file = tempFile()
         Files.write(file, ByteArray(4) { it.toByte() })
-        assertFailsWith<IllegalArgumentException> {
-            FileRequestBody(file = file, offset = 2L, length = 10L)
-        }
+        val ex =
+            assertFailsWith<IllegalArgumentException> {
+                FileRequestBody(file = file, offset = 2L, length = 10L)
+            }
+        assertTrue(ex.message!!.contains("offset 2"))
+        assertTrue(ex.message!!.contains("length 10"))
+    }
+
+    @Test
+    fun `constructor rejects offset plus Long MAX_VALUE without signed overflow`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(10) { it.toByte() })
+        val ex =
+            assertFailsWith<IllegalArgumentException> {
+                FileRequestBody(file = file, offset = 1L, length = Long.MAX_VALUE)
+            }
+        assertTrue(ex.message!!.contains("offset 1"), "expected offset in message: ${ex.message}")
+        assertTrue(ex.message!!.contains("length ${Long.MAX_VALUE}"), "expected length in message: ${ex.message}")
     }
 
     @Test
@@ -256,5 +264,26 @@ class FileRequestBodyTest {
         val failure = assertFailsWith<IOException> { body.writeTo(Io.provider.buffer()) }
 
         assertTrue("30 of 80" in failure.message.orEmpty(), "got: ${failure.message}")
+    }
+
+    @Test
+    fun `contentLength is stable across later file growth`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(100))
+        val body = FileRequestBody(file)
+        assertEquals(100L, body.contentLength())
+        Files.write(file, ByteArray(200))
+        assertEquals(100L, body.contentLength())
+    }
+
+    @Test
+    fun `RequestBody create for Path returns FileRequestBody`() {
+        val file = tempFile()
+        Files.write(file, "factory".toByteArray())
+        val body = RequestBody.create(file)
+        assertTrue(body is FileRequestBody)
+        val buf = Io.provider.buffer()
+        body.writeTo(buf)
+        assertContentEquals("factory".toByteArray(), buf.snapshot())
     }
 }

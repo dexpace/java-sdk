@@ -34,6 +34,7 @@ internal object RetryBackoff {
      *
      * @throws IllegalArgumentException if [attempt] is less than `1`.
      */
+    @JvmSynthetic
     internal fun computeDelay(
         attempt: Int,
         baseDelay: Duration,
@@ -46,6 +47,7 @@ internal object RetryBackoff {
         return Duration.ofNanos(jitteredNanos)
     }
 
+    @JvmSynthetic
     internal fun exponentialNanos(
         attempt: Int,
         baseDelay: Duration,
@@ -61,6 +63,7 @@ internal object RetryBackoff {
         }
     }
 
+    @JvmSynthetic
     internal fun applySymmetricJitter(
         baseNanos: Long,
         jitter: Double,
@@ -78,6 +81,7 @@ internal object RetryBackoff {
         return sampled.toLong().coerceAtLeast(0L)
     }
 
+    @JvmSynthetic
     internal fun toNanosSaturating(duration: Duration): Long =
         try {
             duration.toNanos()

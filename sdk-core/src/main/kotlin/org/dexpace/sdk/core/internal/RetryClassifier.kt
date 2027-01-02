@@ -11,10 +11,7 @@ import java.io.IOException
 import java.util.concurrent.TimeoutException
 
 /**
- * Shared retryability classifier used by both
- * [org.dexpace.sdk.core.http.response.exception.HttpException] (to derive its
- * [org.dexpace.sdk.core.http.response.exception.RetryClassifiable.isRetryable] flag at construction
- * time) and [org.dexpace.sdk.core.http.pipeline.plugins.Retry].
+ * Shared retryability classifier consulted by [org.dexpace.sdk.core.http.pipeline.plugins.Retry].
  *
  * Retryable conditions:
  * - **Status codes**: 408 (Request Timeout), 429 (Too Many Requests), all 5xx except

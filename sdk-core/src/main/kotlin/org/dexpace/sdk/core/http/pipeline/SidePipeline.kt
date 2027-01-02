@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.plugins.RedirectStage
 import org.dexpace.sdk.core.http.request.Request
@@ -47,13 +48,14 @@ internal object SidePipeline {
      * Compiles the side [CallPlan] from [mainPlan] on first use. Pure and idempotent so a lost
      * publication race simply discards its copy without side effects (SD-52).
      */
+    @JvmSynthetic
     internal fun compileSidePlan(mainPlan: CallPlan): CallPlan {
         val sideStages = ArrayList<Stage>(mainPlan.stages.size)
         for (stage in mainPlan.stages) {
             when (stage) {
                 is Stage.SlotDescriptor -> {
                     when (stage.kind) {
-                        SlotKind.AUTH -> Unit
+                        SlotKind.AUTH, SlotKind.RATE_LIMIT, SlotKind.DECOMPRESSION -> Unit
                         SlotKind.REDIRECT -> {
                             val sideStage =
                                 if (stage.stage is RedirectStage) {
@@ -100,6 +102,7 @@ internal object SidePipeline {
      * Executes a bound side request via `call.sendSubrequest(request)` (SD-21, SD-27, SD-52, CALL-14).
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun sendBound(
         parent: Call,
         request: Request,
@@ -112,7 +115,7 @@ internal object SidePipeline {
         val sideCall =
             newSideCall(
                 effectivePlan = sidePlan,
-                mergedOptions = sidePlan.mergedDefaults,
+                mergedOptions = sidePlan.mergedDefaults.merge(request.options),
                 request = request,
                 trustRoot = parent.trustRoot,
                 parent = parent,
@@ -126,6 +129,7 @@ internal object SidePipeline {
      * Creates an unbound [Sender] carrying [originCall]'s trusted set and ancestor secret registry
      * for work that outlives [originCall], such as shared token fetches (SD-52, CALL-14).
      */
+    @JvmSynthetic
     internal fun createSideSender(originCall: Call): Sender {
         val mainPlan =
             checkNotNull(originCall.plan) {
@@ -143,6 +147,7 @@ internal object SidePipeline {
      * returning `null` when [originCall] has no parent or no ancestor adds overrides (zero
      * allocation on non-nested calls).
      */
+    @JvmSynthetic
     internal fun collectAncestorSideOverrides(originCall: Call): AncestorSideOverrides? {
         if (originCall.parent == null) {
             return null
@@ -162,6 +167,7 @@ internal object SidePipeline {
      * caching the derived plan in [cachedOverridePlan] via lock-free CAS so repeated calls on the
      * same side sender do not re-allocate [CallPlan].
      */
+    @JvmSynthetic
     internal fun resolveEffectiveSidePlan(
         mainPlan: CallPlan?,
         ancestorOverrides: AncestorSideOverrides?,
@@ -194,6 +200,7 @@ internal object SidePipeline {
     }
 
     @Suppress("LongParameterList")
+    @JvmSynthetic
     internal fun newSideCall(
         effectivePlan: CallPlan,
         mergedOptions: RequestOptions,
@@ -296,24 +303,29 @@ private class SideSender(
 ) : Sender {
     private val cachedOverridePlan: AtomicReference<CallPlan?> = AtomicReference(null)
 
-    @Throws(IOException::class)
     override fun send(
         request: Request,
         options: RequestOptions,
     ): Response {
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
         val call =
             SidePipeline.newSideCall(
                 effectivePlan = effectivePlan,
                 mergedOptions = merged,
-                request = request,
+                request = effectiveRequest,
                 trustRoot = trustRoot,
                 parent = null,
                 captured = null,
                 callExecutor = null,
             )
-        return SyncDriver(call).runCall()
+        return try {
+            SyncDriver(call).runCall()
+        } catch (io: IOException) {
+            throw io.toSdkException(call)
+        }
     }
 
     override fun sendAsync(
@@ -323,19 +335,21 @@ private class SideSender(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
-        return AsyncDriver.capturing(effectivePlan) { captured ->
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        return AsyncDriver.capturing(effectivePlan, forCaller = true) { captured ->
             val call =
                 SidePipeline.newSideCall(
                     effectivePlan = effectivePlan,
                     mergedOptions = merged,
-                    request = request,
+                    request = effectiveRequest,
                     trustRoot = trustRoot,
                     parent = null,
                     captured = captured,
                     callExecutor = executor,
                 )
-            AsyncDriver.start(call, executor)
+            AsyncDriver.start(call, executor, forCaller = true)
         }
     }
 

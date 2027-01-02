@@ -36,6 +36,7 @@ internal object BodyPreviewFormat {
 
     private val asciiWithNulByCharset: ConcurrentHashMap<Charset, Boolean> = ConcurrentHashMap()
 
+    @JvmSynthetic
     internal fun render(
         bytes: ByteArray,
         mediaType: MediaType?,
@@ -53,6 +54,7 @@ internal object BodyPreviewFormat {
         return String(bytes, declared ?: defaultCharset)
     }
 
+    @JvmSynthetic
     internal fun isLikelyText(bytes: ByteArray): Boolean {
         if (bytes.isEmpty()) {
             return true

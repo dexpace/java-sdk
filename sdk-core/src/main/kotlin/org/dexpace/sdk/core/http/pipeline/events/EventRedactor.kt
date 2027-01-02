@@ -11,10 +11,8 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.http.common.Headers
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.OutboundSecretFilter
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
-import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.net.URL
 
@@ -30,14 +28,17 @@ internal object EventRedactor {
     internal const val REDACTED_VALUE: String = "REDACTED"
 
     /** The secret check's built-in secret headers, so events redact what it strips. */
+    @get:JvmSynthetic
     internal val defaultSecretHeaderNames: Set<String> =
         OutboundSecretFilter.builtInHeaders.mapTo(HashSet()) { it.canonicalName }
 
+    @JvmSynthetic
     internal fun redactUrl(
         call: Call,
         url: URL,
     ): String = redactUrl(call, url, call.effectiveSecretQueryParamNames())
 
+    @JvmSynthetic
     internal fun redactUrl(
         call: Call,
         url: URL,
@@ -47,6 +48,7 @@ internal object EventRedactor {
         return UrlRedactor.redactPreNormalized(url, allowedQuery, secretQueryParamNames)
     }
 
+    @JvmSynthetic
     internal fun redactHeaders(
         call: Call,
         headers: Headers,
@@ -55,16 +57,16 @@ internal object EventRedactor {
             return Headers.EMPTY
         }
         val plan = call.plan
-        val allowedHeaderNames = plan?.allowedHeaderNames ?: Logging.defaultAllowedHeaderLowerNames
+        val allowedHeaderNames = plan?.allowedHeaderNames ?: HeaderRedactor.defaultAllowedHeaderLowerNames
         val allowedQueryParameterNames = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
         val secretQueryParamNames = call.effectiveSecretQueryParamNames()
         val builder = Headers.builder()
-        headers.forEachEntry { name, values ->
+        for ((name, values) in headers.entries()) {
             appendRedactedHeader(
                 builder = builder,
                 name = name,
                 values = values,
-                allowed = name in allowedHeaderNames && !call.isSecretHeader(name),
+                disposition = HeaderRedactor.disposition(name, allowedHeaderNames, call.isSecretHeader(name)),
                 allowedQueryParameterNames = allowedQueryParameterNames,
                 secretQueryParamNames = secretQueryParamNames,
             )
@@ -76,24 +78,28 @@ internal object EventRedactor {
         builder: Headers.Builder,
         name: String,
         values: List<String>,
-        allowed: Boolean,
+        disposition: HeaderRedactor.Disposition,
         allowedQueryParameterNames: Set<String>,
         secretQueryParamNames: Set<String>,
     ) {
-        if (!allowed) {
-            repeat(values.size) {
-                builder.addInbound(name, REDACTED_VALUE)
+        when (disposition) {
+            HeaderRedactor.Disposition.HIDE -> {
+                repeat(values.size) {
+                    builder.addInbound(name, REDACTED_VALUE)
+                }
             }
-        } else if (name in UrlHeaderRedactor.urlValuedLowerNames) {
-            for (i in values.indices) {
-                builder.addInbound(
-                    name,
-                    UrlRedactor.redactPreNormalized(values[i], allowedQueryParameterNames, secretQueryParamNames),
-                )
+            HeaderRedactor.Disposition.REDACT_URL -> {
+                for (i in values.indices) {
+                    builder.addInbound(
+                        name,
+                        UrlRedactor.redactPreNormalized(values[i], allowedQueryParameterNames, secretQueryParamNames),
+                    )
+                }
             }
-        } else {
-            for (i in values.indices) {
-                builder.addInbound(name, values[i])
+            HeaderRedactor.Disposition.SHOW -> {
+                for (i in values.indices) {
+                    builder.addInbound(name, values[i])
+                }
             }
         }
     }

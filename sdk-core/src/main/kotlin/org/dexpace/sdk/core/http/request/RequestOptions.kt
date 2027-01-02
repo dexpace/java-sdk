@@ -16,12 +16,12 @@ import java.util.Collections
 import java.util.Objects
 
 /**
- * Per-call operational overrides threaded alongside a [Request] through the pipeline and into the
- * transport.
+ * Operational call options that control pipeline behavior without altering the wire request.
  *
- * A [Request] models only what goes on the wire (method, URL, headers, body). Operational knobs —
- * whole-call and per-attempt deadlines, retry budget, security requirement, operation name, and
- * typed plugin attributes — are not part of the wire form, so they live here instead.
+ * A [Request]'s wire fields are its method, URL, headers, and body; operational knobs — whole-call
+ * and per-attempt deadlines, retry budget, security requirement, operation name, and typed plugin
+ * attributes — live in [RequestOptions] and may be configured as pipeline defaults, carried on
+ * [Request.options], or passed per call.
  *
  * Every field is nullable or empty by default and means "**use the pipeline default**":
  *  - [timeout] — deadline for the whole call until the final response's headers arrive, across
@@ -35,8 +35,8 @@ import java.util.Objects
  *  - [attribute] — typed per-call attributes keyed by identity-compared [AttributeKey]s.
  *
  * Options merge per field in order: pipeline defaults, derived pipeline defaults in derivation
- * order, then per-call options. For each scalar field the last non-null value wins; attributes
- * merge per key with the last write winning.
+ * order, [Request.options] carried by the request, then per-call options. For each scalar field
+ * the last non-null value wins; attributes merge per key with the last write winning.
  *
  * [EMPTY] is the canonical "override nothing" instance.
  *
@@ -284,8 +284,17 @@ public class RequestOptions private constructor(
             }
         }
 
+        private fun isUnset(): Boolean {
+            val noScalar = timeout == null && attemptTimeout == null && maxRetries == null
+            val noMeta = security == null && operationName == null && trustAnchor == null
+            return noScalar && noMeta && attributes.isNullOrEmpty()
+        }
+
         /** Builds an immutable [RequestOptions] with a defensive copy of attributes. */
         override fun build(): RequestOptions {
+            if (isUnset()) {
+                return EMPTY
+            }
             val attrSnapshot =
                 attributes.let { map ->
                     if (map.isNullOrEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(map))
@@ -312,6 +321,15 @@ public class RequestOptions private constructor(
          * are supplied, so the no-options path keeps the pipeline defaults without allocating.
          */
         @JvmField
-        public val EMPTY: RequestOptions = Builder().build()
+        public val EMPTY: RequestOptions =
+            RequestOptions(
+                timeout = null,
+                attemptTimeout = null,
+                maxRetries = null,
+                security = null,
+                operationName = null,
+                attributes = emptyMap(),
+                trustAnchor = null,
+            )
     }
 }

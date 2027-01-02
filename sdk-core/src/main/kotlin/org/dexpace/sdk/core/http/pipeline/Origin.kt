@@ -125,8 +125,8 @@ internal class Origin private constructor(
          * @throws IllegalArgumentException if [origin] is not a valid trustable origin.
          */
         fun parseTrustedOrigin(origin: String): Origin {
-            // Messages show the input redacted: its userinfo may hold a password (OBS-11).
-            val shown = UrlRedactor.redact(origin)
+            // Messages show only the origin: userinfo and paths may hold credentials (OBS-11, XCUT-19).
+            val shown = UrlRedactor.origin(origin)
             val url =
                 try {
                     URL(origin)

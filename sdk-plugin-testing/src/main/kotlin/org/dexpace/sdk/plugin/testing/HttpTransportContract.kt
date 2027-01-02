@@ -13,30 +13,38 @@ import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
+import okio.Buffer
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.errors.CallCancelledException
+import org.dexpace.sdk.core.errors.CallTimeoutException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
-import org.dexpace.sdk.core.http.sse.SseStream
-import org.dexpace.sdk.core.http.sse.sseStream
+import org.dexpace.sdk.core.http.sse.ServerSentEventReader
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.internal.Futures
-import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.pagination.LinkHeaderPaginationStrategy
+import org.dexpace.sdk.core.pagination.Paginator
+import org.dexpace.sdk.core.testing.unwrapWireCause
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -44,15 +52,20 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.channels.ClosedByInterruptException
@@ -61,6 +74,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -72,7 +86,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
-import org.dexpace.sdk.core.io.Buffer as SdkBuffer
+import java.util.stream.Collectors
+import java.util.zip.GZIPOutputStream
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -84,6 +99,10 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * cases run `execute` alone even over a transport that implements `executeAsync`, so passing them
  * says nothing of that member (#615). Each case's timeout runs it on a separate thread, so a
  * transport that ignores interrupts fails that case instead of hanging the suite.
+ *
+ * `TRANSPORT-22` (closing a live native response when response adaptation throws) requires
+ * injecting a fault inside the transport's response adapter, so it stays in each transport's own
+ * test suite rather than in this black-box contract.
  */
 @Suppress("LargeClass", "MagicNumber")
 public abstract class HttpTransportContract {
@@ -163,9 +182,14 @@ public abstract class HttpTransportContract {
                     val failure = expectFailure { pipeline.sendThrough(view, getRequest("/held"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
-                        DeadlineExceededException::class.java,
+                        CallTimeoutException::class.java,
                         failure,
-                        "expected DeadlineExceededException, got $failure",
+                        "expected CallTimeoutException, got $failure",
+                    )
+                    assertInstanceOf(
+                        DeadlineExceededException::class.java,
+                        failure.cause,
+                        "expected DeadlineExceededException cause, got ${failure.cause}",
                     )
                     assertTrue(
                         elapsedMs in 500L until 10_000L,
@@ -198,7 +222,7 @@ public abstract class HttpTransportContract {
                 val text =
                     pipeline.sendThrough(view, getRequest("/trickle"), opts).use { response ->
                         assertEquals(200, response.status.code)
-                        response.body?.string()
+                        response.body.string()
                     }
                 assertEquals("abcdef", text, "body trickle after headers must read fully")
             }
@@ -226,15 +250,16 @@ public abstract class HttpTransportContract {
                     val failure =
                         expectFailure { pipeline.sendThrough(view, getRequest("/attempt-timeout"), opts).close() }
                     assertInstanceOf(
-                        NetworkException::class.java,
+                        TransportException::class.java,
                         failure,
-                        "attempt timeout with call time left must surface as NetworkException, got $failure",
+                        "attempt timeout with call time left must surface as TransportException, got $failure",
                     )
+                    val wire = unwrapWireCause<NetworkException>(failure)
                     assertFalse(
-                        failure is DeadlineExceededException,
-                        "attempt timeout must not surface as DeadlineExceededException",
+                        failure is CallTimeoutException,
+                        "attempt timeout must not surface as CallTimeoutException",
                     )
-                    assertTrue((failure as NetworkException).isRetryable, "attempt timeout must be retryable")
+                    assertTrue(wire.isRetryable, "attempt timeout must be retryable")
                     assertFalse(Thread.currentThread().isInterrupted, "timeout must not set interrupt flag")
                 }
             }
@@ -284,9 +309,14 @@ public abstract class HttpTransportContract {
             val syncPipeline = HttpPipeline.builder(syncOnlyView(advancingView)).clock(clock).build()
             val syncFailure = expectFailure { syncPipeline.send(getRequest("/expired-sync"), opts).close() }
             assertInstanceOf(
-                DeadlineExceededException::class.java,
+                CallTimeoutException::class.java,
                 syncFailure,
-                "expired sync deadline must throw DeadlineExceededException, got $syncFailure",
+                "expired sync deadline must throw CallTimeoutException, got $syncFailure",
+            )
+            assertInstanceOf(
+                DeadlineExceededException::class.java,
+                syncFailure.cause,
+                "expired sync deadline cause must be DeadlineExceededException, got ${syncFailure.cause}",
             )
             if (isNonBlockingTransport) {
                 verifyAsyncPreSendChecks(transport, advancingView, clock, opts)
@@ -320,7 +350,8 @@ public abstract class HttpTransportContract {
         val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
         val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
         val expiredFailure = catchFutureFailure(expiredFuture)
-        assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
+        assertInstanceOf(CallTimeoutException::class.java, expiredFailure)
+        assertInstanceOf(DeadlineExceededException::class.java, expiredFailure.cause)
     }
 
     private fun verifyCancelledAsyncCallBeforeSend(
@@ -391,9 +422,14 @@ public abstract class HttpTransportContract {
                     val failure = expectFailure { pipeline.sendThrough(view, getRequest("/zero-arm"), opts).close() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                     assertInstanceOf(
-                        DeadlineExceededException::class.java,
+                        CallTimeoutException::class.java,
                         failure,
-                        "expected DeadlineExceededException, got $failure",
+                        "expected CallTimeoutException, got $failure",
+                    )
+                    assertInstanceOf(
+                        DeadlineExceededException::class.java,
+                        failure.cause,
+                        "expected DeadlineExceededException cause, got ${failure.cause}",
                     )
                     assertTrue(
                         elapsedMs < 5_000L,
@@ -494,13 +530,19 @@ public abstract class HttpTransportContract {
                 try {
                     val failure = expectFailure { pipeline.send(req).close() }
                     assertInstanceOf(
-                        InterruptedIOException::class.java,
+                        CallCancelledException::class.java,
                         failure,
-                        "interrupt during FileRequestBody upload must be InterruptedIOException, got $failure",
+                        "interrupt during FileRequestBody upload must be CallCancelledException, got $failure",
+                    )
+                    assertInstanceOf(
+                        InterruptedIOException::class.java,
+                        failure.cause,
+                        "interrupt during FileRequestBody upload cause must be InterruptedIOException, " +
+                            "got ${failure.cause}",
                     )
                     assertFalse(
-                        failure is NetworkException,
-                        "interrupt during FileRequestBody upload must not be NetworkException",
+                        failure is TransportException,
+                        "interrupt during FileRequestBody upload must not be TransportException",
                     )
                     assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
                 } finally {
@@ -629,11 +671,15 @@ public abstract class HttpTransportContract {
                     transport.canSend(url),
                     "canSend must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
-                val req = Request.builder().method(Method.GET).url(url).build()
+                val failure =
+                    expectFailure {
+                        val req = Request.builder().method(Method.GET).url(url).build()
+                        transport.execute(req, Call.NONE).close()
+                    }
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
-                    expectFailure { transport.execute(req, Call.NONE).close() },
-                    "execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
+                    failure,
+                    "request construction or execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
             }
             assertEquals(sentBefore, server.requestCount, "a refused boundary URL must never reach the server")
@@ -706,7 +752,7 @@ public abstract class HttpTransportContract {
                 val response = completed.toCompletableFuture().get(5, TimeUnit.SECONDS)
                 response.use { r ->
                     assertEquals(200, r.status.code)
-                    assertEquals("late", r.body?.string())
+                    assertEquals("late", r.body.string())
                 }
                 assertNotNull(completionThread.get())
                 assertTrue(
@@ -910,11 +956,11 @@ public abstract class HttpTransportContract {
                 val req =
                     Request.builder()
                         .method(method)
-                        .url(server.url("/empty-${method.token.lowercase()}").toUrl())
+                        .url(server.url("/empty-${method.name.lowercase()}").toUrl())
                         .build()
                 transport.execute(req, Call.NONE).close()
                 val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals(method.token, recorded.method)
+                assertEquals(method.name, recorded.method)
                 assertEquals(0L, recorded.bodySize, "$method must send an empty body")
                 assertEquals("0", recorded.headers["Content-Length"], "$method must send Content-Length: 0")
             }
@@ -966,7 +1012,7 @@ public abstract class HttpTransportContract {
             factory().use { transport ->
                 transport.execute(getRequest("/start"), Call.NONE).use { response ->
                     assertEquals(302, response.status.code)
-                    assertEquals("moved", response.body?.string())
+                    assertEquals("moved", response.body.string())
                 }
             }
             assertEquals(before + 1, server.requestCount, "transport must not follow redirects natively")
@@ -991,7 +1037,7 @@ public abstract class HttpTransportContract {
                 val pipeline = HttpPipeline.builder(view).build()
                 pipeline.sendThrough(view, getRequest("/v1/items?page=1")).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("reached", response.body?.string())
+                    assertEquals("reached", response.body.string())
                 }
 
                 val targets = List(4) { requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).target }
@@ -1020,7 +1066,7 @@ public abstract class HttpTransportContract {
                     server.enqueue(MockResponse.Builder().code(200).body("warm").build())
                     transport.execute(getRequest("/warm-$method"), Call.NONE).use { warm ->
                         assertEquals(200, warm.status.code)
-                        warm.body?.string()
+                        warm.body.string()
                     }
                     val before = server.requestCount
                     server.enqueue(
@@ -1089,7 +1135,7 @@ public abstract class HttpTransportContract {
                     releaseBody.countDown()
                     assertEquals(
                         "delivered-body",
-                        response.body?.string(),
+                        response.body.string(),
                         "obtrudeException after delivery must not abort body reads",
                     )
                 } finally {
@@ -1117,14 +1163,13 @@ public abstract class HttpTransportContract {
             proxyServer.enqueue(MockResponse.Builder().code(200).body("proxied").build())
             val proxyOptions =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxyServer.hostName, proxyServer.port))
                     .nonProxyHosts(listOf(server.hostName))
                     .build()
             managedTransportWithProxy(proxyOptions).use { transport ->
                 transport.execute(getRequest("/bypass"), Call.NONE).use { directResp ->
                     assertEquals(200, directResp.status.code)
-                    assertEquals("direct", directResp.body?.string())
+                    assertEquals("direct", directResp.body.string())
                 }
                 assertEquals(1, server.requestCount, "bypassed host must hit origin directly")
                 assertEquals(0, proxyServer.requestCount, "bypassed host must not hit proxy")
@@ -1136,7 +1181,7 @@ public abstract class HttpTransportContract {
                         .build()
                 transport.execute(proxiedReq, Call.NONE).use { proxiedResp ->
                     assertEquals(200, proxiedResp.status.code)
-                    assertEquals("proxied", proxiedResp.body?.string())
+                    assertEquals("proxied", proxiedResp.body.string())
                 }
                 assertEquals(1, proxyServer.requestCount, "non-bypassed host must route through proxy")
             }
@@ -1172,12 +1217,22 @@ public abstract class HttpTransportContract {
         managedTransport().use { transport ->
             var sent = 0
             for (url in nonUriUrls + alwaysRefused) {
+                val builtReq =
+                    try {
+                        Request.builder().method(Method.GET).url(url).build()
+                    } catch (failure: IllegalArgumentException) {
+                        assertNoPlantedSecretInCauseChain(failure, "planted")
+                        assertNull(failure.cause, "Request.Builder.url failure must carry no native cause")
+                        null
+                    }
+                if (builtReq == null) {
+                    continue
+                }
                 if (rejectsNonUriUrls || alwaysRefused.any { it === url }) {
-                    assertRefusedWithoutSecret(transport, url, secret = "planted")
+                    assertRefusedWithoutSecret(transport, builtReq, url, secret = "planted")
                 } else {
                     server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-                    val req = Request.builder().method(Method.GET).url(url).build()
-                    transport.execute(req, Call.NONE).use { resp ->
+                    transport.execute(builtReq, Call.NONE).use { resp ->
                         assertEquals(200, resp.status.code)
                     }
                     val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -1209,23 +1264,32 @@ public abstract class HttpTransportContract {
             "expected at least one constructible bracketed host case on this JDK",
         )
         managedTransport().use { transport ->
+            val buildableCases = mutableListOf<Pair<String, Request>>()
             for ((label, malformedUrl) in cases) {
                 assertFalse(transport.canSend(malformedUrl), "$label: canSend must reject malformed URL")
                 val request =
-                    Request.builder()
-                        .method(Method.GET)
-                        .url(malformedUrl)
-                        .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
-                        .build()
-                val syncFailure = expectFailure { transport.execute(request, Call.NONE).close() }
-                assertMalformedBoundaryFailure(label, "execute", syncFailure)
-                if (isNonBlockingTransport) {
-                    val stage =
-                        requireNotNull(transport.executeAsync(request, Call.NONE)) {
-                            "$label: executeAsync must return a failed stage, not null"
-                        }
-                    val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
-                    assertMalformedBoundaryFailure(label, "executeAsync", asyncFailure)
+                    try {
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(malformedUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    } catch (buildFailure: IllegalArgumentException) {
+                        assertMalformedBoundaryFailure(label, "Request.Builder.url", buildFailure)
+                        null
+                    }
+                if (request != null) {
+                    buildableCases.add(label to request)
+                    val syncFailure = expectFailure { transport.execute(request, Call.NONE).close() }
+                    assertMalformedBoundaryFailure(label, "execute", syncFailure)
+                    if (isNonBlockingTransport) {
+                        val stage =
+                            requireNotNull(transport.executeAsync(request, Call.NONE)) {
+                                "$label: executeAsync must return a failed stage, not null"
+                            }
+                        val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
+                        assertMalformedBoundaryFailure(label, "executeAsync", asyncFailure)
+                    }
                 }
             }
 
@@ -1237,13 +1301,7 @@ public abstract class HttpTransportContract {
                         .addSecretQueryParameter("api_key")
                         .executor(asyncPool)
                         .build()
-                for ((label, malformedUrl) in cases) {
-                    val request =
-                        Request.builder()
-                            .method(Method.GET)
-                            .url(malformedUrl)
-                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
-                            .build()
+                for ((label, request) in buildableCases) {
                     val syncFailure = expectFailure { pipeline.send(request).close() }
                     assertMalformedBoundaryFailure(label, "pipeline.send", syncFailure)
                     if (isNonBlockingTransport) {
@@ -1260,10 +1318,10 @@ public abstract class HttpTransportContract {
 
     private fun assertRefusedWithoutSecret(
         transport: HttpTransport,
+        req: Request,
         url: URL,
         secret: String,
     ) {
-        val req = Request.builder().method(Method.GET).url(url).build()
         val failure = expectFailure { transport.execute(req, Call.NONE).close() }
         assertInstanceOf(
             IllegalArgumentException::class.java,
@@ -1325,7 +1383,7 @@ public abstract class HttpTransportContract {
                         if (replayable) {
                             RequestBody.create(payload, mediaType)
                         } else {
-                            RequestBody.create(Io.provider.source(payload), mediaType, size.toLong())
+                            RequestBody.create(java.io.ByteArrayInputStream(payload), size.toLong(), mediaType)
                         }
                     server.enqueue(MockResponse.Builder().code(200).body("ok").build())
                     val req =
@@ -1393,7 +1451,7 @@ public abstract class HttpTransportContract {
                 .build(),
         )
         val response = transport.execute(getRequest("/sse-race-$run"))
-        val stream = response.sseStream()
+        val stream = response.events()
         val iter = stream.iterator()
         val readStarted = CountDownLatch(1)
         val readerFailure = AtomicReference<Throwable?>()
@@ -1414,9 +1472,9 @@ public abstract class HttpTransportContract {
             val failure = readerFailure.get()
             if (failure != null) {
                 assertInstanceOf(
-                    IOException::class.java,
+                    CallCancelledException::class.java,
                     failure,
-                    "run $run: close-mid-read must surface only IOException, got $failure",
+                    "run $run: close-mid-read must surface only CallCancelledException, got $failure",
                 )
             }
         } finally {
@@ -1454,9 +1512,9 @@ public abstract class HttpTransportContract {
 
     /**
      * Closing an SSE stream from another thread once a read has stalled after the first event
-     * unblocks the reader promptly with an [IOException] well before the server's next write —
-     * both through a pipeline with a slot and through a direct `execute(request)` on `Call.NONE`
-     * (SD-83, SD-32, SD-105, SSE-31, §10.3).
+     * unblocks the reader promptly with a [CallCancelledException] well before the server's next
+     * write — both through a pipeline with a slot and through a direct `execute(request)` on
+     * `Call.NONE` (SD-83, SD-32, SD-105, SSE-31, §10.3).
      */
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
@@ -1481,10 +1539,7 @@ public abstract class HttpTransportContract {
                 .build(),
         )
         val response = openResponse(getRequest("/sse-stalled-$label"))
-        val rawSource = requireNotNull(response.body) { "$label: expected SSE response body" }.source()
-        val armSecondRead = AtomicBoolean(false)
-        val secondReadEntered = CountDownLatch(1)
-        val stream = SseStream.of(observingBufferedSource(rawSource, armSecondRead, secondReadEntered), response)
+        val stream = response.events()
         val iter = stream.iterator()
         val readerFailure = AtomicReference<Throwable?>()
         val reader =
@@ -1495,10 +1550,9 @@ public abstract class HttpTransportContract {
         try {
             assertTrue(iter.hasNext(), "$label: expected first SSE event")
             assertEquals(listOf("first"), iter.next().data, "$label: first event payload mismatch")
-            armSecondRead.set(true)
             reader.start()
             assertTrue(
-                secondReadEntered.await(10, TimeUnit.SECONDS),
+                awaitReaderBlockedInNext(reader, timeoutSeconds = 10L),
                 "$label: reader thread must enter stalled second read",
             )
             assertTrue(reader.isAlive, "$label: reader must still be blocked on stalled stream before close")
@@ -1512,9 +1566,9 @@ public abstract class HttpTransportContract {
                 "$label: close took $elapsedMs ms to unblock stalled read",
             )
             assertInstanceOf(
-                IOException::class.java,
+                CallCancelledException::class.java,
                 readerFailure.get(),
-                "$label: cancelled stalled read must surface as IOException, got ${readerFailure.get()}",
+                "$label: cancelled stalled read must surface as CallCancelledException, got ${readerFailure.get()}",
             )
         } finally {
             release.countDown()
@@ -1524,22 +1578,25 @@ public abstract class HttpTransportContract {
         }
     }
 
-    private fun observingBufferedSource(
-        rawSource: BufferedSource,
-        armed: AtomicBoolean,
-        entered: CountDownLatch,
-    ): BufferedSource =
-        object : BufferedSource by rawSource {
-            override fun read(
-                sink: SdkBuffer,
-                byteCount: Long,
-            ): Long {
-                if (armed.get()) {
-                    entered.countDown()
-                }
-                return rawSource.read(sink, byteCount)
+    private fun awaitReaderBlockedInNext(
+        reader: Thread,
+        timeoutSeconds: Long,
+    ): Boolean {
+        val readerClass = ServerSentEventReader::class.java.name
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        while (System.nanoTime() < deadlineNanos) {
+            val stack = reader.stackTrace
+            val nextIdx = stack.indexOfFirst { it.className == readerClass && it.methodName == "next" }
+            if (nextIdx > 0) {
+                return true
             }
+            if (!reader.isAlive) {
+                return false
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2))
         }
+        return false
+    }
 
     private fun stalledSseBody(release: CountDownLatch): MockResponseBody =
         object : MockResponseBody {
@@ -1578,9 +1635,9 @@ public abstract class HttpTransportContract {
                 transport.execute(getRequest("/read-stall"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
                     val startNanos = System.nanoTime()
-                    val failure = expectFailure { response.body?.string() }
+                    val failure = expectFailure { response.body.string() }
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
-                    assertReadTimeoutFailure(failure)
+                    assertReadTimeoutFailure(unwrapWireCause<NetworkException>(failure))
                     assertTrue(
                         elapsedMs in 900L until 3_000L,
                         "read timeout of 1 s must fire before 3 s stall ends (took $elapsedMs ms)",
@@ -1611,7 +1668,7 @@ public abstract class HttpTransportContract {
             managedTransport(readTimeout = Duration.ZERO).use { transport ->
                 transport.execute(getRequest("/read-zero"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("quiet-ok", response.body?.string())
+                    assertEquals("quiet-ok", response.body.string())
                 }
             }
         } finally {
@@ -1640,7 +1697,7 @@ public abstract class HttpTransportContract {
             managedTransport(readTimeout = Duration.ofSeconds(1)).use { transport ->
                 transport.execute(getRequest("/read-bursts"), Call.NONE).use { response ->
                     assertEquals(200, response.status.code)
-                    val source = requireNotNull(response.body?.source())
+                    val source = response.body.source()
                     val scratch = Io.provider.buffer()
                     val received = StringBuilder()
                     while (received.length < 30) {
@@ -1739,6 +1796,978 @@ public abstract class HttpTransportContract {
                 "exception message must not leak '$secret', got: ${cur.message}",
             )
             cur = cur.cause
+        }
+    }
+
+    /**
+     * Per-call timeouts apply only to the call that sets them, leaving concurrent calls with longer
+     * bounds and subsequent unbounded calls untouched (TRANSPORT-5).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun perCallTimeoutAppliesOnlyToThatCallAndLeavesClientUntouched() {
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                verifyPerCallTimeoutIsolation(view)
+            }
+        }
+    }
+
+    private fun verifyPerCallTimeoutIsolation(view: HttpTransport) {
+        val shortArrived = CountDownLatch(1)
+        val releaseShort = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        when (request.target) {
+                            "/t5-short" -> {
+                                shortArrived.countDown()
+                                releaseShort.await(10, TimeUnit.SECONDS)
+                                MockResponse.Builder().code(200).body("late-short").build()
+                            }
+                            "/t5-long" -> {
+                                shortArrived.await(5, TimeUnit.SECONDS)
+                                Thread.sleep(900L)
+                                MockResponse.Builder().code(200).body("long-ok").build()
+                            }
+                            else -> {
+                                Thread.sleep(600L)
+                                MockResponse.Builder().code(200).body("unbounded-ok").build()
+                            }
+                        }
+                }
+            val pipeline = HttpPipeline.builder(view).build()
+            val shortOpts = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
+            val longOpts = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
+            val shortFuture =
+                CompletableFuture.supplyAsync(
+                    { expectFailure { pipeline.sendThrough(view, getRequest("/t5-short"), shortOpts).close() } },
+                    pool,
+                )
+            val longFuture =
+                CompletableFuture.supplyAsync(
+                    {
+                        pipeline.sendThrough(view, getRequest("/t5-long"), longOpts).use { r ->
+                            assertEquals(200, r.status.code)
+                            r.body.string()
+                        }
+                    },
+                    pool,
+                )
+            val shortFailure = shortFuture.get(10, TimeUnit.SECONDS)
+            assertInstanceOf(
+                CallTimeoutException::class.java,
+                shortFailure,
+                "short call must time out, got $shortFailure",
+            )
+            assertInstanceOf(DeadlineExceededException::class.java, shortFailure.cause)
+            assertEquals("long-ok", longFuture.get(10, TimeUnit.SECONDS), "concurrent long call must succeed")
+            val after =
+                pipeline.sendThrough(view, getRequest("/t5-unbounded")).use { r ->
+                    assertEquals(200, r.status.code)
+                    r.body.string()
+                }
+            assertEquals("unbounded-ok", after, "subsequent call with no deadline must keep transport defaults")
+        } finally {
+            releaseShort.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    /**
+     * A model-valid header rejected by the native client's wire grammar is dropped while valid
+     * headers and the body still dispatch through both `execute` and `executeAsync` (TRANSPORT-12).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun nativeRejectedHeaderIsDroppedWhileValidHeadersAndBodyDispatch() {
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                val req =
+                    Request.builder()
+                        .method(Method.POST)
+                        .url(server.url("/t12-drop").toUrl())
+                        .addHeader("X-Uni code", "bad-name")
+                        .addHeader("X-Good", "kept")
+                        .body(RequestBody.create("payload", MediaType.parse("text/plain")))
+                        .build()
+                HttpPipeline.builder(view).build().sendThrough(view, req).use { resp ->
+                    assertEquals(200, resp.status.code)
+                    assertEquals("ok", resp.body.string())
+                }
+                val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertNull(recorded.headers["X-Uni code"], "non-token header name must be dropped")
+                assertEquals("kept", recorded.headers["X-Good"], "valid header must survive")
+                assertEquals("payload", recorded.body?.utf8(), "request body must survive")
+            }
+        }
+    }
+
+    /**
+     * Closing an unmanaged (BYO) transport leaves the underlying caller-supplied client usable,
+     * while closing a managed transport completes cleanly (TRANSPORT-15).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun closeLeavesUnmanagedClientUsable() {
+        val managed = managedTransport()
+        server.enqueue(MockResponse.Builder().code(200).body("managed").build())
+        managed.execute(getRequest("/t15-managed"), Call.NONE).use { resp ->
+            assertEquals(200, resp.status.code)
+            assertEquals("managed", resp.body.string())
+        }
+        managed.close()
+
+        val unmanaged = unmanagedClientTransport()
+        server.enqueue(MockResponse.Builder().code(200).body("before").build())
+        unmanaged.execute(getRequest("/t15-before"), Call.NONE).use { resp ->
+            assertEquals(200, resp.status.code)
+            assertEquals("before", resp.body.string())
+        }
+        unmanaged.close()
+        for (view in transportViews(unmanaged)) {
+            server.enqueue(MockResponse.Builder().code(200).body("after").build())
+            HttpPipeline.builder(view).build().sendThrough(view, getRequest("/t15-after")).use { resp ->
+                assertEquals(200, resp.status.code)
+                assertEquals("after", resp.body.string())
+            }
+        }
+    }
+
+    /**
+     * Calling `close()` repeatedly is idempotent and preserves a pre-existing thread interrupt flag
+     * on both managed and unmanaged transports (TRANSPORT-16).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun closeIsIdempotentAndPreservesInterruptFlag() {
+        for (factory in listOf({ managedTransport() }, { unmanagedClientTransport() })) {
+            val transport = factory()
+            server.enqueue(MockResponse.Builder().code(200).body("warm").build())
+            transport.execute(getRequest("/t16-warm"), Call.NONE).use { assertEquals(200, it.status.code) }
+            Thread.currentThread().interrupt()
+            try {
+                repeat(3) { attempt ->
+                    transport.close()
+                    assertTrue(
+                        Thread.currentThread().isInterrupted,
+                        "close() call ${attempt + 1} must not clear the calling thread's interrupt flag",
+                    )
+                }
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    /**
+     * A single-use request body writes at most once, and a failed write (including one that closes
+     * its own sink before throwing) fails the send rather than completing the request (TRANSPORT-17).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest() {
+        val lastOnceBody = AtomicReference<ByteArray?>()
+        val failDispatches = AtomicInteger(0)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.target == "/t17-once") {
+                        lastOnceBody.set(request.body?.toByteArray())
+                        return MockResponse.Builder().code(200).body("ok").build()
+                    }
+                    if (request.target == "/t17-fail") {
+                        failDispatches.incrementAndGet()
+                    }
+                    return MockResponse.Builder().code(200).body("must-not-succeed").build()
+                }
+            }
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                verifySingleUseBodyWritesOnce(view, lastOnceBody)
+                verifyFailedWriteAfterSinkCloseNeverCompletes(view, failDispatches)
+            }
+        }
+    }
+
+    private fun verifySingleUseBodyWritesOnce(
+        view: HttpTransport,
+        lastOnceBody: AtomicReference<ByteArray?>,
+    ) {
+        lastOnceBody.set(null)
+        val payload = ByteArray(8 * 1024) { i -> (i and 0xFF).toByte() }
+        val writes = AtomicInteger(0)
+        val singleUse =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
+
+                override fun contentLength(): Long = payload.size.toLong()
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: SdkBufferedSink) {
+                    check(writes.incrementAndGet() == 1) { "single-use body written more than once" }
+                    sink.write(payload)
+                    sink.flush()
+                }
+            }
+        val req = postRequest("/t17-once", singleUse)
+        HttpPipeline.builder(view).build().sendThrough(view, req).use { resp ->
+            assertEquals(200, resp.status.code)
+            assertEquals("ok", resp.body.string())
+        }
+        assertEquals(1, writes.get(), "single-use body must be written exactly once")
+        assertArrayEquals(payload, lastOnceBody.get(), "single-use body bytes must match")
+    }
+
+    private fun verifyFailedWriteAfterSinkCloseNeverCompletes(
+        view: HttpTransport,
+        failDispatches: AtomicInteger,
+    ) {
+        failDispatches.set(0)
+        val failWrites = AtomicInteger(0)
+        val closeThenFail =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
+
+                override fun contentLength(): Long = -1L
+
+                override fun isReplayable(): Boolean = false
+
+                override fun writeTo(sink: SdkBufferedSink) {
+                    failWrites.incrementAndGet()
+                    sink.write(ByteArray(8 * 1024))
+                    sink.close()
+                    // Give an unshielded close time to terminate the chunked request on the wire
+                    // before the failure is thrown (TRANSPORT-17).
+                    Thread.sleep(200L)
+                    throw IOException("failed after closing sink")
+                }
+            }
+        val failReq = postRequest("/t17-fail", closeThenFail)
+        val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+        val failure = expectFailure { noRetry.sendThrough(view, failReq).close() }
+        assertInstanceOf(TransportException::class.java, failure, "failed write must not succeed, got $failure")
+        assertEquals(1, failWrites.get(), "failed single-use body must not be rewritten")
+        assertEquals(0, failDispatches.get(), "server must never dispatch a complete request for a failed write")
+    }
+
+    /**
+     * A non-I/O exception thrown by a replayable body's `writeTo` (at 10 B and 70,000 B, blocking
+     * and async) reaches the caller unchanged after a single attempt (TRANSPORT-18).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun bodyWriteRuntimeExceptionPropagatesUnchangedAndIsNotRetried() {
+        server.dispatcher = okDispatcher("ok")
+        managedTransport().use { transport ->
+            for (size in listOf(10, 70_000)) {
+                for (view in transportViews(transport)) {
+                    val boom = IllegalStateException("serializer bug at $size")
+                    val attempts = AtomicInteger(0)
+                    val body =
+                        replayableBody(size.toLong()) { sink ->
+                            attempts.incrementAndGet()
+                            sink.write(ByteArray(size / 2))
+                            sink.flush()
+                            throw boom
+                        }
+                    val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
+                    val pipeline = HttpPipeline.builder(view).install(retry).build()
+                    val req = postRequest("/t18-bug-$size", body)
+                    val thrown = expectFailure { pipeline.sendThrough(view, req).close() }
+                    assertSame(boom, thrown, "size=$size: runtime exception must propagate unchanged, got $thrown")
+                    assertEquals(1, attempts.get(), "size=$size: non-IO body failure must not be retried")
+                }
+            }
+        }
+    }
+
+    /**
+     * A transient [IOException] thrown by a replayable body's `writeTo` (at 10 B and 70,000 B,
+     * blocking and async) is retried by the pipeline and succeeds on the next attempt (TRANSPORT-18).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun bodyWriteIoExceptionIsRetriedAtSmallAndLargeSizes() {
+        val lastSize = AtomicLong(0L)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    lastSize.set(request.bodySize)
+                    return MockResponse.Builder().code(200).body("ok").build()
+                }
+            }
+        managedTransport().use { transport ->
+            for (size in listOf(10, 70_000)) {
+                for (view in transportViews(transport)) {
+                    val attempts = AtomicInteger(0)
+                    val body =
+                        replayableBody(size.toLong()) { sink ->
+                            if (attempts.incrementAndGet() == 1) {
+                                sink.write(ByteArray(size / 2))
+                                sink.flush()
+                                throw IOException("transient body write error")
+                            }
+                            sink.write(ByteArray(size) { 0x5A })
+                            sink.flush()
+                        }
+                    val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
+                    val pipeline = HttpPipeline.builder(view).install(retry).build()
+                    pipeline.sendThrough(view, postRequest("/t18-io-$size", body)).use { resp ->
+                        assertEquals(200, resp.status.code)
+                        assertEquals("ok", resp.body.string())
+                    }
+                    assertEquals(2, attempts.get(), "size=$size: transient body IOException must retry")
+                    assertEquals(size.toLong(), lastSize.get(), "size=$size: retry must deliver full body")
+                }
+            }
+        }
+    }
+
+    /**
+     * A known-length body writing fewer or more bytes than declared fails with a non-retryable
+     * transport failure after one attempt at both small and large sizes (TRANSPORT-18).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun knownLengthMismatchIsNonRetryableAtSmallAndLargeSizes() {
+        server.dispatcher = okDispatcher("must-not-succeed")
+        val cases = listOf(10L to 5, 10L to 20, (100L * 1024L) to 50_000, (100L * 1024L) to 150_000)
+        managedTransport().use { transport ->
+            for ((declared, actual) in cases) {
+                for (view in transportViews(transport)) {
+                    val attempts = AtomicInteger(0)
+                    val body =
+                        replayableBody(declared) { sink ->
+                            attempts.incrementAndGet()
+                            sink.write(ByteArray(actual))
+                            sink.flush()
+                        }
+                    val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
+                    val pipeline = HttpPipeline.builder(view).install(retry).build()
+                    val failure = expectFailure { pipeline.sendThrough(view, postRequest("/t18-len", body)).close() }
+                    val transportEx =
+                        assertInstanceOf(
+                            TransportException::class.java,
+                            failure,
+                            "declared=$declared actual=$actual: expected TransportException, got $failure",
+                        )
+                    assertFalse(
+                        transportEx.isRetryable,
+                        "declared=$declared actual=$actual: length mismatch must not be retryable",
+                    )
+                    val wire = unwrapWireCause<NetworkException>(transportEx)
+                    assertFalse(wire.isRetryable, "declared=$declared actual=$actual: wire cause must be final")
+                    assertEquals(1, attempts.get(), "declared=$declared actual=$actual: must not retry")
+                }
+            }
+        }
+    }
+
+    /**
+     * A streamed body failing after writing 100,000 bytes with a [ConnectException] or a nested
+     * refused send reports `mayHaveReachedServer = true`, and an [IOException] wrapping a final
+     * [NetworkException] is sent once without retry (TRANSPORT-18).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun streamedBodyFailureAfterWritingReportsMayHaveReachedServerAndHonoursFinalCause() {
+        server.dispatcher = okDispatcher("ok")
+        val deadPort = closedLoopbackPort()
+        managedTransport().use { transport ->
+            managedTransport().use { nestedTransport ->
+                for (view in transportViews(transport)) {
+                    verifyStreamedConnectAndNestedRefusal(view, nestedTransport, deadPort)
+                    verifyStreamedFinalCauseNotRetried(view)
+                }
+            }
+        }
+    }
+
+    private fun verifyStreamedConnectAndNestedRefusal(
+        view: HttpTransport,
+        nestedTransport: HttpTransport,
+        deadPort: Int,
+    ) {
+        val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+        val connectBody =
+            replayableBody(200_000L) { sink ->
+                sink.write(ByteArray(100_000))
+                sink.flush()
+                throw ConnectException("connect refused after writing")
+            }
+        val connectReq = postRequest("/t18-connect", connectBody)
+        val connectFailure = expectFailure { noRetry.sendThrough(view, connectReq).close() }
+        val connectEx =
+            assertInstanceOf(
+                TransportException::class.java,
+                connectFailure,
+                "expected TransportException for streamed connect failure, got $connectFailure",
+            )
+        assertTrue(connectEx.mayHaveReachedServer, "ConnectException after 100,000 bytes may have reached server")
+        assertTrue(unwrapWireCause<NetworkException>(connectEx).mayHaveReachedServer)
+
+        val nestedPipeline =
+            HttpPipeline.builder(nestedTransport).install(Retry.builder().maxRetries(0).build()).build()
+        val nestedBody =
+            replayableBody(200_000L) { sink ->
+                sink.write(ByteArray(100_000))
+                sink.flush()
+                nestedPipeline.send(Request.builder().get().url(URL("http://127.0.0.1:$deadPort/dead")).build())
+                    .close()
+            }
+        val nestedFailure = expectFailure { noRetry.sendThrough(view, postRequest("/t18-nested", nestedBody)).close() }
+        val nestedEx =
+            assertInstanceOf(
+                TransportException::class.java,
+                nestedFailure,
+                "expected TransportException for nested refusal, got $nestedFailure",
+            )
+        assertTrue(nestedEx.mayHaveReachedServer, "nested refused send after 100,000 bytes may have reached server")
+        assertTrue(unwrapWireCause<NetworkException>(nestedEx).mayHaveReachedServer)
+    }
+
+    private fun verifyStreamedFinalCauseNotRetried(view: HttpTransport) {
+        val attempts = AtomicInteger(0)
+        val finalBody =
+            replayableBody(200_000L) { sink ->
+                attempts.incrementAndGet()
+                sink.write(ByteArray(100_000))
+                sink.flush()
+                throw IOException(
+                    "outer",
+                    NetworkException("final cause", isRetryable = false, mayHaveReachedServer = false),
+                )
+            }
+        val retry = Retry.builder().maxRetries(2).baseDelay(Duration.ofMillis(1)).build()
+        val pipeline = HttpPipeline.builder(view).install(retry).build()
+        val finalFailure = expectFailure { pipeline.sendThrough(view, postRequest("/t18-final", finalBody)).close() }
+        val finalEx =
+            assertInstanceOf(
+                TransportException::class.java,
+                finalFailure,
+                "expected TransportException for final cause, got $finalFailure",
+            )
+        assertFalse(finalEx.isRetryable, "IOException over final NetworkException must not be retryable")
+        assertTrue(finalEx.mayHaveReachedServer, "failure after writing 100,000 bytes may have reached server")
+        assertEquals(1, attempts.get(), "IOException over final NetworkException must be sent once")
+    }
+
+    /**
+     * A connection refused failure surfaces directly from `execute` and `executeAsync` as a
+     * retryable [NetworkException] with `mayHaveReachedServer = false` (TRANSPORT-20).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun connectionRefusedSurfacesAsRetryableNotReachedNetworkException() {
+        val deadPort = closedLoopbackPort()
+        val req = Request.builder().method(Method.GET).url(URL("http://127.0.0.1:$deadPort/dead")).build()
+        managedTransport().use { transport ->
+            val syncFailure = expectFailure { transport.execute(req, Call.NONE).close() }
+            val syncNet =
+                assertInstanceOf(
+                    NetworkException::class.java,
+                    syncFailure,
+                    "refused execute must throw NetworkException, got $syncFailure",
+                )
+            assertTrue(syncNet.isRetryable, "refused connection must be retryable")
+            assertFalse(syncNet.mayHaveReachedServer, "refused connection never reached server")
+
+            if (isNonBlockingTransport) {
+                val stage = requireNotNull(transport.executeAsync(req, Call.NONE))
+                val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
+                val asyncNet =
+                    assertInstanceOf(
+                        NetworkException::class.java,
+                        asyncFailure,
+                        "refused executeAsync must fail with NetworkException, got $asyncFailure",
+                    )
+                assertTrue(asyncNet.isRetryable, "async refused connection must be retryable")
+                assertFalse(asyncNet.mayHaveReachedServer, "async refused connection never reached server")
+            }
+
+            for (view in transportViews(transport)) {
+                val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+                val pipedFailure = expectFailure { noRetry.sendThrough(view, req).close() }
+                val piped =
+                    assertInstanceOf(
+                        TransportException::class.java,
+                        pipedFailure,
+                        "refused pipeline send must throw TransportException, got $pipedFailure",
+                    )
+                assertTrue(piped.isRetryable)
+                assertFalse(piped.mayHaveReachedServer)
+            }
+        }
+    }
+
+    /**
+     * Non-standard vendor status codes (499, 520, 530) surface faithfully with readable and
+     * closeable bodies (TRANSPORT-24).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun nonStandardStatusCodesSurfaceFaithfullyWithReadableAndCloseableBody() {
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                val noRetry = HttpPipeline.builder(view).install(Retry.builder().maxRetries(0).build()).build()
+                for (code in listOf(499, 520, 530)) {
+                    server.enqueue(MockResponse.Builder().code(code).body("vendor-$code").build())
+                    noRetry.sendThrough(view, getRequest("/t24-$code")).use { response ->
+                        assertEquals(code, response.status.code, "vendor status $code must surface faithfully")
+                        assertEquals("vendor-$code", response.body.string())
+                    }
+                }
+                server.enqueue(MockResponse.Builder().code(200).body("after-vendor").build())
+                noRetry.sendThrough(view, getRequest("/t24-after")).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertEquals("after-vendor", response.body.string())
+                }
+            }
+        }
+    }
+
+    /**
+     * Response bodies stream lazily (headers return before the server finishes writing), multi-MiB
+     * bodies round-trip byte-for-byte, and closing releases the connection (TRANSPORT-25).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun responseBodyStreamsLazilyAndCloseReleasesConnection() {
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                verifyLazyResponseBodyStreaming(view)
+                verifyLargeBodyRoundTripAndEarlyClose(view)
+            }
+        }
+    }
+
+    private fun verifyLazyResponseBodyStreaming(view: HttpTransport) {
+        val releaseTail = CountDownLatch(1)
+        val tailWritten = AtomicBoolean(false)
+        try {
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(
+                        object : MockResponseBody {
+                            override val contentLength: Long = 23L
+
+                            override fun writeTo(sink: BufferedSink) {
+                                sink.writeUtf8("first-chunk")
+                                sink.flush()
+                                releaseTail.await(2, TimeUnit.SECONDS)
+                                tailWritten.set(true)
+                                sink.writeUtf8("second-chunk")
+                                sink.flush()
+                            }
+                        },
+                    )
+                    .build(),
+            )
+            HttpPipeline.builder(view).build().sendThrough(view, getRequest("/t25-lazy")).use { response ->
+                assertEquals(200, response.status.code)
+                assertFalse(tailWritten.get(), "response must return lazily before server finishes body")
+                val source = response.body.source()
+                val scratch = Io.provider.buffer()
+                val head = StringBuilder()
+                while (head.length < "first-chunk".length) {
+                    val n = source.read(scratch, 64L)
+                    assertTrue(n > 0L, "expected first chunk before EOF")
+                    head.append(scratch.readUtf8())
+                }
+                assertEquals("first-chunk", head.toString())
+                assertFalse(tailWritten.get(), "first chunk must arrive before tail is released")
+                releaseTail.countDown()
+                assertEquals("second-chunk", source.readUtf8())
+            }
+        } finally {
+            releaseTail.countDown()
+        }
+    }
+
+    private fun verifyLargeBodyRoundTripAndEarlyClose(view: HttpTransport) {
+        val large = ByteArray(2 * 1024 * 1024) { i -> ((i * 31) and 0xFF).toByte() }
+        server.enqueue(MockResponse.Builder().code(200).body(okio.Buffer().write(large)).build())
+        server.enqueue(MockResponse.Builder().code(200).body("reused").build())
+        val pipeline = HttpPipeline.builder(view).build()
+        pipeline.sendThrough(view, getRequest("/t25-large")).use { response ->
+            assertEquals(200, response.status.code)
+            assertArrayEquals(large, response.body.bytes(), "2 MiB response must round-trip byte-for-byte")
+        }
+        pipeline.sendThrough(view, getRequest("/t25-reused")).use { response ->
+            assertEquals(200, response.status.code)
+            assertEquals("reused", response.body.string())
+        }
+
+        // Closing without reading the body must release the connection promptly.
+        server.enqueue(MockResponse.Builder().code(200).body(okio.Buffer().write(ByteArray(256 * 1024))).build())
+        server.enqueue(MockResponse.Builder().code(200).body("after-early-close").build())
+        pipeline.sendThrough(view, getRequest("/t25-early-close")).close()
+        pipeline.sendThrough(view, getRequest("/t25-after-early")).use { response ->
+            assertEquals(200, response.status.code)
+            assertEquals("after-early-close", response.body.string())
+        }
+    }
+
+    /**
+     * A `503 Service Unavailable` response carrying `Retry-After: 0` is returned without a native
+     * re-send on both managed and BYO transports (TRANSPORT-2, TRANSPORT-35).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun serviceUnavailableWithZeroRetryAfterIsNotNativelyResent() {
+        for (factory in listOf({ managedTransport() }, { unmanagedClientTransport() })) {
+            factory().use { transport ->
+                for (view in transportViews(transport)) {
+                    val calls = AtomicInteger(0)
+                    server.dispatcher =
+                        object : Dispatcher() {
+                            override fun dispatch(request: RecordedRequest): MockResponse =
+                                if (calls.incrementAndGet() == 1) {
+                                    MockResponse.Builder()
+                                        .code(503)
+                                        .addHeader("Retry-After", "0")
+                                        .body("busy")
+                                        .build()
+                                } else {
+                                    MockResponse.Builder().code(200).body("unexpected-retry").build()
+                                }
+                        }
+                    val req =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(server.url("/t2-503").toUrl())
+                            .body(RequestBody.create("payload", MediaType.parse("text/plain")))
+                            .build()
+                    val response =
+                        if (!view.isNonBlocking()) {
+                            view.execute(req, Call.NONE)
+                        } else {
+                            requireNotNull(view.executeAsync(req, Call.NONE))
+                                .toCompletableFuture()
+                                .get(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                        }
+                    response.use { r ->
+                        assertEquals(503, r.status.code, "503 + Retry-After: 0 must not be natively resent")
+                        assertEquals("0", r.headers.get("Retry-After"))
+                        assertEquals("busy", r.body.string())
+                    }
+                    assertEquals(1, calls.get(), "server must receive exactly one request")
+                }
+            }
+        }
+    }
+
+    /**
+     * Raw-socket UTF-8 obs-text (`C3 A9`, `Location: /là`, `Link: </là>`) and HTTP/1.1 obs-fold
+     * continuations (with and without URLs, folded straight after `:`, and folded `Content-Type`
+     * charset) agree across transports once whitespace runs are collapsed to one space
+     * (TRANSPORT-40).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun rawSocketUtf8AndFoldedHeadersAgreeAcrossTransports() {
+        RawScriptedHttpServer(::rawHeaderParityResponse).use { rawServer ->
+            managedTransport().use { transport ->
+                for (view in transportViews(transport)) {
+                    verifyRawHeadersAndFoldedLocation(rawServer, view)
+                }
+                val syncPipeline = HttpPipeline.builder(syncOnlyView(transport)).build()
+                rawServer.recordedTargets.clear()
+                val linkReq = Request.builder().method(Method.GET).url(rawServer.url("/utf8-link")).build()
+                val strategy = LinkHeaderPaginationStrategy<String>({ r -> listOf(r.body.string()) })
+                val items = Paginator(syncPipeline, linkReq, strategy).stream().collect(Collectors.toList())
+                assertEquals(listOf("page-1", "arrived"), items, "UTF-8 Link header must follow /là")
+                assertTrue(
+                    rawServer.recordedTargets.any { it.equals("/l%C3%A0", ignoreCase = true) },
+                    "expected follow-up request to /l%C3%A0, got ${rawServer.recordedTargets}",
+                )
+            }
+        }
+    }
+
+    /**
+     * Without [Decompression], an SDK-managed transport must not ask for a content coding other
+     * than `identity` and must deliver raw gzip bytes with `Content-Encoding: gzip` intact
+     * (TRANSPORT-39). With [Decompression.INSTANCE] installed, the same transport negotiates and
+     * inflates gzip cleanly, strips `Content-Encoding`/`Content-Length`, and hands back the
+     * original request without the injected `Accept-Encoding` header (PLUG-19).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun gzipResponsesStayRawWithoutDecompressionAndInflateWithPlugin() {
+        val plaintext = "gzip parity payload across transports ".repeat(32)
+        val compressed = gzipBytes(plaintext.toByteArray(Charsets.UTF_8))
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse.Builder()
+                        .code(200)
+                        .addHeader("Content-Type", "text/plain; charset=utf-8")
+                        .addHeader("Content-Encoding", "gzip")
+                        .body(Buffer().write(compressed))
+                        .build()
+            }
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                val rawPipeline = HttpPipeline.builder(view).build()
+                val rawReq = Request.builder().method(Method.GET).url(server.url("/gzip-raw").toUrl()).build()
+                rawPipeline.sendThrough(view, rawReq).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertEquals(
+                        "gzip",
+                        response.headers.get("Content-Encoding"),
+                        "Content-Encoding: gzip must remain untouched without Decompression",
+                    )
+                    assertArrayEquals(
+                        compressed,
+                        response.body.bytes(),
+                        "response body must stay raw gzip bytes without Decompression",
+                    )
+                }
+                val recordedRaw = server.takeRequest(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                assertNotNull(recordedRaw, "raw gzip request must reach server")
+                val rawAccept = recordedRaw!!.headers["Accept-Encoding"]
+                assertTrue(
+                    rawAccept == null || rawAccept.equals("identity", ignoreCase = true),
+                    "managed transport must not ask for gzip/deflate without Decompression, got '$rawAccept'",
+                )
+
+                val decompressPipeline = HttpPipeline.builder(view).install(Decompression.INSTANCE).build()
+                val decReq = Request.builder().method(Method.GET).url(server.url("/gzip-inflated").toUrl()).build()
+                decompressPipeline.sendThrough(view, decReq).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertNull(response.headers.get("Content-Encoding"), "Decompression must strip Content-Encoding")
+                    assertNull(response.headers.get("Content-Length"), "Decompression must strip Content-Length")
+                    assertNull(
+                        response.request.headers.get("Accept-Encoding"),
+                        "Decompression must restore original request without injected Accept-Encoding",
+                    )
+                    assertEquals(plaintext, response.body.string(), "Decompression must inflate gzip payload")
+                }
+                val recordedDec = server.takeRequest(ASYNC_FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                assertNotNull(recordedDec, "decompressed gzip request must reach server")
+                val decAccept = recordedDec!!.headers["Accept-Encoding"]
+                assertNotNull(decAccept, "Decompression must send Accept-Encoding")
+                assertTrue(
+                    decAccept!!.contains("gzip", ignoreCase = true),
+                    "Decompression must advertise gzip in Accept-Encoding, got '$decAccept'",
+                )
+            }
+        }
+    }
+
+    private fun gzipBytes(raw: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { it.write(raw) }
+        return out.toByteArray()
+    }
+
+    private fun verifyRawHeadersAndFoldedLocation(
+        rawServer: RawScriptedHttpServer,
+        view: HttpTransport,
+    ) {
+        val pipeline = HttpPipeline.builder(view).build()
+        val rawReq = Request.builder().method(Method.GET).url(rawServer.url("/raw-headers")).build()
+        pipeline.sendThrough(view, rawReq).use { response ->
+            assertEquals(200, response.status.code)
+            assertEquals("café", response.headers.get("X-Utf8"), "C3 A9 octets must decode as UTF-8")
+            assertEquals("a b", collapseOws(response.headers.get("X-Fold")))
+            assertEquals(
+                "one http://h/x: two",
+                collapseOws(response.headers.get("X-Url")),
+                "folded URL must not gain a space after colon",
+            )
+            assertEquals("value", response.headers.get("X-After-Colon"), "fold after colon must trim OWS")
+            assertEquals(Charsets.ISO_8859_1, response.body.mediaType()?.charset)
+            assertEquals("café", response.body.string(), "body must decode using folded Content-Type charset")
+        }
+
+        // Direct read of Location folded straight after colon has no leading space, and Redirect follows it.
+        val foldLocReq = Request.builder().method(Method.GET).url(rawServer.url("/fold-location")).build()
+        val noRedirectPipeline =
+            HttpPipeline.builder(view).remove(org.dexpace.sdk.core.http.pipeline.plugins.Redirect.ID).build()
+        noRedirectPipeline.sendThrough(view, foldLocReq).use { raw302 ->
+            assertEquals(302, raw302.status.code)
+            assertEquals("/dest-after-colon", raw302.headers.get("Location"))
+        }
+        pipeline.sendThrough(view, foldLocReq).use { followed ->
+            assertEquals(200, followed.status.code)
+            assertEquals("reached-folded", followed.body.string())
+        }
+
+        // Raw UTF-8 Location: /là followed by Redirect hits /l%C3%A0.
+        rawServer.recordedTargets.clear()
+        val utf8LocReq = Request.builder().method(Method.GET).url(rawServer.url("/utf8-location")).build()
+        pipeline.sendThrough(view, utf8LocReq).use { followed ->
+            assertEquals(200, followed.status.code)
+            assertEquals("arrived", followed.body.string())
+        }
+        assertTrue(
+            rawServer.recordedTargets.any { it.equals("/l%C3%A0", ignoreCase = true) },
+            "UTF-8 Location must resolve to /l%C3%A0, got ${rawServer.recordedTargets}",
+        )
+    }
+
+    private fun rawHeaderParityResponse(target: String): ByteArray =
+        when {
+            target == "/raw-headers" -> {
+                val isoBody = "caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte())
+                val rest =
+                    "\r\nX-Fold: a\r\n b\r\n" +
+                        "X-Url: one\r\n  http://h/x: two\r\n" +
+                        "X-After-Colon:\r\n value\r\n" +
+                        "Content-Type: text/plain;\r\n charset=ISO-8859-1\r\n" +
+                        "Content-Length: ${isoBody.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                rawBytes(
+                    "HTTP/1.1 200 OK\r\nX-Utf8: caf".toByteArray(Charsets.US_ASCII),
+                    byteArrayOf(0xC3.toByte(), 0xA9.toByte()),
+                    rest.toByteArray(Charsets.US_ASCII),
+                    isoBody,
+                )
+            }
+            target == "/fold-location" -> {
+                val raw =
+                    "HTTP/1.1 302 Found\r\n" +
+                        "Location:\r\n /dest-after-colon\r\n" +
+                        "Content-Length: 0\r\n" +
+                        "Connection: close\r\n\r\n"
+                raw.toByteArray(Charsets.US_ASCII)
+            }
+            target == "/dest-after-colon" ->
+                "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nreached-folded"
+                    .toByteArray(Charsets.US_ASCII)
+            target == "/utf8-location" ->
+                rawBytes(
+                    "HTTP/1.1 302 Found\r\nLocation: /l".toByteArray(Charsets.US_ASCII),
+                    byteArrayOf(0xC3.toByte(), 0xA0.toByte()),
+                    "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII),
+                )
+            target == "/utf8-link" ->
+                rawBytes(
+                    "HTTP/1.1 200 OK\r\nLink: </l".toByteArray(Charsets.US_ASCII),
+                    byteArrayOf(0xC3.toByte(), 0xA0.toByte()),
+                    ">; rel=\"next\"\r\nContent-Length: 6\r\nConnection: close\r\n\r\npage-1"
+                        .toByteArray(Charsets.US_ASCII),
+                )
+            target.equals("/l%C3%A0", ignoreCase = true) ->
+                "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\narrived"
+                    .toByteArray(Charsets.US_ASCII)
+            else ->
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nwrong-url"
+                    .toByteArray(Charsets.US_ASCII)
+        }
+
+    private fun collapseOws(value: String?): String? = value?.replace(OWS_RUN_REGEX, " ")
+
+    private fun rawBytes(vararg chunks: ByteArray): ByteArray =
+        ByteArrayOutputStream().apply { chunks.forEach { write(it) } }.toByteArray()
+
+    private fun okDispatcher(body: String): Dispatcher =
+        object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().code(200).body(body).build()
+        }
+
+    private fun postRequest(
+        path: String,
+        body: RequestBody,
+    ): Request =
+        Request.builder()
+            .method(Method.POST)
+            .url(server.url(path).toUrl())
+            .body(body)
+            .build()
+
+    private fun replayableBody(
+        declaredLength: Long,
+        onWrite: (SdkBufferedSink) -> Unit,
+    ): RequestBody =
+        object : RequestBody() {
+            override fun mediaType(): MediaType = MediaType.parse("application/octet-stream")
+
+            override fun contentLength(): Long = declaredLength
+
+            override fun isReplayable(): Boolean = true
+
+            override fun writeTo(sink: SdkBufferedSink) = onWrite(sink)
+        }
+
+    private fun closedLoopbackPort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+    /** Loopback HTTP/1.1 server writing exact raw response bytes per request target. */
+    private class RawScriptedHttpServer(
+        private val responder: (String) -> ByteArray,
+    ) : AutoCloseable {
+        private val serverSocket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
+        val recordedTargets: MutableList<String> = CopyOnWriteArrayList()
+        private val acceptThread: Thread =
+            Thread({ acceptLoop() }, "contract-raw-http-server").apply {
+                isDaemon = true
+                start()
+            }
+
+        fun url(path: String): URL = URL("http://127.0.0.1:${serverSocket.localPort}$path")
+
+        private fun acceptLoop() {
+            while (!serverSocket.isClosed) {
+                val socket =
+                    try {
+                        serverSocket.accept()
+                    } catch (_: IOException) {
+                        return
+                    }
+                try {
+                    socket.use { conn ->
+                        val target = readRequestTargetAndDrainHead(conn.getInputStream()) ?: return@use
+                        recordedTargets.add(target)
+                        val responseBytes = responder(target)
+                        conn.getOutputStream().apply {
+                            write(responseBytes)
+                            flush()
+                        }
+                    }
+                } catch (_: IOException) {
+                    // Ignore client disconnect during teardown.
+                }
+            }
+        }
+
+        private fun readRequestTargetAndDrainHead(input: java.io.InputStream): String? {
+            val head = ByteArrayOutputStream()
+            var state = 0
+            while (state < 4) {
+                val b = input.read()
+                if (b == -1) {
+                    return null
+                }
+                head.write(b)
+                state =
+                    when {
+                        (state == 0 || state == 2) && b == '\r'.code -> state + 1
+                        (state == 1 || state == 3) && b == '\n'.code -> state + 1
+                        b == '\r'.code -> 1
+                        else -> 0
+                    }
+            }
+            val firstLine = head.toString("ISO-8859-1").substringBefore("\r\n")
+            val parts = firstLine.split(' ')
+            return if (parts.size >= 2) parts[1] else null
+        }
+
+        override fun close() {
+            try {
+                serverSocket.close()
+            } catch (_: IOException) {
+                // Ignore close failures on teardown.
+            }
+            acceptThread.join(TimeUnit.SECONDS.toMillis(5))
         }
     }
 
@@ -1972,11 +3001,16 @@ public abstract class HttpTransportContract {
             assertFalse(worker.isAlive, "interrupted worker must exit")
             val failure = failureRef.get()
             assertInstanceOf(
-                InterruptedIOException::class.java,
+                CallCancelledException::class.java,
                 failure,
-                "interrupted sync call must fail with InterruptedIOException, got $failure",
+                "interrupted sync call must fail with CallCancelledException, got $failure",
             )
-            assertFalse(failure is NetworkException, "interrupted sync call must not surface as NetworkException")
+            assertInstanceOf(
+                InterruptedIOException::class.java,
+                failure?.cause,
+                "interrupted sync call cause must be InterruptedIOException, got ${failure?.cause}",
+            )
+            assertFalse(failure is TransportException, "interrupted sync call must not surface as TransportException")
             assertTrue(flagAfter.get(), "interrupt flag must remain set after interrupted send")
         } finally {
             release.countDown()
@@ -2192,3 +3226,6 @@ private const val ASYNC_FAILSAFE_SECONDS: Long = 15L
 
 /** Larger than a transport buffers along with the headers, so a body read reaches its stream. */
 private const val INTERRUPTED_READ_BODY_BYTES: Int = 256 * 1024
+
+/** Matches one or more HTTP optional-whitespace characters (SP or HTAB). */
+private val OWS_RUN_REGEX: Regex = Regex("[ \t]+")

@@ -11,28 +11,31 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.NotFoundException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.withEventRedaction
+import org.dexpace.sdk.core.http.pipeline.withSlot
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
@@ -125,7 +128,7 @@ class EventsTest {
         val withSlot =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .configureLoggingSlot(passThroughSlot)
+                .withSlot(SlotKind.LOGGING, passThroughSlot)
                 .apply(configure)
                 .build()
         return withoutSlot to withSlot
@@ -293,7 +296,7 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             builder.build().send(req, opts).close()
             return sink.events.toList()
@@ -377,9 +380,9 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
-            assertFailsWith<NetworkException> { builder.build().send(sampleReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { builder.build().send(sampleReq) }
             return sink.events.toList()
         }
 
@@ -428,10 +431,12 @@ class EventsTest {
                     .clock(clock)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { builder.build().send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+                builder.build().send(sampleReq, opts)
+            }
 
             assertEquals(
                 listOf(
@@ -472,7 +477,7 @@ class EventsTest {
                     }
                     .build()
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
                 listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
@@ -500,7 +505,7 @@ class EventsTest {
                     }
                     .build()
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
 
             assertEquals(
                 listOf(CoreEvents.CALL_STARTED, CoreEvents.CALL_DEADLINE_EXCEEDED, CoreEvents.CALL_FINISHED),
@@ -545,7 +550,7 @@ class EventsTest {
                     .remove(Retry.ID)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val pipeline = builder.build()
 
@@ -561,7 +566,7 @@ class EventsTest {
                 )
             canceller.start()
             try {
-                assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+                org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> { pipeline.send(sampleReq) }
             } finally {
                 canceller.join(5000)
                 Thread.interrupted()
@@ -633,7 +638,7 @@ class EventsTest {
         val sink2 = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         val allowAuthPipeline =
             HttpPipeline.builder(transport)
-                .configureEventRedaction(
+                .withEventRedaction(
                     allowedHeaderLowerNames =
                         setOf(
                             HttpHeaderName.AUTHORIZATION.canonicalName,
@@ -678,7 +683,7 @@ class EventsTest {
         // When Content-Location is allow-listed, it also passes through UrlRedactor.redact.
         val customSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
-            .configureEventRedaction(
+            .withEventRedaction(
                 allowedHeaderLowerNames =
                     setOf(
                         HttpHeaderName.LOCATION.canonicalName,
@@ -838,7 +843,7 @@ class EventsTest {
             HttpPipeline.builder(transport)
                 .addEventSink(sink)
                 .onResponse(Position.CALL) { resp, _ ->
-                    throw HttpExceptionFactory.fromResponse(resp)
+                    throw HttpException.from(resp)
                 }
                 .build()
 
@@ -949,10 +954,10 @@ class EventsTest {
                     .remove(Retry.ID)
                     .addEventSink(sink)
             if (withSlot) {
-                builder.configureLoggingSlot(passThroughSlot)
+                builder.withSlot(SlotKind.LOGGING, passThroughSlot)
             }
             val pipeline = builder.build()
-            val thrown = assertFailsWith<NetworkException> { pipeline.send(sampleReq) }
+            val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(sampleReq) }
             assertIs<java.net.SocketTimeoutException>(thrown.cause)
 
             assertFalse(
@@ -988,7 +993,7 @@ class EventsTest {
         }
 
         val ex = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        assertIs<DeadlineExceededException>(ex.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
         val deadlineEvt =
             assertIs<CallDeadlineExceeded>(
                 sink.events.first { it.definition === CoreEvents.CALL_DEADLINE_EXCEEDED }.payload,

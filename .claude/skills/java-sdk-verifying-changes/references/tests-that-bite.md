@@ -15,11 +15,11 @@ must hold so that the plant has something to redden.
   #207 added the test (#206); the race that leaked the `Response` ran in `NettyTest`'s
   `completing source future after promise is already cancelled does not throw`, which checked no
   close (#270).
-- **Probe.** Replace `response.close()` in `parseOrClose`
-  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt`) with
-  `response.hashCode()`:
+- **Probe.** Remove `response.closeBody()` in `receive`
+  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PageWalk.kt`) or skip
+  `closeSuppressing`:
   `./gradlew --offline :sdk-core:test --tests 'org.dexpace.sdk.core.pagination.PaginatorCloseTest'`
-  fails two tests at `941cb74`.
+  reddens.
 
 ## Test each value of each input a retry or redirect change reads
 `each-axis-the-change-reads`
@@ -89,8 +89,8 @@ must hold so that the plant has something to redden.
   elements (`a,,b`), OWS around `,`, BWS around an auth-param's `=`, quoted-pair escapes, a token68
   opening with `/` or `+`, and one list split across field lines, which consumers must read with
   `Headers.values`, and forbids a stray token after a parameter. Media-type parameters forbid
-  whitespace around `=`; a rendered media type parses back equal. #516 will generate the allowed
-  spellings.
+  whitespace around `=`; a rendered media type parses back equal (`HeaderGrammarTest`, #516,
+  generates the allowed spellings).
 - **Why.** A stray trailing token parsed as a second challenge until #199 (#111); a Bearer
   challenge on a second `WWW-Authenticate` line never evicted the revoked token (#239); `,,`
   dropped `nonce` (#286).

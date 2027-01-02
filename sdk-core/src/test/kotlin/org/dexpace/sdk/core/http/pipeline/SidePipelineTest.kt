@@ -8,7 +8,9 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -30,16 +32,12 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -56,7 +54,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -82,11 +79,6 @@ import kotlin.test.assertTrue
 class SidePipelineTest {
     private val apiReq = Request.builder().method(Method.GET).url(URL("https://api.example/v1/items")).build()
     private val customKeyHeader = HttpHeaderName.of("X-Api-Key")
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun okTransport(): FakeHttpTransport =
         FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
@@ -166,7 +158,7 @@ class SidePipelineTest {
         val unboundSenderRef = AtomicReference<Sender>()
         val pipeline =
             HttpPipeline.builder(okTransport())
-                .configureAuthSlot(fakeAuthSlot)
+                .withSlot(SlotKind.AUTH, fakeAuthSlot)
                 .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     callHookCalls.incrementAndGet()
@@ -406,7 +398,7 @@ class SidePipelineTest {
         val transport1 = okTransport()
         val pipe1 =
             HttpPipeline.builder(transport1)
-                .configureAuthSlot(authSlot)
+                .withSlot(SlotKind.AUTH, authSlot)
                 .onResponse(Position.CALL) { resp, call ->
                     val copiedToEvil = resp.request.newBuilder().url(URL("https://login.example/hook")).build()
                     assertFailsWith<IllegalStateException> { call.sendSubrequest(copiedToEvil) }
@@ -485,7 +477,7 @@ class SidePipelineTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Redirect.ID)
-                .configureRedirectSlot(fakeRedirectSlot)
+                .withSlot(SlotKind.REDIRECT, fakeRedirectSlot)
                 .addEventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
                     val sameOriginSecret =
@@ -600,7 +592,7 @@ class SidePipelineTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .clock(clock)
-                .configureRetrySlot(twoAttemptRetry)
+                .withSlot(SlotKind.RETRY, twoAttemptRetry)
                 .onRequest(Position.ATTEMPT) { req, call ->
                     attempts.incrementAndGet()
                     try {
@@ -691,7 +683,7 @@ class SidePipelineTest {
             assertTrue(sideRelease.await(5, TimeUnit.SECONDS))
 
             val ex = assertFailsWith<ExecutionException> { sendFuture.get(5, TimeUnit.SECONDS) }
-            assertIs<DeadlineExceededException>(ex.cause)
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
             assertIs<DeadlineExceededException>(
                 sideErrRef.get(),
                 "parent call-deadline cascade must end bound call.send with DeadlineExceededException",
@@ -823,7 +815,8 @@ class SidePipelineTest {
                         .operationName("default-op")
                         .build(),
                 )
-                .configureRetrySlot(
+                .withSlot(
+                    SlotKind.RETRY,
                     object : SlotStage {
                         override val description: String = "observe-defaults"
 
@@ -889,7 +882,7 @@ class SidePipelineTest {
                             .build(),
                     )
                     .onRequest(Position.CALL) { req, call ->
-                        call.sendSubrequest(sidePost).use { it.body?.source()?.use { s -> s.readUtf8() } }
+                        call.sendSubrequest(sidePost).use { it.body.source().use { s -> s.readUtf8() } }
                         sideSenderRef.set(call.detachedSideSender)
                         req
                     }
@@ -898,10 +891,10 @@ class SidePipelineTest {
             }
             val pipeline = builder.build()
 
-            pipeline.send(apiReq).use { it.body?.source()?.use { s -> s.readUtf8() } }
-            sideSenderRef.get().send(sidePost, bodyOpts).use { it.body?.source()?.use { s -> s.readUtf8() } }
+            pipeline.send(apiReq).use { it.body.source().use { s -> s.readUtf8() } }
+            sideSenderRef.get().send(sidePost, bodyOpts).use { it.body.source().use { s -> s.readUtf8() } }
             sideSenderRef.get().sendAsync(sidePost, bodyOpts, direct).get(5, TimeUnit.SECONDS).use {
-                it.body?.source()?.use { s -> s.readUtf8() }
+                it.body.source().use { s -> s.readUtf8() }
             }
 
             assertSideLogsHoldNoBody(fake, reqSecret, respSecret)

@@ -7,9 +7,12 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.instrumentation.LeakDetector
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.Io
 import java.io.Closeable
 import java.io.IOException
 import java.nio.charset.Charset
@@ -35,66 +38,87 @@ import java.util.concurrent.atomic.AtomicBoolean
  * from a single thread only. For repeatable in-memory access, materialize the response with
  * [Response.buffer].
  *
- * ## Single-use contract
+ * ## Replayability contract
  *
- * The base `ResponseBody` can only be read once — [source] returns the same [BufferedSource] on
- * every call, and once that source is consumed, the bytes are gone. Use [Response.buffer] for
- * repeatable access, or [Response.peek] for a bounded lookahead preview.
+ * A body where [isReplayable] returns `true` (such as [EMPTY] or a copy returned by
+ * [Response.buffer]) returns a fresh [BufferedSource] positioned at byte 0 on every [source] call.
+ * Any other body is single-use: every call to [source] returns the same [BufferedSource] (`HTTP-41`),
+ * and once that source is consumed, the bytes are gone. Use [Response.buffer] for repeatable
+ * access, or [Response.peek] for a bounded lookahead preview.
  */
 public abstract class ResponseBody : Closeable {
-    /** The abort handle of the [Response] delivered with this body, which sets it (SD-27). */
-    @Volatile
-    @get:JvmSynthetic
-    @set:JvmSynthetic
-    internal var abortHandle: Any? = null
-
     /**
-     * Returns the media type of the response body, or null if unknown.
+     * Returns the media type of the response body, or `null` if unknown.
      */
     public abstract fun mediaType(): MediaType?
 
     /**
-     * Returns the content length, or -1 if unknown.
+     * Returns the content length, or `-1` if unknown.
      */
     public abstract fun contentLength(): Long
 
     /**
-     * Returns a [BufferedSource] to read the response body. The source can be read only
-     * once; every call returns the same source.
+     * Returns `true` when this body can be read repeatedly: every [source] call returns a fresh
+     * [BufferedSource] starting from byte 0. Returns `false` for single-use streamed bodies, where
+     * every [source] call returns the same [BufferedSource].
+     */
+    public open fun isReplayable(): Boolean = false
+
+    /**
+     * Returns a [BufferedSource] to read the response body. When [isReplayable] is `true`, each
+     * call returns a fresh source from byte 0; otherwise every call returns the same source.
      */
     public abstract fun source(): BufferedSource
 
     /**
-     * Reads the entire body and returns it decoded as a [String]. The body is closed in a
-     * `finally` block whether or not the read succeeds.
+     * Reads the entire body and returns it decoded as a [String]. The body is closed whether or
+     * not the read succeeds.
      *
      * @param charset The character set to use for decoding. Defaults to the charset declared in
      *   the body's Content-Type media type, falling back to UTF-8 when none is declared or it is
      *   unrecognized.
-     * @throws IOException If an I/O error occurs while reading.
+     * @throws org.dexpace.sdk.core.errors.SdkException If an I/O error occurs while reading or
+     *   closing.
      */
     @JvmOverloads
-    @Throws(IOException::class)
-    public fun string(charset: Charset = mediaType()?.charset ?: Charsets.UTF_8): String =
+    public fun string(charset: Charset = mediaType()?.charset ?: Charsets.UTF_8): String {
+        val text =
+            try {
+                source().readString(charset)
+            } catch (t: Throwable) {
+                val closed = closeSuppressing(this, t)
+                throw if (closed is IOException) closed.toSdkException() else closed
+            }
         try {
-            source().readString(charset)
-        } finally {
             close()
+        } catch (io: IOException) {
+            throw io.toSdkException()
         }
+        return text
+    }
 
     /**
-     * Reads the entire body and returns it as a [ByteArray]. The body is closed in a
-     * `finally` block whether or not the read succeeds.
+     * Reads the entire body and returns it as a [ByteArray]. The body is closed whether or not the
+     * read succeeds.
      *
-     * @throws IOException If an I/O error occurs while reading.
+     * @throws org.dexpace.sdk.core.errors.SdkException If an I/O error occurs while reading or
+     *   closing.
      */
-    @Throws(IOException::class)
-    public fun bytes(): ByteArray =
+    public fun bytes(): ByteArray {
+        val data =
+            try {
+                source().readByteArray()
+            } catch (t: Throwable) {
+                val closed = closeSuppressing(this, t)
+                throw if (closed is IOException) closed.toSdkException() else closed
+            }
         try {
-            source().readByteArray()
-        } finally {
             close()
+        } catch (io: IOException) {
+            throw io.toSdkException()
         }
+        return data
+    }
 
     /**
      * Closes the response body and releases any transport resources.
@@ -111,9 +135,37 @@ public abstract class ResponseBody : Closeable {
     abstract override fun close()
 
     /**
+     * Stateless empty body kept strictly private to [ResponseBody] so no external thread can
+     * initialize this subclass independently of [ResponseBody] (preventing class-init deadlock).
+     */
+    private class EmptyResponseBody : ResponseBody() {
+        override fun mediaType(): MediaType? = null
+
+        override fun contentLength(): Long = 0L
+
+        override fun isReplayable(): Boolean = true
+
+        override fun source(): BufferedSource = Io.provider.source(EMPTY_BYTES)
+
+        override fun close() {
+            // Stateless shared empty body; nothing to release.
+        }
+    }
+
+    /**
      * Factory entry point for adapter / test code that already holds a [BufferedSource].
      */
     public companion object {
+        private val EMPTY_BYTES: ByteArray = ByteArray(0)
+
+        /**
+         * Shared empty [ResponseBody] used as the default for bodyless responses (such as `204` or
+         * `HEAD`). Reports `contentLength() == 0`, `mediaType() == null`, `isReplayable() == true`,
+         * returns a fresh empty source from [source], and makes [close] a no-op.
+         */
+        @JvmField
+        public val EMPTY: ResponseBody = EmptyResponseBody()
+
         /**
          * Creates a new response body wrapping [source]. The returned body is single-use
          * (single underlying [BufferedSource]); use [Response.buffer] for repeatable reads.

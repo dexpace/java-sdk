@@ -17,11 +17,9 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withIoProvider
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -37,11 +35,6 @@ import org.dexpace.sdk.core.io.BufferedSource as SdkBufferedSource
  */
 class ResponseAdapterCloseOnFailureTest {
     private val logger = ClientLogger("test.ResponseAdapterCloseOnFailureTest")
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `adapt releases the OkHttp response when adaptation fails`() {
@@ -79,10 +72,12 @@ class ResponseAdapterCloseOnFailureTest {
     private fun adapt(response: Response) = ResponseAdapter(logger).adapt(simpleRequest(), response)
 
     /** A provider whose body-source wrapping throws [failure], failing adaptation after the response is live. */
-    private fun failingSource(failure: RuntimeException): IoProvider =
-        object : IoProvider by OkioIoProvider {
+    private fun failingSource(failure: RuntimeException): IoProvider {
+        val base = Io.provider
+        return object : IoProvider by base {
             override fun source(input: InputStream): SdkBufferedSource = throw failure
         }
+    }
 
     private fun okResponse(body: ResponseBody): Response =
         Response.Builder()

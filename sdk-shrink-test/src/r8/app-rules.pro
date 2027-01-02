@@ -48,7 +48,7 @@
 -dontwarn kotlinx.**
 -dontwarn org.jetbrains.annotations.**
 
-# SLF4J is compileOnly in the SDK; the program supplies no binding and logs nothing.
+# SLF4J 2.0's LoggerFactory checks for optional/legacy 1.x binder classes absent on this classpath.
 -dontwarn org.slf4j.**
 
 # Okio / OkHttp / MockWebServer optional platform integrations and animal-sniffer annotations.

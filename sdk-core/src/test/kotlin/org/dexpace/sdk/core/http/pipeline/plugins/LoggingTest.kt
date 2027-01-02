@@ -41,7 +41,6 @@ import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
 import java.io.IOException
@@ -58,7 +57,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -83,11 +81,6 @@ class LoggingTest {
         SYNC,
         ASYNC_BLOCKING,
         ASYNC_NON_BLOCKING,
-    }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
     }
 
     private fun runBothDrivers(block: (Driver) -> Unit) {
@@ -276,7 +269,7 @@ class LoggingTest {
             .request(request)
             .status(Status.OK)
             .protocol(Protocol.HTTP_1_1)
-            .body(ResponseBody.create(OkioIoProvider.source(text.toByteArray()), null, text.length.toLong()))
+            .body(ResponseBody.create(Io.provider.source(text.toByteArray()), null, text.length.toLong()))
             .build()
 
     private fun testLogging(
@@ -651,7 +644,7 @@ class LoggingTest {
             val items = Request.builder().get().url("https://api.example/items?api-version=1&token=planted").build()
             execute(driver, pipeline, items).use { assertNotNull(it.body).string() }
             val down = Request.builder().get().url("https://api.example/down?token=planted").build()
-            assertFailsWith<IOException> { execute(driver, pipeline, down) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, down) }
 
             assertEquals(
                 listOf<String?>(
@@ -781,9 +774,9 @@ class LoggingTest {
                     .build()
 
             val req = Request.builder().get().url("https://api.example/v1/items?secret=TOP").build()
-            val thrown = assertFailsWith<IOException> { execute(driver, pipeline, req) }
+            val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, req) }
             val expectedType = thrown.javaClass.name
-            assertEquals("org.dexpace.sdk.core.http.response.exception.NetworkException", expectedType)
+            assertEquals("org.dexpace.sdk.core.client.NetworkException", expectedType)
 
             val respRecord = eventsNamed(fake, "http.response").single()
             assertEquals(Level.WARN, respRecord.level)
@@ -941,7 +934,7 @@ class LoggingTest {
             val boom = IOException("peek failed after headers")
             val failingBody =
                 object : ResponseBody() {
-                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+                    private val src = Io.provider.bufferedSource(failingAfterChunkSource("ab", boom))
 
                     override fun mediaType(): MediaType = MediaType.parse("text/plain")
 
@@ -975,7 +968,10 @@ class LoggingTest {
                     .build()
 
             val req = Request.builder().get().url("https://api.example/once-fail").build()
-            assertSame(boom, assertFailsWith<IOException> { execute(driver, pipeline, req) })
+            assertSame(
+                boom,
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, req) },
+            )
             assertEquals(listOf<Any>(503), writes, "[$driver] status_code must be set exactly once on preview failure")
         }
 
@@ -1271,7 +1267,7 @@ class LoggingTest {
                         .status(Status.OK)
                         .protocol(Protocol.HTTP_1_1)
                         .addHeader("Content-Type", "text/event-stream; charset=utf-8")
-                        .body(ResponseBody.create(OkioIoProvider.bufferedSource(sseSource), sseMedia, 30L))
+                        .body(ResponseBody.create(Io.provider.bufferedSource(sseSource), sseMedia, 30L))
                         .build()
                 },
             )
@@ -1291,8 +1287,7 @@ class LoggingTest {
                 "SSE body must not be logged before read (readAhead=$readAhead, driver=$driver)",
             )
             val src = assertNotNull(resp.body).source()
-            assertEquals("data: event-1", src.readUtf8Line())
-            assertEquals("", src.readUtf8Line())
+            assertEquals("data: event-1\n\n", src.readUtf8(15L))
         } finally {
             resp.close()
             releaseEvent2.countDown()
@@ -1344,7 +1339,7 @@ class LoggingTest {
                             .request(req)
                             .status(Status.OK)
                             .protocol(Protocol.HTTP_1_1)
-                            .body(ResponseBody.create(OkioIoProvider.source("12345678".toByteArray()), null, 8L))
+                            .body(ResponseBody.create(Io.provider.source("12345678".toByteArray()), null, 8L))
                             .build()
                     },
                 )
@@ -1376,7 +1371,7 @@ class LoggingTest {
             val boom = IOException("peek read failed")
             val failingBody =
                 object : ResponseBody() {
-                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+                    private val src = Io.provider.bufferedSource(failingAfterChunkSource("ab", boom))
 
                     override fun mediaType(): MediaType = MediaType.parse("text/plain")
 
@@ -1413,7 +1408,7 @@ class LoggingTest {
                     .build()
 
             val thrown =
-                assertFailsWith<IOException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                     execute(driver, pipeline, Request.builder().get().url("https://api.example/peek-fail").build())
                 }
             assertSame(boom, thrown)
@@ -1442,7 +1437,7 @@ class LoggingTest {
                                 .protocol(Protocol.HTTP_1_1)
                                 .body(
                                     ResponseBody.create(
-                                        OkioIoProvider.bufferedSource(countingSource),
+                                        Io.provider.bufferedSource(countingSource),
                                         MediaType.parse("text/plain"),
                                         declaredLength,
                                     ),
@@ -1706,8 +1701,8 @@ class LoggingTest {
                     HttpPipeline.builder(
                         makeTransport(driver) { req, _ ->
                             val rawBody = assertNotNull(req.body)
-                            val bodyToWrite = if (callToReplayable) rawBody.toReplayable() else rawBody
-                            val buf = OkioIoProvider.buffer()
+                            val bodyToWrite = if (callToReplayable) rawBody.toReplayable(64L) else rawBody
+                            val buf = Io.provider.buffer()
                             bodyToWrite.writeTo(buf)
                             transportReceived.add(buf.snapshot())
                             simpleResponse(req)
@@ -1741,7 +1736,7 @@ class LoggingTest {
             val timeline = CopyOnWriteArrayList<String>()
             val bodyWithHook =
                 object : ResponseBody() {
-                    private val src = OkioIoProvider.source("retry-me".toByteArray())
+                    private val src = Io.provider.source("retry-me".toByteArray())
 
                     override fun mediaType(): MediaType = MediaType.parse("text/plain")
 
@@ -1816,7 +1811,7 @@ class LoggingTest {
                                 .request(req)
                                 .status(Status.OK)
                                 .protocol(Protocol.HTTP_1_1)
-                                .body(ResponseBody.create(OkioIoProvider.source(bytes), mediaType, bytes.size.toLong()))
+                                .body(ResponseBody.create(Io.provider.source(bytes), mediaType, bytes.size.toLong()))
                                 .build()
                         },
                     )
@@ -1877,7 +1872,7 @@ class LoggingTest {
         val pipeline = bodyLoggingPipeline(driver, fake, errSource, -1L)
         val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/err").build())
         val body = assertNotNull(resp.body)
-        val caught = assertFailsWith<IOException> { body.string() }
+        val caught = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { body.string() }
         assertSame(boom, caught)
         val record = eventsNamed(fake, "http.response.body").single()
         assertEquals(Level.WARN, record.level)
@@ -1897,9 +1892,9 @@ class LoggingTest {
             makeTransport(driver) { req, _ ->
                 val body =
                     if (contentLength >= 0L) {
-                        ResponseBody.create(OkioIoProvider.bufferedSource(source), null, contentLength)
+                        ResponseBody.create(Io.provider.bufferedSource(source), null, contentLength)
                     } else {
-                        ResponseBody.create(OkioIoProvider.bufferedSource(source))
+                        ResponseBody.create(Io.provider.bufferedSource(source))
                     }
                 Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
             },
@@ -2023,7 +2018,7 @@ class LoggingTest {
             val opts = RequestOptions.builder().operationName("listOrders").build()
             execute(driver, pipeline, req, opts).use { resp ->
                 assertEquals(200, resp.status.code)
-                assertEquals("done", resp.body?.string())
+                assertEquals("done", resp.body.string())
             }
             assertRetriedLoggingAndSpans(driver, fake, tracer)
         }
@@ -2194,7 +2189,7 @@ class LoggingTest {
             val boom = IOException("peek stream failure")
             val failingBody =
                 object : ResponseBody() {
-                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+                    private val src = Io.provider.bufferedSource(failingAfterChunkSource("ab", boom))
 
                     override fun mediaType(): MediaType = MediaType.parse("text/plain")
 
@@ -2230,7 +2225,7 @@ class LoggingTest {
                     .build()
 
             val thrown =
-                assertFailsWith<IOException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                     execute(driver, pipeline, Request.builder().get().url("https://api.example/obs44").build())
                 }
             assertSame(boom, thrown)
@@ -2254,7 +2249,7 @@ class LoggingTest {
                                 .protocol(Protocol.HTTP_1_1)
                                 .body(
                                     ResponseBody.create(
-                                        OkioIoProvider.source(payload.toByteArray()),
+                                        Io.provider.source(payload.toByteArray()),
                                         MediaType.parse("text/plain"),
                                         declared,
                                     ),
@@ -2333,7 +2328,7 @@ class LoggingTest {
         // 2. Failure path: throwing clock in logAttemptFailure logs diagnostic, preserves transport error, ends span.
         failTransport.set(true)
         val thrown =
-            assertFailsWith<IOException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                 pipeline.send(Request.builder().get().url("https://api.example/fail").build())
             }
         assertSame(transportBoom, thrown.cause)
@@ -2393,7 +2388,7 @@ class LoggingTest {
             val failingBody =
                 object : ResponseBody() {
                     private val src =
-                        OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", IOException("peek failed")))
+                        Io.provider.bufferedSource(failingAfterChunkSource("ab", IOException("peek failed")))
 
                     override fun mediaType(): MediaType = MediaType.parse("text/plain")
 
@@ -2456,7 +2451,7 @@ class LoggingTest {
 
                 override fun contentLength(): Long = throwOnContentLength?.let { throw it } ?: 4L
 
-                override fun source(): BufferedSource = OkioIoProvider.source("body".toByteArray())
+                override fun source(): BufferedSource = Io.provider.source("body".toByteArray())
 
                 override fun close() {
                     closeCount.incrementAndGet()
@@ -2636,7 +2631,7 @@ class LoggingTest {
 
                 override fun contentLength(): Long = 0L
 
-                override fun source(): BufferedSource = OkioIoProvider.source(ByteArray(0))
+                override fun source(): BufferedSource = Io.provider.source(ByteArray(0))
 
                 override fun close() = throw closeErr
             }
@@ -2771,5 +2766,29 @@ class LoggingTest {
             "https://api.example/a?Page=1&tok=***, https://api.example/b?Page=3&tok=***",
             respFields["http.response.header.content-location"],
         )
+
+        // Without allow-listing Content-Location, Logging redacts the header value completely (#333).
+        val defaultFake = RecordingSlf4jLogger()
+        val defaultPipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .status(Status.OK)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader("Content-Location", "https://api.example/secret?token=TOPSECRET")
+                        .build()
+                },
+            )
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(defaultFake))
+                        .build(),
+                )
+                .build()
+        defaultPipeline.send(Request.get("https://api.example/items")).close()
+        val defaultRespFields = kvMap(eventsNamed(defaultFake, "http.response").single())
+        assertEquals("REDACTED", defaultRespFields["http.response.header.content-location"])
     }
 }

@@ -16,6 +16,7 @@ import io.opentelemetry.sdk.metrics.data.LongPointData
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -26,12 +27,9 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.net.MalformedURLException
 import java.net.ServerSocket
@@ -41,7 +39,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -58,7 +55,6 @@ class MonitorRecipeTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         val createdReader = InMemoryMetricReader.create()
         reader = createdReader
         meterProvider = SdkMeterProvider.builder().registerMetricReader(createdReader).build()
@@ -143,7 +139,7 @@ class MonitorRecipeTest {
             }
             val closedPort = ServerSocket(0).use { it.localPort }
             val refusedUrl = URL("http://127.0.0.1:$closedPort/items")
-            assertFailsWith<NetworkException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
                 pipeline.send(Request.builder().method(Method.GET).url(refusedUrl).build())
             }
 

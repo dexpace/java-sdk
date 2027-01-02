@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.http.request.Method;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 import org.dexpace.sdk.core.http.response.Status;
+import org.dexpace.sdk.core.instrumentation.NoopSpan;
 import org.dexpace.sdk.core.instrumentation.Span;
 import org.dexpace.sdk.core.instrumentation.Tracer;
 import org.junit.jupiter.api.Test;
@@ -118,7 +119,7 @@ final class PluginJavaTest {
 
     @Test
     void tracingWithJavaLambdaProducesDeterministicToStringAndDescribe() {
-        Tracer lambdaTracer = (name, attrs) -> Span.NOOP;
+        Tracer lambdaTracer = (name, attrs) -> NoopSpan.INSTANCE;
         assertTrue(lambdaTracer.getClass().getName().contains("$$Lambda"), lambdaTracer.getClass().getName());
 
         Tracing.Builder builder = Tracing.builder().tracer(lambdaTracer);

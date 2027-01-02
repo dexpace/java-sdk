@@ -13,7 +13,6 @@ import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.IdleAwareEventSink
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
@@ -147,9 +146,6 @@ public class Monitor private constructor(
         eventName: String,
         error: Throwable,
     ) {
-        if (!MdcPropagator.isSlf4jAvailable) {
-            return
-        }
         try {
             MonitorFailureLogger.logSubscriberFailure(loggerOverride, eventName, error)
         } catch (vme: VirtualMachineError) {

@@ -16,23 +16,20 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class PageTest {
-    @BeforeTest fun setup() = installIoProvider()
-
-    private fun request(): Request =
-        Request.builder().method(
-            Method.GET,
-        ).url(URL("https://api.example.com/items")).build()
+    private fun request(url: String = "https://api.example.com/items"): Request =
+        Request.builder().method(Method.GET).url(URL(url)).build()
 
     private fun response(
         closeCount: AtomicInteger,
-        statusCode: Int = 200,
+        status: Status = Status.OK,
         headerName: String = "X-Total",
         headerValue: String = "9",
     ): Response {
@@ -51,58 +48,56 @@ class PageTest {
         return Response.builder()
             .request(request())
             .protocol(Protocol.HTTP_1_1)
-            .status(Status.fromCode(statusCode))
+            .status(status)
             .headers(Headers.builder().add(headerName, headerValue).build())
             .body(body)
             .build()
     }
 
-    @Test
-    fun `holds the live response and derives status, headers, request from it`() {
-        val closeCount = AtomicInteger(0)
-        val response = response(closeCount, statusCode = 204)
-        val page = Page(response, items = listOf(1, 2, 3), nextLink = "https://api.example.com/items?page=2")
+    private class EnvelopePage(
+        response: Response,
+        val totalCount: Int,
+        items: List<String>,
+        nextRequest: Request?,
+    ) : Page<String>(response, items, nextRequest)
 
-        assertSame(response, page.response)
-        assertEquals(204, page.statusCode)
+    @Test
+    fun `copies status, headers, request, items, and nextRequest without holding or closing Response`() {
+        val closeCount = AtomicInteger(0)
+        val response = response(closeCount, status = Status.NO_CONTENT)
+        val next = request("https://api.example.com/items?page=2")
+        val mutable = mutableListOf(1, 2, 3)
+        val page = Page(response, items = mutable, nextRequest = next)
+        mutable.add(4)
+
+        assertEquals(listOf(1, 2, 3), page.items)
+        assertFailsWith<UnsupportedOperationException> { (page.items as MutableList<Int>).add(9) }
+        assertEquals(Status.NO_CONTENT, page.status)
         assertEquals(listOf("9"), page.headers.values("X-Total"))
         assertEquals("https://api.example.com/items", page.request.url.toString())
-        assertEquals("https://api.example.com/items?page=2", page.nextLink)
-        assertEquals(0, closeCount.get()) // constructing a Page must NOT close the response
+        assertSame(next, page.nextRequest)
+        assertEquals(0, closeCount.get(), "constructing a Page must not close the response")
+        assertFalse(page is AutoCloseable, "Page is a connection-free value, not AutoCloseable")
+        assertFalse(
+            Page::class.java.declaredFields.any { it.type == Response::class.java },
+            "Page must not retain a reference to Response",
+        )
     }
 
     @Test
-    fun `close closes the underlying response`() {
-        val closeCount = AtomicInteger(0)
-        val page = Page(response(closeCount), items = listOf("a"))
-
-        assertEquals(0, closeCount.get())
-        page.close()
-        assertEquals(1, closeCount.get())
+    fun `nextRequest may be null at end of stream`() {
+        val page = Page(response(AtomicInteger(0)), items = listOf("a", "b"), nextRequest = null)
+        assertNull(page.nextRequest)
     }
 
     @Test
-    fun `items, statusCode, headers and request survive close`() {
-        val closeCount = AtomicInteger(0)
-        val page = Page(response(closeCount, statusCode = 201), items = listOf("a", "b"))
-
-        page.close()
-
-        // Materialized + derived state is still readable after close; only the raw body is released.
-        assertEquals(listOf("a", "b"), page.items)
-        assertEquals(201, page.statusCode)
-        assertEquals(listOf("9"), page.headers.values("X-Total"))
-        assertEquals("https://api.example.com/items", page.request.url.toString())
-        assertEquals(1, closeCount.get())
-    }
-
-    @Test
-    fun `link and token fields default to null`() {
-        val page = Page(response(AtomicInteger(0)), items = listOf("a", "b"))
-        assertNull(page.continuationToken)
-        assertNull(page.nextLink)
-        assertNull(page.previousLink)
-        assertNull(page.firstLink)
-        assertNull(page.lastLink)
+    fun `Page is open for typed envelope subclasses`() {
+        val resp = response(AtomicInteger(0), status = Status.OK)
+        val next = request("https://api.example.com/items?cursor=c2")
+        val envelope = EnvelopePage(resp, totalCount = 42, items = listOf("a", "b"), nextRequest = next)
+        assertEquals(42, envelope.totalCount)
+        assertEquals(listOf("a", "b"), envelope.items)
+        assertEquals(Status.OK, envelope.status)
+        assertSame(next, envelope.nextRequest)
     }
 }

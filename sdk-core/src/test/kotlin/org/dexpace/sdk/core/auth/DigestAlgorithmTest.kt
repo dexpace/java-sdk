@@ -16,18 +16,16 @@ import kotlin.test.assertTrue
 
 class DigestAlgorithmTest {
     @Test
-    fun `enum exposes all four supported algorithms`() {
-        val all = DigestAlgorithm.entries.toSet()
+    fun `enum exposes all four supported algorithms in strongest-first order`() {
         assertEquals(
-            setOf(
-                DigestAlgorithm.MD5,
-                DigestAlgorithm.MD5_SESS,
+            listOf(
                 DigestAlgorithm.SHA_256,
                 DigestAlgorithm.SHA_256_SESS,
+                DigestAlgorithm.MD5,
+                DigestAlgorithm.MD5_SESS,
             ),
-            all,
+            DigestAlgorithm.entries,
         )
-        assertEquals(4, DigestAlgorithm.entries.size)
     }
 
     @Test

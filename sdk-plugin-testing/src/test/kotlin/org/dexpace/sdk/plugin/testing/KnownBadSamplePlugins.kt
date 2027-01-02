@@ -21,11 +21,8 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.net.URL
 import java.util.EnumSet
@@ -66,11 +63,6 @@ internal class KnownBadStatefulPlugin : HttpPlugin {
 @Tag("known-bad")
 internal class KnownBadStatefulPluginContract : HttpPluginContract() {
     private val instance = KnownBadStatefulPlugin()
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun plugin(): HttpPlugin = instance
 }
@@ -120,11 +112,6 @@ internal class KnownBadThreadPlugin : HttpPlugin {
 internal class KnownBadThreadPluginContract : HttpPluginContract() {
     private val instance = KnownBadThreadPlugin()
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = instance
 
     @AfterEach
@@ -162,11 +149,6 @@ internal class KnownBadUnclosedResponsePlugin : HttpPlugin {
 @Tag("known-bad")
 internal class KnownBadUnclosedResponsePluginContract : HttpPluginContract() {
     private val instance = KnownBadUnclosedResponsePlugin()
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun plugin(): HttpPlugin = instance
 }
@@ -208,11 +190,6 @@ internal class KnownBadOptionGatedLeakPlugin : HttpPlugin {
 internal class KnownBadOptionGatedLeakPluginContract : HttpPluginContract() {
     private val instance = KnownBadOptionGatedLeakPlugin()
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = instance
 
     override fun options(): RequestOptions =
@@ -246,11 +223,6 @@ internal class KnownBadSecretPlugin : HttpPlugin {
 @Tag("known-bad")
 internal class KnownBadSecretPluginContract : HttpPluginContract() {
     private val instance = KnownBadSecretPlugin()
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun plugin(): HttpPlugin = instance
 
@@ -294,11 +266,6 @@ internal class KnownBadRedirectSecretPlugin(
 internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() {
     protected open val instance: HttpPlugin = KnownBadRedirectSecretPlugin()
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = instance
 
     override fun request(): Request =
@@ -315,7 +282,7 @@ internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() 
 /** Sends its `POST` with a one-shot body, which no redirect that keeps the body can re-send. */
 @Tag("known-bad")
 internal class KnownBadRedirectSecretOneShotPluginContract : KnownBadRedirectSecretPluginContract() {
-    override fun requestBody(): RequestBody = RequestBody.create(Io.provider.source("one-shot".toByteArray()))
+    override fun requestBody(): RequestBody = RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray()))
 }
 
 /** Leaks on a `POST` alone, so a redirect that turned its replayable `POST` into a `GET` would hide the leak. */
@@ -384,11 +351,6 @@ internal class KnownBadEncodedQuerySecretPlugin : HttpPlugin {
 internal class KnownBadEncodedQuerySecretPluginContract : HttpPluginContract() {
     private val instance = KnownBadEncodedQuerySecretPlugin()
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = instance
 
     override fun secretQueryParameters(): Set<String> = setOf(KnownBadEncodedQuerySecretPlugin.SECRET_PARAMETER)
@@ -430,11 +392,6 @@ internal class KnownBadPinningPlugin : HttpPlugin {
 internal class KnownBadPinningPluginContract : HttpPluginContract() {
     private val instance = KnownBadPinningPlugin()
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = instance
 }
 
@@ -454,11 +411,6 @@ internal class KnownBadTrustOriginPlugin : HttpPlugin {
 @Tag("known-bad")
 internal class KnownBadTrustOriginPluginContract : HttpPluginContract() {
     private val instance = KnownBadTrustOriginPlugin()
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun plugin(): HttpPlugin = instance
 }

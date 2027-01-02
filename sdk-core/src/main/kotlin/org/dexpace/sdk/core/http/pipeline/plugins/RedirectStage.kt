@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.client.ATTEMPT_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
@@ -26,7 +27,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LogLevel
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
@@ -46,9 +46,10 @@ import java.util.Locale
  */
 internal class RedirectStage(
     private val redirect: Redirect,
-    private val logger: ClientLogger?,
+    private val logger: ClientLogger,
     private val blockCrossOriginBodyResend: Boolean = false,
 ) : SlotStage {
+    @JvmSynthetic
     internal fun forSidePipeline(): RedirectStage =
         if (blockCrossOriginBodyResend) {
             this
@@ -214,19 +215,20 @@ internal class RedirectStage(
         isCrossOrigin: Boolean,
     ): HopDecision {
         val isSchemeDowngrade = isHttpsToHttp(hopRequest.url, targetUrl)
-        if (isSchemeDowngrade) {
-            check(redirect.allowSchemeDowngrade) {
+        if (isSchemeDowngrade && !redirect.allowSchemeDowngrade) {
+            val message =
                 "Redirect scheme downgrade from HTTPS to HTTP is not allowed; " +
                     "set allowSchemeDowngrade(true) to override"
-            }
+            throw NetworkException(message, java.net.ProtocolException(message), isRetryable = false)
         }
         if (statusCode == Status.SEE_OTHER.code) {
             val (headers, removed) = stripHeadersFor303(hopRequest.headers)
             val nextReq =
                 Request.builder()
                     .method(Method.GET)
-                    .url(targetUrl)
+                    .rewrittenUrl(targetUrl)
                     .headers(headers)
+                    .options(hopRequest.options)
                     .build()
             return HopDecision(
                 targetUrl = targetUrl,
@@ -236,14 +238,16 @@ internal class RedirectStage(
                 removedHeaderNames = removed,
             )
         }
-        check(TransportFailures.isBodyResendable(hopRequest)) {
-            "Redirect requires a replayable body when method and body are preserved; " +
-                "call Request.body.toReplayable() before send."
+        if (!TransportFailures.isBodyResendable(hopRequest)) {
+            val message =
+                "Redirect requires a replayable body when method and body are preserved; " +
+                    "call Request.body.toReplayable(maxBytes) before send."
+            throw NetworkException(message, java.net.ProtocolException(message), isRetryable = false)
         }
         val (headers, removed) = stripAuthorizationHeader(hopRequest.headers)
         val nextReq =
             hopRequest.newBuilder()
-                .url(targetUrl)
+                .rewrittenUrl(targetUrl)
                 .headers(headers)
                 .build()
         return HopDecision(
@@ -289,20 +293,19 @@ internal class RedirectStage(
         statusCode: Int,
         decision: HopDecision,
     ) {
-        val activeLogger = logger
-        if (decision.isSchemeDowngrade && activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
+        if (decision.isSchemeDowngrade && logger.isEnabled(LogLevel.WARN)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
-            activeLogger.atWarn()
+            logger.atWarn()
                 .event("http.redirect.scheme_downgrade")
                 .field("from", from)
                 .field("to", to)
                 .log("HTTP redirect downgrades https to http: $from -> $to")
         }
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.INFO)) {
+        if (logger.isEnabled(LogLevel.INFO)) {
             val from = EventRedactor.redactUrl(call, fromUrl)
             val to = EventRedactor.redactUrl(call, decision.targetUrl)
-            activeLogger.atInfo()
+            logger.atInfo()
                 .event("http.redirect")
                 .field("http.response.status_code", statusCode.toLong())
                 .field("http.redirect.attempt", (call.hop + 1).toLong())
@@ -327,9 +330,8 @@ internal class RedirectStage(
         response: Response,
         targetUrl: URL,
     ) {
-        val activeLogger = logger
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
-            activeLogger.atWarn()
+        if (logger.isEnabled(LogLevel.WARN)) {
+            logger.atWarn()
                 .event("http.redirect.loop_detected")
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("url.repeat", EventRedactor.redactUrl(call, targetUrl))
@@ -342,12 +344,11 @@ internal class RedirectStage(
         rawLocation: String,
         errorType: String,
     ) {
-        val activeLogger = logger
-        if (activeLogger != null && activeLogger.isEnabled(LogLevel.WARN)) {
+        if (logger.isEnabled(LogLevel.WARN)) {
             val plan = call.plan
             val allowedQuery = plan?.allowedQueryParameterNames ?: UrlRedactor.DEFAULT_ALLOWED
             val secretQuery = call.effectiveSecretQueryParamNames()
-            activeLogger.atWarn()
+            logger.atWarn()
                 .event("http.redirect.malformed_location")
                 .field("location.raw", UrlRedactor.redact(rawLocation, allowedQuery, secretQuery))
                 .field("error.type", errorType)

@@ -26,12 +26,10 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -45,11 +43,6 @@ import kotlin.test.assertSame
  * logs a failed exchange and a body read error, each a WARN event (OBS-39, BODY-38).
  */
 class LoggingDisabledBackendTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val items = "https://api.example/items"
 
     private class Exchange(
@@ -125,7 +118,7 @@ class LoggingDisabledBackendTest {
         val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).install(bodyLogging(fake)).build()
         val request = Request.builder().method(Method.POST).url(items).body(oneShotBody("payload")).build()
 
-        val thrown = assertFailsWith<IOException> { pipeline.send(request) }
+        val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(request) }
 
         val record = fake.records.single()
         assertEquals(Level.WARN, record.level)
@@ -147,7 +140,7 @@ class LoggingDisabledBackendTest {
         val pipeline = HttpPipeline.builder(transport).install(bodyLogging(fake)).build()
 
         pipeline.send(Request.builder().method(Method.GET).url(items).build()).use { response ->
-            assertSame(boom, assertFailsWith<IOException> { response.body?.string() })
+            assertSame(boom, org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { response.body.string() })
         }
 
         val record = fake.records.single()
@@ -214,7 +207,7 @@ class LoggingDisabledBackendTest {
                     attributes: Map<String, Any>,
                 ): org.dexpace.sdk.core.instrumentation.Span {
                     spansStarted.incrementAndGet()
-                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                    return org.dexpace.sdk.core.instrumentation.NoopSpan
                 }
             }
         val transport =

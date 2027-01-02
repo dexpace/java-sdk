@@ -21,25 +21,26 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Thread-safety
  *
  * Not safe for concurrent use. The atomic flags are only used to make close state visible
- * across threads (e.g. when a slice on one thread detects parent closure on another); the
+ * across threads (e.g. when a peek view on one thread detects parent closure on another); the
  * source itself is not intended for concurrent reads.
  *
  * ## Close semantics
  *
  * Two separate flags govern closure:
  * - [closed] — per-instance; guards THIS source's own [delegate.close] call (single-shot).
- * - [rootClosed] — shared with every slice/peek spawned from the ROOT; signals "parent is gone"
+ * - [rootClosed] — shared with every peek view spawned from the ROOT; signals "parent is gone"
  *   to derived views WITHOUT blocking the root from closing its own delegate.
  *
- * The root source flips [rootClosed] on close so that all outstanding slices start throwing.
+ * The root source flips [rootClosed] on close so that all outstanding peeks start throwing.
  * A peek view (constructed via [peek]) shares [rootClosed] but has its own [closed];
  * closing the peek does NOT win the parent's flag and therefore does NOT prevent the root's
  * later [close] from reaching [delegate.close].
  */
 internal class OkioBufferedSource private constructor(
+    @get:JvmSynthetic
     internal val delegate: okio.BufferedSource,
     /**
-     * Shared closed-state passed DOWN to slices so they can detect parent closure.
+     * Shared closed-state passed DOWN to peek views so they can detect parent closure.
      * Only the ROOT source sets this flag on close; peek views share it read-only.
      */
     private val rootClosed: AtomicBoolean,
@@ -61,8 +62,6 @@ internal class OkioBufferedSource private constructor(
      */
     private constructor(delegate: okio.BufferedSource, rootClosed: AtomicBoolean) :
         this(delegate, rootClosed, isRoot = false)
-
-    override val buffer: Buffer by lazy(LazyThreadSafetyMode.NONE) { OkioBuffer(delegate.buffer) }
 
     private fun checkOpen() {
         if (closed.get() || rootClosed.get()) throw IOException("source closed")
@@ -94,13 +93,14 @@ internal class OkioBufferedSource private constructor(
 
     @Throws(IOException::class)
     override fun close() {
+        // The root signals all outstanding peeks before closing its delegate so peeks observe
+        // closure even if delegate.close() blocks or throws.
+        if (isRoot) {
+            rootClosed.set(true)
+        }
         // Single-shot: each instance closes its own delegate exactly once.
         if (closed.compareAndSet(false, true)) {
             delegate.close()
-        }
-        // The root also signals all outstanding slices that the parent is gone.
-        if (isRoot) {
-            rootClosed.set(true)
         }
     }
 
@@ -141,12 +141,6 @@ internal class OkioBufferedSource private constructor(
     }
 
     @Throws(IOException::class)
-    override fun readUtf8Line(): String? {
-        checkOpen()
-        return delegate.readUtf8Line()
-    }
-
-    @Throws(IOException::class)
     override fun readString(charset: Charset): String {
         checkOpen()
         return delegate.readString(charset)
@@ -158,28 +152,37 @@ internal class OkioBufferedSource private constructor(
     // close-state propagation is the only thing this wrapper adds.
     override fun peek(): BufferedSource = OkioBufferedSource(delegate.peek(), rootClosed)
 
-    override fun inputStream(): InputStream = delegate.inputStream()
+    override fun inputStream(): InputStream {
+        val raw = delegate.inputStream()
+        return object : InputStream() {
+            override fun read(): Int {
+                checkOpen()
+                return raw.read()
+            }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int {
+                checkOpen()
+                return raw.read(b, off, len)
+            }
+
+            override fun available(): Int {
+                checkOpen()
+                return raw.available()
+            }
+
+            override fun close() {
+                this@OkioBufferedSource.close()
+            }
+        }
+    }
 
     @Throws(IOException::class)
     override fun skip(byteCount: Long) {
         checkOpen()
         delegate.skip(byteCount)
-    }
-
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource {
-        require(offset >= 0) { "offset must be non-negative (got $offset)" }
-        require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
-        // peek() shares segments with the parent — no copy. The offset skip is deferred
-        // until first read so that `offset > source.size` surfaces as EOF on read, not at
-        // construction (per the BufferedSource.slice contract).
-        return SlicedOkioBufferedSource(
-            peeked = delegate.peek(),
-            maxBytes = byteCount,
-            pendingSkip = offset,
-            rootClosed = rootClosed,
-        )
     }
 }

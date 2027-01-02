@@ -19,14 +19,17 @@ internal enum class SlotKind(
 ) {
     REDIRECT("Redirect"),
     RETRY("Retry"),
+    RATE_LIMIT("RateLimit"),
     AUTH("Auth"),
     TRACING("Tracing"),
     LOGGING("Logging"),
+    DECOMPRESSION("Decompression"),
 }
 
 /**
- * Runtime stage contract implemented by the five built-in plugin slots (Redirect, Retry, Auth,
- * Tracing, Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36).
+ * Runtime stage contract implemented by the seven built-in plugin slots (Redirect, Retry,
+ * RateLimit, Auth, Tracing, Logging, Decompression). Configured exclusively via
+ * `@JvmSynthetic internal` builder methods (SD-36).
  */
 internal interface SlotStage {
     /** Human-readable slot description included in [HttpPipeline.describe]. */
@@ -67,7 +70,10 @@ internal interface CallSpanLifecycle {
         request: Request,
     ): Span?
 
-    /** Ends [span] once the call ended with [response] or [error]; must never throw. */
+    /**
+     * Ends [span] once the call ended with [response] or [error], letting a throwing tracer's
+     * exception propagate (`OBS-20`).
+     */
     fun finish(
         span: Span,
         response: Response?,

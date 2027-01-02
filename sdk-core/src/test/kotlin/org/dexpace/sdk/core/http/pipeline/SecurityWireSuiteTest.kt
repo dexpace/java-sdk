@@ -40,12 +40,10 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.io.File
 import java.lang.reflect.Modifier
@@ -57,11 +55,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -77,11 +75,6 @@ class SecurityWireSuiteTest {
     private val xHookSecret = HttpHeaderName.of("X-Hook-Secret")
     private val certs: Pair<HandshakeCertificates, HandshakeCertificates> = localhostCerts()
     private val pool = Executors.newFixedThreadPool(2)
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @AfterTest
     fun tearDown() {
@@ -186,6 +179,7 @@ class SecurityWireSuiteTest {
                 ApiKeyAuthenticator::class.java,
                 HttpBasicAuthenticator::class.java,
                 HttpBearerAuthenticator::class.java,
+                org.dexpace.sdk.core.auth.HttpDigestAuthenticator::class.java,
             )
         assertEquals(testedCarriers, found, "Update SecurityWireSuiteTest carrier list for new Authenticator types")
     }
@@ -308,6 +302,11 @@ class SecurityWireSuiteTest {
                 CarrierSpec("cookie", ApiKeyAuthenticator.cookie("c", "sid", "PLANTED_C"), "PLANTED_C"),
                 CarrierSpec("basic", HttpBasicAuthenticator("c", "alice", "PLANTED_B"), "PLANTED_B"),
                 CarrierSpec(
+                    "digest",
+                    org.dexpace.sdk.core.auth.HttpDigestAuthenticator("c", "alice", "PLANTED_D"),
+                    "PLANTED_D",
+                ),
+                CarrierSpec(
                     "bearer",
                     HttpBearerAuthenticator("c", TokenCredential { _, _ -> BearerToken("PLANTED_T", null) }),
                     "PLANTED_T",
@@ -343,6 +342,17 @@ class SecurityWireSuiteTest {
         val events = CopyOnWriteArrayList<Any>()
         val urlB = serverB.url("/hop-b?keep=1&TOK=PLANTED_Q1&t%6Fk=PLANTED_Q2").toString()
         val urlAReturn = serverA.url("/return-a").toString()
+        if (carrier.name == "digest") {
+            serverA.enqueue(
+                MockResponse.Builder()
+                    .code(401)
+                    .addHeader(
+                        "WWW-Authenticate",
+                        """Digest realm="api", nonce="wire-n1", qop="auth", algorithm=SHA-256""",
+                    )
+                    .build(),
+            )
+        }
         serverA.enqueue(MockResponse.Builder().code(302).addHeader("Location", urlB).build())
         serverB.enqueue(MockResponse.Builder().code(302).addHeader("Location", urlAReturn).build())
         serverA.enqueue(MockResponse.Builder().code(200).body("back-home").build())
@@ -358,6 +368,11 @@ class SecurityWireSuiteTest {
         val req = Request.builder().get().url(serverA.url("/start-${carrier.name}").toUrl()).build()
         send(pipeline, req, async).use { assertEquals(200, it.status.code) }
 
+        if (carrier.name == "digest") {
+            // Drain initial unauthenticated probe that received the 401 challenge.
+            val probe = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
+            assertNull(probe.headers["Authorization"], "Initial Digest probe must carry no Authorization")
+        }
         val recA1 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
         val recB = requireNotNull(serverB.takeRequest(5, TimeUnit.SECONDS))
         val recA2 = requireNotNull(serverA.takeRequest(5, TimeUnit.SECONDS))
@@ -379,6 +394,7 @@ class SecurityWireSuiteTest {
                 "query" -> rec.target.contains("api_key=${carrier.secret}")
                 "cookie" -> (rec.headers["Cookie"] ?: "").contains("sid=${carrier.secret}")
                 "basic" -> rec.headers["Authorization"] == Credentials.basic("alice", carrier.secret)
+                "digest" -> rec.headers["Authorization"]?.startsWith("Digest ") == true
                 else -> rec.headers["Authorization"] == "Bearer ${carrier.secret}"
             }
         assertEquals(expected, found, "carrier=${carrier.name} expected=$expected on ${rec.target}")
@@ -521,9 +537,12 @@ class SecurityWireSuiteTest {
         val blockedUrl = serverB.url("/blocked").toString()
         serverA.enqueue(MockResponse.Builder().code(302).addHeader("Location", blockedUrl).build())
         val defaultPipe = HttpPipeline.builder(transport).install(authPlugin).build()
-        assertFailsWith<IllegalStateException> {
-            send(defaultPipe, Request.builder().get().url(serverA.url("/a2").toUrl()).build(), async)
-        }
+        val downgradeEx =
+            assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                send(defaultPipe, Request.builder().get().url(serverA.url("/a2").toUrl()).build(), async)
+            }
+        assertFalse(downgradeEx.isRetryable)
+        assertIs<java.net.ProtocolException>(downgradeEx.cause?.cause)
         assertNull(serverB.takeRequest(100, TimeUnit.MILLISECONDS), "B must receive no request on default downgrade")
 
         // 3. Direct call to http://B with Auth throws before any send (0 requests)
@@ -712,7 +731,12 @@ class SecurityWireSuiteTest {
                             .body(oneShotBody("once"))
                             .build()
                     val beforeCount = serverA.requestCount
-                    assertFailsWith<IllegalStateException> { send(pipe307, oneShotReq, async) }
+                    val oneShotEx =
+                        assertFailsWith<org.dexpace.sdk.core.errors.TransportException> {
+                            send(pipe307, oneShotReq, async)
+                        }
+                    assertFalse(oneShotEx.isRetryable)
+                    assertIs<java.net.ProtocolException>(oneShotEx.cause?.cause)
                     assertEquals(beforeCount + 1, serverA.requestCount, "one-shot 307 must not re-send")
                 }
             }

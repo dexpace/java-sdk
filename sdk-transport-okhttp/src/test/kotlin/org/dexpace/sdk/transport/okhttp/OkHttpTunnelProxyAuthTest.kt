@@ -18,11 +18,8 @@ import okhttp3.tls.HeldCertificate
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.InetSocketAddress
 import java.net.Proxy
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -36,11 +33,6 @@ import kotlin.test.assertSame
  * OkHttp unchanged, as `OkHttpTransport.create` documents.
  */
 class OkHttpTunnelProxyAuthTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private val proxyCredential: String = Credentials.basic("proxy-user", "proxy-password")
 
     private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
@@ -59,7 +51,6 @@ class OkHttpTunnelProxyAuthTest {
         withCredentials: Boolean = true,
     ): ProxyOptions =
         ProxyOptions.builder()
-            .type(ProxyOptions.Type.HTTP)
             .address(InetSocketAddress(proxy.hostName, proxy.port))
             .username(if (withCredentials) "proxy-user" else null)
             .password(if (withCredentials) "proxy-password" else null)
@@ -100,7 +91,7 @@ class OkHttpTunnelProxyAuthTest {
                 val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
                 transport.execute(req).use { response ->
                     assertEquals(200, response.status.code)
-                    assertEquals("plain-ok", response.body?.source()?.readUtf8())
+                    assertEquals("plain-ok", response.body.source().readUtf8())
                 }
             }
 
@@ -250,7 +241,7 @@ class OkHttpTunnelProxyAuthTest {
                             "derived BYO client must keep the caller's proxyAuthenticator",
                         )
                         val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
-                        transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
+                        transport.execute(req).use { response -> response.body.source().readUtf8() }
                     }
                 assertEquals(listOf("direct", "transport"), listOf(direct, throughTransport))
             } finally {

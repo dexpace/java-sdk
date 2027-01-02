@@ -7,8 +7,12 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.internal.UrlSyntax
+import org.dexpace.sdk.core.internal.immutableSet
+import java.net.MalformedURLException
 import java.net.URL
+import java.util.Locale
 
 /**
  * Redacts sensitive parts of a URL for safe logging.
@@ -42,20 +46,12 @@ public object UrlRedactor {
     /**
      * Default allow-list: just `api-version`, the canonical safe-to-log REST query param.
      * This allow-list also governs fragment redaction — `key=value` tokens in the fragment
-     * are redacted under the same rules as query parameters.
+     * are redacted under the same rules as query parameters. Unmodifiable.
      */
     @JvmField
-    public val DEFAULT_ALLOWED: Set<String> = setOf("api-version")
+    public val DEFAULT_ALLOWED: Set<String> = immutableSet(listOf("api-version"))
 
     private const val REDACTED = "***"
-
-    /**
-     * Pre-encoded form of [REDACTED] for query-value substitution. The three asterisks
-     * are all unreserved-equivalent under `application/x-www-form-urlencoded`, so the
-     * encoded representation is identical to the raw literal — no `URLEncoder.encode`
-     * call is needed on the hot path.
-     */
-    private const val REDACTED_ENCODED = REDACTED
     private const val USERINFO_REDACTED = "***:***"
     internal const val MALFORMED: String = "[malformed url]"
     private const val SCHEME_SEPARATOR = "://"
@@ -189,7 +185,7 @@ public object UrlRedactor {
             ) ||
             // OBS-11 returns MALFORMED for any authority-less URL with '@' in its path, even for
             // schemes such as `mailto:` (#579).
-            (authority.isNullOrEmpty() && !url.path.isNullOrEmpty() && '@' in url.path)
+            (authority.isNullOrEmpty() && url.path.isNotEmpty() && '@' in url.path)
 
     /**
      * Redacts a URL that arrives as a header value (e.g. `Location`, `Content-Location`), which may
@@ -211,6 +207,117 @@ public object UrlRedactor {
         value: String,
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
     ): String = redact(value, allowedQueryParams, emptySet())
+
+    /**
+     * Returns only the `scheme://host[:port]` origin of [url], or `"[malformed url]"` when [url]
+     * carries no valid authority or has a malformed authority/path boundary, with no userinfo,
+     * path, query, or fragment.
+     *
+     * Intended for internal error messages that only need to name the server; use [redact] for
+     * logs and tracing spans where path and allow-listed query parameters are wanted.
+     */
+    @InternalDexpaceApi
+    @JvmStatic
+    public fun origin(url: URL): String =
+        try {
+            val authority = url.authority
+            if (authority.isNullOrEmpty() || UrlSyntax.hasMalformedAuthorityOrPath(url)) {
+                MALFORMED
+            } else {
+                val at = UrlSyntax.userinfoEndIndex(authority)
+                val hostStart = at + 1
+                if (
+                    hostStart >= authority.length ||
+                    authority[hostStart] == ':' ||
+                    UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length, allowLeadingPlus = true)
+                ) {
+                    MALFORMED
+                } else {
+                    val hostPort = if (at >= 0) authority.substring(hostStart) else authority
+                    "${url.protocol.lowercase(Locale.US)}$SCHEME_SEPARATOR$hostPort"
+                }
+            }
+        } catch (vm: VirtualMachineError) {
+            throw vm
+        } catch (_: Throwable) {
+            MALFORMED
+        }
+
+    /**
+     * Returns only the `scheme://host[:port]` origin of [value], or `"[malformed url]"` when
+     * [value] carries no valid scheme and host, with no userinfo, path, query, or fragment.
+     *
+     * Intended for internal error messages that only need to name the server; use [redact] for
+     * logs and tracing spans where path and allow-listed query parameters are wanted.
+     */
+    @InternalDexpaceApi
+    @JvmStatic
+    public fun origin(value: String): String =
+        try {
+            val trimmed = value.trimStart { it <= ' ' }
+            if (trimmed.isEmpty() || trimmed.startsWith("//")) {
+                MALFORMED
+            } else {
+                originFromTrimmed(trimmed)
+            }
+        } catch (vm: VirtualMachineError) {
+            throw vm
+        } catch (_: Throwable) {
+            MALFORMED
+        }
+
+    private fun originFromTrimmed(trimmed: String): String {
+        val parsed =
+            try {
+                URL(trimmed)
+            } catch (_: MalformedURLException) {
+                null
+            }
+        if (parsed != null) {
+            return origin(parsed)
+        }
+        val schemeSep = trimmed.indexOf(SCHEME_SEPARATOR)
+        if (schemeSep <= 0 || !UrlSyntax.isValidScheme(trimmed, schemeSep)) {
+            return MALFORMED
+        }
+        val authStart = schemeSep + SCHEME_SEPARATOR.length
+        val authEnd = scanOriginAuthorityEnd(trimmed, authStart)
+        if (authEnd <= authStart) {
+            return MALFORMED
+        }
+        val authority = trimmed.substring(authStart, authEnd)
+        val at = UrlSyntax.userinfoEndIndex(authority)
+        val hostStart = at + 1
+        return if (
+            hostStart >= authority.length ||
+            authority[hostStart] == ':' ||
+            UrlSyntax.hasInvalidAuthorityColon(authority, hostStart, authority.length, allowLeadingPlus = false)
+        ) {
+            MALFORMED
+        } else {
+            val scheme = trimmed.substring(0, schemeSep).lowercase(Locale.US)
+            val hostPort = if (at >= 0) authority.substring(hostStart) else authority
+            "$scheme$SCHEME_SEPARATOR$hostPort"
+        }
+    }
+
+    private fun scanOriginAuthorityEnd(
+        trimmed: String,
+        authStart: Int,
+    ): Int {
+        var i = authStart
+        while (i < trimmed.length) {
+            val ch = trimmed[i]
+            if (ch == '/' || ch == '?' || ch == '#') {
+                return i
+            }
+            if (ch == '\\' || ch <= ' ' || ch == '\u007F') {
+                return -1
+            }
+            i++
+        }
+        return i
+    }
 
     @JvmSynthetic
     internal fun redact(
@@ -254,6 +361,23 @@ public object UrlRedactor {
         val normalized = UrlSyntax.normalizeLiteralQueryParamNames(allowedQueryParams)
         return if (normalized == DEFAULT_ALLOWED) DEFAULT_ALLOWED else normalized
     }
+
+    /**
+     * Redacts a decoded query-parameter [value] for [name] under [allowedNormalized]: returns
+     * [value] only when the lower-cased name is allow-listed and [value] carries no `;`, matching
+     * [appendRedactedPair]; returns `***` otherwise.
+     */
+    @JvmSynthetic
+    internal fun redactQueryValue(
+        name: String,
+        value: String,
+        allowedNormalized: Set<String> = DEFAULT_ALLOWED,
+    ): String =
+        if (UrlSyntax.normalizeLiteralQueryParamName(name) in allowedNormalized && !value.contains(';')) {
+            value
+        } else {
+            REDACTED
+        }
 
     private fun redactTrimmedValue(
         value: String,
@@ -458,7 +582,7 @@ public object UrlRedactor {
         }
 
         val path = url.path
-        if (!path.isNullOrEmpty()) {
+        if (path.isNotEmpty()) {
             out.append(path)
         }
 
@@ -538,7 +662,7 @@ public object UrlRedactor {
         ) {
             out.append(value)
         } else {
-            out.append(REDACTED_ENCODED)
+            out.append(REDACTED)
         }
     }
 }

@@ -15,18 +15,16 @@ import okio.Buffer
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.request.Method
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withIoProvider
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -42,19 +40,15 @@ import org.dexpace.sdk.core.io.BufferedSource as SdkBufferedSource
  * translate a timeout as the array read does.
  */
 class ResponseAdapterReadTimeoutTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `a body read timeout surfaces as NetworkException from the single-byte and the array read`() {
         val handed = AtomicReference<InputStream>()
+        val base = Io.provider
         val capturing =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun source(input: InputStream): SdkBufferedSource {
                     handed.set(input)
-                    return OkioIoProvider.source(input)
+                    return base.source(input)
                 }
             }
         val adapted =

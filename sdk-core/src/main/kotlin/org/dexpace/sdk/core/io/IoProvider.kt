@@ -11,18 +11,18 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * Single seam between [sdk-core] and a concrete I/O implementation (Okio 3.x, Okio 2.x,
- * plain `java.io`, or any custom streams library).
+ * Single seam between `sdk-core` and a concrete I/O implementation — the built-in JDK
+ * provider used by default, Okio 3.x (`sdk-io-okio3`), or any custom streams library.
  *
- * A consuming library installs one implementation at startup:
+ * No setup is required: [Io.provider] returns the built-in JDK provider out of the box.
+ * A consumer that wants a different implementation can install one once at startup:
  *
  * ```
  * Io.installProvider(OkioIoProvider)
  * ```
  *
- * After installation, every part of the SDK that needs to create a stream calls
- * [Io.provider] and obtains the right factory method here — without ever importing the
- * concrete implementation.
+ * Every part of the SDK that needs a buffer or stream calls [Io.provider] and uses the
+ * factory methods here — without ever importing a concrete implementation.
  *
  * ## Thread-safety
  *
@@ -63,16 +63,4 @@ public interface IoProvider {
      * Wraps an existing primitive [Sink] with the typed write surface of [BufferedSink].
      */
     public fun bufferedSink(sink: Sink): BufferedSink
-
-    /**
-     * The canonical provider instance this one ultimately delegates to, or `this` when it does not
-     * delegate.
-     *
-     * `ServiceLoader` cannot instantiate a Kotlin `object`, so a singleton provider is registered
-     * through a thin `class`-based shim that forwards every call to the singleton. Such a shim
-     * overrides this property to return the singleton it wraps, so [Io] can recognise that an
-     * auto-resolved shim and an explicitly installed singleton are the *same* implementation and
-     * suppress a spurious mixed-provider warning. Non-delegating providers keep the default.
-     */
-    public val canonicalProvider: IoProvider get() = this
 }

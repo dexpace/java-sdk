@@ -61,6 +61,34 @@ internal fun requireValidHeaderName(rawName: String): String {
 }
 
 /**
+ * Validates an *inbound* (response) HTTP header name without trimming it. Per RFC 9110 §5.1, no
+ * whitespace is allowed before or after a field-name on the wire, so any leading or trailing
+ * whitespace is rejected outright (unlike [requireValidHeaderName], which trims caller-supplied
+ * outbound names).
+ *
+ * @return [rawName] unchanged
+ * @throws IllegalArgumentException if [rawName] is empty, has leading or trailing whitespace, or
+ *   contains a control character or non-ASCII byte
+ */
+@JvmSynthetic
+internal fun requireValidInboundHeaderName(rawName: String): String {
+    require(rawName.isNotEmpty()) { "Inbound header name must not be empty." }
+    require(!rawName[0].isWhitespace() && !rawName[rawName.length - 1].isWhitespace()) {
+        "Inbound header name '${escapeControlCharacters(rawName)}' must not have surrounding whitespace " +
+            "(RFC 9110 §5.1)."
+    }
+    rawName.forEach { ch ->
+        require(!isProhibitedInName(ch.code)) {
+            "Header name '${escapeControlCharacters(rawName)}' must be printable ASCII: it must not " +
+                "contain control characters (carriage return, line feed, NUL, or other C0/DEL bytes) " +
+                "or non-ASCII bytes; control characters enable request/header splitting, and no " +
+                "reference transport can encode a non-ASCII name."
+        }
+    }
+    return rawName
+}
+
+/**
  * Validates the [values] of a header [name] at the transport-agnostic model layer, applying the
  * same control-character policy as [requireValidHeaderName] with **one deliberate exception**:
  * horizontal tab (`0x09`) is permitted. Unlike a field-name `token`, an RFC 7230 field-value may

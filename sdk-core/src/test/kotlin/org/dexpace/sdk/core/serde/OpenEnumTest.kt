@@ -152,6 +152,10 @@ class OpenEnumTest {
     fun `equality and hashCode follow the concrete type and raw value`() {
         assertEquals(ReasoningEffort.LOW, ReasoningEffort.of("low"))
         assertEquals(ReasoningEffort.LOW.hashCode(), ReasoningEffort.of("low").hashCode())
+        assertEquals(
+            31 * ReasoningEffort::class.java.name.hashCode() + "low".hashCode(),
+            ReasoningEffort.LOW.hashCode(),
+        )
         assertNotEquals(ReasoningEffort.LOW, ReasoningEffort.HIGH)
         assertEquals(ReasoningEffort.LOW, ReasoningEffort.LOW)
         assertNotEquals<Any>(ReasoningEffort.LOW, "low")

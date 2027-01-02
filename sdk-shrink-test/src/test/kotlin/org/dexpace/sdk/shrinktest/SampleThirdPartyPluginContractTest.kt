@@ -11,18 +11,10 @@ import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpPluginContract
-import org.junit.jupiter.api.BeforeEach
 
 /** Runs [HttpPluginContract] against [SampleThirdPartyPlugin] on JDK 11. */
 class SampleThirdPartyPluginContractTest : HttpPluginContract() {
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun plugin(): HttpPlugin = SampleThirdPartyPlugin()
 }
 
@@ -35,11 +27,6 @@ class SampleAuthPluginContractTest : HttpPluginContract() {
             .addAuthenticator(SampleAuthenticator("sampleToken", headerName, secretToken))
             .defaultSecurity(SecurityRequirement.of("sampleToken"))
             .build()
-
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     override fun plugin(): HttpPlugin = instance
 

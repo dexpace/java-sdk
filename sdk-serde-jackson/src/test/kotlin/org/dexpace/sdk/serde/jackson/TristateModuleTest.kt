@@ -168,6 +168,33 @@ class TristateModuleTest {
         assertEquals(Tristate.Present("hello"), present)
     }
 
+    @Test
+    fun `caller module named TristateModule does not shadow SDK TristateModule and double registration is a no-op`() {
+        val callerSameName =
+            com.fasterxml.jackson.databind.module.SimpleModule(
+                "TristateModule",
+                com.fasterxml.jackson.core.Version.unknownVersion(),
+            )
+        val bareWithCallerModule =
+            ObjectMapper()
+                .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
+                .registerModule(callerSameName)
+        val serde = JacksonSerde.create(bareWithCallerModule)
+
+        assertTrue(
+            TristateModule().typeId in serde.mapper.registeredModuleIds,
+            serde.mapper.registeredModuleIds.toString(),
+        )
+        assertEquals("{}", serde.mapper.writeValueAsString(Holder(x = Tristate.Absent)))
+        assertEquals("""{"x":null}""", serde.mapper.writeValueAsString(Holder(x = Tristate.Null)))
+
+        // Registering TristateModule a second time is a harmless no-op.
+        val beforeCount = serde.mapper.registeredModuleIds.size
+        serde.mapper.registerModule(TristateModule())
+        assertEquals(beforeCount, serde.mapper.registeredModuleIds.size)
+        assertEquals("{}", serde.mapper.writeValueAsString(Holder(x = Tristate.Absent)))
+    }
+
     data class Prefixed(
         @get:JsonUnwrapped(prefix = "p_") val holder: Holder,
     )

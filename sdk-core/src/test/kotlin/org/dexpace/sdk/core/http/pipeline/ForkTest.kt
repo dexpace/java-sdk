@@ -13,12 +13,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.net.URL
@@ -64,7 +62,6 @@ class ForkTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         customLocal.remove()
     }
 
@@ -144,7 +141,7 @@ class ForkTest {
             val pipeline =
                 HttpPipeline.builder(okTransport())
                     .executor(pool)
-                    .configureAuthSlot(claimingSlot)
+                    .withSlot(SlotKind.AUTH, claimingSlot)
                     .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                     .build()
 

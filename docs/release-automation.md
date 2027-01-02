@@ -45,13 +45,13 @@ pull requests merged since the previous release.
 ## Why it fits the existing build
 
 - `build-logic/src/main/kotlin/dexpace.published-module.gradle.kts` already configures the
-  `library` publication, the shared POM, the `local` repository, and signing. Every published module
-  (`sdk-core`, `sdk-io-okio3`, `sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-netty`,
-  `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, and `sdk-serde-jackson`) applies it; the
-  unpublished modules (`sdk-plugin-testing`, `sdk-instrumentation-otel`, `sdk-shrink-test`,
-  `sdk-example`, and `sdk-benchmarks`) do not. No module build script changes.
-  The follow-up should reword the plugin's comment on `local` ("CI must override this to publish to
-  a real remote") to say that CI uploads this directory as a bundle.
+  `library` publication (`java` component for Kotlin modules) and the `bom` publication
+  (`javaPlatform` component for `sdk-bom`), the shared POM, the `local` repository, and signing.
+  Every published module (`sdk-core`, `sdk-io-okio3`, `sdk-async-coroutines`, `sdk-async-reactor`,
+  `sdk-async-netty`, `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, `sdk-serde-jackson`,
+  `sdk-plugin-testing`, and `sdk-bom`) applies it; the unpublished modules
+  (`sdk-instrumentation-otel`, `sdk-consumer-test`, `sdk-shrink-test`, `sdk-example`, and
+  `sdk-benchmarks`) do not. No module build script changes.
 - The root `build.gradle.kts` adds `withSourcesJar()` / `withJavadocJar()`, makes archives
   reproducible (NFR-12), and stamps `Implementation-Version` so `SdkInfo.sdkVersion` reports the
   released version (NFR-15). `group` and `version` come only from `gradle.properties` (NFR-14).
@@ -75,14 +75,16 @@ Portal. From Sonatype's documentation (see [References](#references)):
 | Immutability | Central never modifies or removes a public component; a defect needs a new version. |
 
 **Bundle contents.** One zip in the Maven repository layout (it may hold several components, up to
-1 GB). Each module contributes `org/dexpace/<module>/<version>/` with its jar, `-sources.jar`,
-`-javadoc.jar`, `.pom`, and `.module`. Central requires an `.asc` signature plus `.md5` and `.sha1`
-checksums for each of these files (signatures need no checksums of their own); the plugin's
-`signing` and `maven-publish` setup writes all of them. The repository-level `maven-metadata.xml`
-files are left out: they belong to no component, and Central generates its own. The javadoc jars
-are placeholders (pure Kotlin, no Dokka), which Central explicitly accepts. Because the Portal
-cannot tell that a module is missing, the workflow must check that every module applying
-`dexpace.published-module` has exactly one `<version>` directory in the bundle.
+1 GB). Each library module contributes `org/dexpace/<module>/<version>/` with its jar,
+`-sources.jar`, `-javadoc.jar`, `.pom`, and `.module`. `sdk-bom` (`java-platform`) contributes
+only `.pom` and `.module` (no `.jar`, `-sources.jar`, or `-javadoc.jar`). Central requires an
+`.asc` signature plus `.md5` and `.sha1` checksums for each of these files (signatures need no
+checksums of their own); the plugin's `signing` and `maven-publish` setup writes all of them. The
+repository-level `maven-metadata.xml` files are left out: they belong to no component, and Central
+generates its own. The javadoc jars are placeholders (pure Kotlin, no Dokka), which Central
+explicitly accepts. Because the Portal cannot tell that a module is missing, the workflow must
+check that every module applying `dexpace.published-module` has exactly one `<version>` directory
+in the bundle.
 
 ## Release gates
 
@@ -102,11 +104,11 @@ A release may publish only when all of these hold:
    lookup is cached.
 
 No SDK artifact has been published yet and Central is immutable, so before the **first upload that
-can publish** (alpha versions included) two more gates hold: published dependency metadata is
-correct (#273 closed, the dependency-metadata part of #457 settled, and any BOM from #457 published
-through the convention plugin into the same bundle); and the signing key's public half is on a
-keyserver Central checks (`keyserver.ubuntu.com`, `keys.openpgp.org`, or `pgp.mit.edu`) and has
-not expired.
+can publish** (alpha versions included) the signing key's public half must be on a keyserver
+Central checks (`keyserver.ubuntu.com`, `keys.openpgp.org`, or `pgp.mit.edu`) and not expired.
+(The published dependency-metadata and BOM gates are already met: `sdk-consumer-test` verifies
+every published module's `api` surface in CI, `docs/support-matrix.md` records the support policy,
+and `sdk-bom` publishes through `dexpace.published-module` into the same bundle.)
 
 ## Required controls
 

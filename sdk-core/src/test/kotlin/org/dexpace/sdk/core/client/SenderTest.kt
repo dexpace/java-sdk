@@ -14,11 +14,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.StubAsyncSender
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -36,7 +34,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiConsumer
 import kotlin.concurrent.thread
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -49,11 +46,6 @@ import kotlin.test.assertTrue
 
 class SenderTest {
     private val sampleReq = Request.builder().method(Method.GET).url(URL("https://api.example/s")).build()
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `sendAsync without an executor throws IllegalStateException synchronously and reaches no transport`() {
@@ -117,8 +109,8 @@ class SenderTest {
                 direct,
             )
         val ex2 = assertFailsWith<ExecutionException> { f2.get() }
-        assertIs<IOException>(ex2.cause)
-        assertEquals("parse-failed", ex2.cause?.message)
+        val wire2 = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ex2.cause!!)
+        assertEquals("parse-failed", wire2.message)
         assertEquals(1, body2.closeCount)
 
         // Cancelling handler future aborts the underlying call and closes a late response once
@@ -143,7 +135,7 @@ class SenderTest {
                     sampleReq,
                     ResponseHandler {
                             r ->
-                        r.body?.string() ?: ""
+                        r.body.string()
                     },
                     RequestOptions.EMPTY,
                     pool,
@@ -266,7 +258,7 @@ class SenderTest {
                 throw InterruptedIOException("aborted")
             }.sendAsync(sampleReq, RequestOptions.EMPTY, direct)
         val ioEx = assertFailsWith<ExecutionException> { ioFuture.get() }
-        assertIs<InterruptedIOException>(ioEx.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(ioEx.cause!!)
     }
 
     @Test
@@ -289,8 +281,8 @@ class SenderTest {
             "foreign CancellationException from handler must not mark future cancelled",
         )
         val handlerEx = assertFailsWith<ExecutionException> { handlerFuture.get() }
-        assertIs<IOException>(handlerEx.cause)
-        assertEquals(handlerCancel, handlerEx.cause?.cause)
+        val handlerWire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(handlerEx.cause!!)
+        assertEquals(handlerCancel, handlerWire.cause)
         assertEquals(1, handlerBody.closeCount, "response must be closed when handler throws CancellationException")
 
         // 2. Underlying sendAsync completes with a foreign CancellationException
@@ -311,8 +303,8 @@ class SenderTest {
             "foreign CancellationException from inner future must not mark outer cancelled",
         )
         val innerEx = assertFailsWith<ExecutionException> { innerFuture.get() }
-        assertIs<IOException>(innerEx.cause)
-        assertEquals(innerCancel, innerEx.cause?.cause)
+        val innerWire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(innerEx.cause!!)
+        assertEquals(innerCancel, innerWire.cause)
 
         // 3. Cyclic CompletionException chain terminates without infinite loop (XCUT-9, ASYNC-13)
         val c1 = object : java.util.concurrent.CompletionException() {}
@@ -429,9 +421,10 @@ class SenderTest {
     fun `a cancellation an executor throws from the default sendAsync does not read as the caller's`() {
         val foreign = CancellationException("foreign")
         val future = Sender { req, _ -> okResponse(req) }.sendAsync(sampleReq, RequestOptions.EMPTY) { throw foreign }
-        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause
-        assertIs<IOException>(failure)
-        assertSame<Throwable?>(foreign, failure.cause)
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause!!
+        assertFalse(assertIs<org.dexpace.sdk.core.errors.TransportException>(failure).mayHaveReachedServer)
+        val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
+        assertSame<Throwable?>(foreign, wire.cause)
         assertFalse(future.isCancelled)
     }
 
@@ -696,7 +689,7 @@ class SenderTest {
             )
 
         val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        assertSame(sendFailure, failure.cause)
+        assertSame(sendFailure, org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure.cause!!))
     }
 
     @Test

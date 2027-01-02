@@ -48,19 +48,18 @@ during initial adoption" and saying to "Tighten incrementally".
   (`references/departures.md#no-synchronized-block`), so code passes `lazy` a mode, `PUBLICATION`
   where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
   initializes under a `ReentrantLock`. #512 will forbid the default.
-- **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
+- **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`, and
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/JdkRequestBodyAdapter.kt`
-  still builds its writer executor under a default-mode `by lazy` (#478).
-- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` lists
-  each default-mode `by lazy` in production and benchmark sources; only `JdkRequestBodyAdapter.kt`'s
-  remains until #478 lands.
+  moved its writer executor off default-mode `by lazy` (#478).
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` prints
+  nothing in production or benchmark sources.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
 
 - **Rule.** Rule kotlin-jvm 8.10 tests on JDK 21+. Here every published module but
-  `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on JDK 8 (`CLAUDE.md`); `sdk-core`
-  and the three async adapters also run `testOnJdk21`, while `sdk-io-okio3`,
+  `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on JDK 8 (`CLAUDE.md`); `sdk-core`,
+  `sdk-plugin-testing`, and the three async adapters also run `testOnJdk21`, while `sdk-io-okio3`,
   `sdk-transport-okhttp` and `sdk-serde-jackson` test only on JDK 8. Asking a Java 8 module to
   compile on 21 or call newer APIs is wrong; asking to test the rest on 21 stands (#523).
 - **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
@@ -79,7 +78,7 @@ during initial adoption" and saying to "Tighten incrementally".
   `jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)` (Kotlin 2.2+'s `-jvm-default=no-compatibility`,
   matching the guide's `all` mode) for every module's main sources, emitting JVM 8 interface default
   methods without `DefaultImpls` compatibility bridges. `sdk-core/build.gradle.kts` overrides it for
-  its tests (`ENABLE`) and test fixtures (`DISABLE`), which stand for a caller's code (TRANSPORT-34).
+  its tests (`ENABLE`) and `legacyFixtures` (`DISABLE`), which stand for a caller's code (TRANSPORT-34).
 - **Why.** No release or tag of `java-sdk` has been published, so no downstream bytecode compiled
   against `DefaultImpls` shims exists, and compatibility mode kept the synthetic shims #469 and
   #546 removed.
@@ -89,17 +88,17 @@ during initial adoption" and saying to "Tighten incrementally".
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
 
-- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp` and
-  `sdk-shrink-test` disable its task, and `:sdk-benchmarks:detekt` reports `NO-SOURCE` because
-  `sdk-benchmarks` holds only `src/jmh`, so lines added in those three modules are held in review
-  to `config/detekt.yml` (or, for the two disabled modules, checked in a throwaway worktree with
-  the disable block removed on a JDK below 25).
-- **Why.** `978b208`, `5085d74` and #106 disabled detekt on JDK 11 modules for a detekt 1.23.x
+- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
+  `sdk-consumer-test`, and `sdk-shrink-test` disable its task, and `:sdk-benchmarks:detekt` reports
+  `NO-SOURCE` because `sdk-benchmarks` holds only `src/jmh`, so lines added in those modules are
+  held in review to `config/detekt.yml` (or, for disabled modules, checked in a throwaway worktree
+  with the disable block removed on a JDK below 25).
+- **Why.** `978b208`, `5085d74`, and #106 disabled detekt on JDK 11 modules for a detekt 1.23.x
   crash on JDK 25+ toolchains (#8, #326); `sdk-benchmarks` has only `src/jmh`, which detekt's
   default task does not scan. At `941cb74`, removing the blocks crashes on JDK 27 and reports
   findings on JDK 21 (`d9b4a86` for `sdk-shrink-test`).
-- **Probe.** `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt :sdk-benchmarks:detekt --console=plain`
-  prints `SKIPPED` for the first two and `NO-SOURCE` for `sdk-benchmarks`.
+- **Probe.** `./gradlew :sdk-transport-jdkhttp:detekt :sdk-consumer-test:detekt :sdk-shrink-test:detekt :sdk-benchmarks:detekt --console=plain`
+  prints `SKIPPED` for the first three and `NO-SOURCE` for `sdk-benchmarks`.
 
 ## Hold a function to rule 1.5's 60 lines, though detekt allows 80
 `function-length-sixty-in-review`

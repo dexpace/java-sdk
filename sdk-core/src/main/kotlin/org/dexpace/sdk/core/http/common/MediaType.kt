@@ -7,59 +7,43 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.internal.immutableMap
 import java.nio.charset.Charset
 import java.util.Locale
+import java.util.Objects
 
-// Public API surface — not every accessor/factory on this class is referenced within this module; SDK consumers may use any.
+// Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
 
 /**
- * Represents a media type, as defined in the HTTP specification (RFC 7231 §3.1.1.1).
+ * Represents a media type, as defined in the HTTP specification (RFC 9110 §8.3.1).
  *
  * Instances are immutable and constructed exclusively through [of] and [parse]; both
  * factories normalise the type, subtype, and parameter keys to lower case so that
- * equality (via `data class`) is case-insensitive in practice. Parameter values are
+ * value equality is case-insensitive in practice. Parameter values are
  * case-preserved — boundaries, base64 tokens, and other values must not be folded.
  *
  * Wildcards: a wildcard type is only allowed when the subtype is also a wildcard
  * (i.e. the bare accept-anything form). Half-wildcard combinations follow normal
  * validation rules.
  *
- * The type, subtype, and parameter keys/values may not contain an ASCII control character — CR, LF,
- * the rest of the C0 range, and DEL, with HTAB the one permitted exception (RFC 7230 allows it in a
- * `quoted-string`) — nor a non-ASCII byte (`0x80`+); construction throws [IllegalArgumentException]
- * otherwise. Rejecting control characters keeps any of them from injecting an extra header line
- * wherever the media type is rendered into a header; rejecting non-ASCII keeps the rendered form
- * within the strict outbound header-value grammar (it shares [isProhibitedInValue] with header-value
- * validation), so a media type can always be set as a `Content-Type` header without a late rejection.
+ * [type], [subtype], and every parameter name must be valid RFC 9110 `token`s (`1*tchar`),
+ * parameter values must be non-empty and header-safe (printable ASCII or HTAB, matching
+ * [isProhibitedInValue]), and parameter names must be unique case-insensitively. [of] rejects any
+ * violation with [IllegalArgumentException] so that `parse(mt.toString()) == mt` holds for every
+ * constructible [MediaType]. [parse] keeps the first occurrence of a repeated parameter (WHATWG
+ * MIME Sniffing §4.4) and skips unreadable parameters instead of throwing on a server's malformed
+ * `Content-Type` header; only an unreadable type or subtype fails [parse].
  *
  * @property type The primary type (e.g., "application", "text").
  * @property subtype The subtype (e.g., "json", "plain").
- * @property parameters The map of parameters associated with the media type (e.g., charset).
+ * @property parameters The unmodifiable map of parameters associated with the media type (e.g., charset).
  */
 @Suppress("unused")
-@ConsistentCopyVisibility
-public data class MediaType private constructor(
-    val type: String,
-    val subtype: String,
-    val parameters: Map<String, String> = emptyMap(),
+public class MediaType private constructor(
+    public val type: String,
+    public val subtype: String,
+    public val parameters: Map<String, String>,
 ) {
-    init {
-        // A media type is routinely rendered into a header (its own Content-Type, or a multipart
-        // boundary / part Content-Type). Reject control characters and non-ASCII bytes in the type,
-        // subtype, and every parameter key/value so none of them can smuggle a CR/LF — and thus an
-        // extra header line — into that output, and so the rendered form always satisfies the strict
-        // outbound header-value grammar (see isHeaderUnsafe). Validating in the constructor covers
-        // every construction path (of, parse, and copy).
-        require(type.none(::isHeaderUnsafe) && subtype.none(::isHeaderUnsafe)) {
-            "Media type must not contain control characters or non-ASCII bytes: \"$type/$subtype\""
-        }
-        parameters.forEach { (key, value) ->
-            require(key.none(::isHeaderUnsafe) && value.none(::isHeaderUnsafe)) {
-                "Media type parameter must not contain control characters or non-ASCII bytes: \"$key\""
-            }
-        }
-    }
-
     /** The bare type/subtype essence, without any parameters (RFC 9110 / WHATWG MIME). */
     public val essence: String
         get() = "$type/$subtype"
@@ -75,7 +59,7 @@ public data class MediaType private constructor(
      * but a canonical lower-case form normalises the cache key and keeps comparison and logging
      * consistent.
      */
-    val charset: Charset?
+    public val charset: Charset?
         get() =
             parameters["charset"]?.let { charsetValue ->
                 try {
@@ -99,64 +83,36 @@ public data class MediaType private constructor(
         return typeMatches && subtypeMatches
     }
 
+    /** Value equality over normalized [type], [subtype], and [parameters]. */
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is MediaType &&
+                    type == other.type &&
+                    subtype == other.subtype &&
+                    parameters == other.parameters
+            )
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(type, subtype, parameters)
+
     /**
      * Returns the wire form: type/subtype followed by `;key=value` for each parameter.
      * Parameters are joined without spaces around the `;` separator.
      *
-     * A parameter value that is a valid RFC 7230 token is emitted bare; any value that is
-     * empty or contains a non-token character (whitespace, a `;`, a `=`, a `"`, etc.) is
-     * emitted as a `quoted-string` with `\` and `"` backslash-escaped (RFC 7230 §3.2.6).
-     * This guarantees `parse(toString(x)) == x` for every constructible [MediaType] — e.g.
-     * a multipart `boundary` value such as `a;b` round-trips without corruption.
+     * A parameter value that is a valid RFC 9110 token is emitted bare; any value that
+     * contains a non-token character (whitespace, a `;`, a `=`, a `"`, etc.) is emitted as
+     * a `quoted-string` with `\` and `"` backslash-escaped (RFC 9110 §5.6.4). This guarantees
+     * `parse(toString(x)) == x` for every constructible [MediaType] — e.g. a multipart
+     * `boundary` value such as `a;b` round-trips without corruption.
      */
     override fun toString(): String {
         val formattedParams =
             parameters.entries.joinToString(separator = ";") { (key, value) ->
-                "$key=${formatParameterValue(value)}"
+                "$key=${HttpSyntax.tokenOrQuoted(value)}"
             }
         return if (formattedParams.isEmpty()) essence else "$essence;$formattedParams"
     }
-
-    /**
-     * Renders a parameter [value] for the wire form. Bare when it is a non-empty RFC 7230
-     * token; otherwise a quoted-string with `\` and `"` escaped as quoted-pairs.
-     */
-    private fun formatParameterValue(value: String): String {
-        if (value.isNotEmpty() && value.all(::isTokenChar)) {
-            return value
-        }
-        return buildString(value.length + 2) {
-            append('"')
-            value.forEach { ch ->
-                if (ch == '\\' || ch == '"') {
-                    append('\\')
-                }
-                append(ch)
-            }
-            append('"')
-        }
-    }
-
-    /**
-     * True if [ch] is an RFC 7230 §3.2.6 `tchar` — a character permitted in a bare `token`:
-     * an ASCII letter, an ASCII digit, or one of the [TOKEN_SPECIALS] punctuation characters.
-     */
-    private fun isTokenChar(ch: Char): Boolean =
-        ch in 'a'..'z' ||
-            ch in 'A'..'Z' ||
-            ch in '0'..'9' ||
-            ch in TOKEN_SPECIALS
-
-    /**
-     * True if [ch] is disallowed inside a header value, delegating to the shared outbound
-     * header-value predicate ([isProhibitedInValue]) so a media type's rendered form and the
-     * `Content-Type` header value it becomes agree on the accepted byte set: every C0 control and
-     * DEL (except HTAB, which RFC 7230 permits in a `quoted-string`), plus every non-ASCII byte.
-     * Rejecting these keeps a parameter from carrying a CR/LF (and thus an extra header line)
-     * wherever this media type is rendered, and from carrying a byte the strict outbound grammar
-     * would reject once the type is set as a `Content-Type` header.
-     */
-    private fun isHeaderUnsafe(ch: Char): Boolean = isProhibitedInValue(ch.code)
 
     public companion object {
         // --- Common media-type shortcuts -----------------------------------------------
@@ -188,13 +144,12 @@ public data class MediaType private constructor(
 
         // -------------------------------------------------------------------------------
 
-        /** RFC 7230 §3.2.6 `tchar` punctuation (the non-alphanumeric members of the token set). */
-        private const val TOKEN_SPECIALS: String = "!#$%&'*+-.^_`|~"
-
         /**
-         * Constructs a [MediaType] from explicit parts. All inputs are lower-cased and
-         * validated: [type] and [subtype] must be non-blank, and a wildcard [type] is only
-         * permitted when [subtype] is also a wildcard.
+         * Constructs a [MediaType] from explicit parts. [type], [subtype], and every parameter key
+         * must be valid RFC 9110 tokens (`1*tchar`), a wildcard [type] is only permitted when
+         * [subtype] is also a wildcard, parameter names must be unique case-insensitively, and
+         * every parameter value must be non-empty and free of prohibited control characters or
+         * non-ASCII bytes.
          *
          * @throws IllegalArgumentException if validation fails.
          */
@@ -205,24 +160,51 @@ public data class MediaType private constructor(
             subtype: String,
             parameters: Map<String, String> = emptyMap(),
         ): MediaType {
-            require(type.isNotBlank()) { "Type must not be blank" }
-            require(subtype.isNotBlank()) { "Subtype must not be blank" }
+            require(HttpSyntax.isToken(type)) { "Type must be a valid RFC 9110 token: \"$type\"" }
+            require(HttpSyntax.isToken(subtype)) { "Subtype must be a valid RFC 9110 token: \"$subtype\"" }
             require(type != "*" || subtype == "*") {
                 "Invalid media type format: type=$type, subtype=$subtype"
             }
 
+            val normalized =
+                if (parameters.isEmpty()) {
+                    emptyMap()
+                } else {
+                    val copy = LinkedHashMap<String, String>(parameters.size)
+                    for ((rawKey, value) in parameters) {
+                        require(HttpSyntax.isToken(rawKey)) {
+                            "Media type parameter name must be a valid RFC 9110 token: \"$rawKey\""
+                        }
+                        require(value.isNotEmpty()) {
+                            "Media type parameter value must not be empty: \"$rawKey\""
+                        }
+                        require(value.none { isProhibitedInValue(it.code) }) {
+                            "Media type parameter must not contain control characters or non-ASCII bytes: \"$rawKey\""
+                        }
+                        val key = rawKey.lowercase(Locale.US)
+                        require(copy.putIfAbsent(key, value) == null) {
+                            "Duplicate media type parameter (case-insensitive): \"$rawKey\""
+                        }
+                    }
+                    immutableMap(copy)
+                }
+
             return MediaType(
                 type = type.lowercase(Locale.US),
                 subtype = subtype.lowercase(Locale.US),
-                parameters = parameters.mapKeys { it.key.lowercase(Locale.US) },
+                parameters = normalized,
             )
         }
 
         /**
          * Parses a media type string into a [MediaType].
          *
+         * Keeps the first value for any repeated parameter name (WHATWG MIME Sniffing §4.4) and
+         * skips unreadable parameters (missing `=`, empty name or value, non-token name, or
+         * header-unsafe value). Only an unreadable or missing type/subtype throws.
+         *
          * @param mediaType the wire-form value (e.g. `application/json;charset=utf-8`).
-         * @throws IllegalArgumentException if the media type cannot be parsed.
+         * @throws IllegalArgumentException if the media type's type or subtype cannot be parsed.
          */
         @JvmStatic
         public fun parse(mediaType: String): MediaType {
@@ -231,109 +213,45 @@ public data class MediaType private constructor(
             // Split into MIME type and optional parameters. The split must respect
             // quoted-strings: a parameter value such as `boundary="a;b"` carries a `;`
             // that is NOT a parameter separator, so a naive `split(";")` would corrupt it.
-            val segments = splitRespectingQuotes(mediaType, ';').map(String::trim)
-            val mimeString = segments.first()
-            val parameterSegments = segments.drop(1)
+            val segments = HttpSyntax.split(mediaType, ';')
+            val mimeString = segments.first().trim()
 
             // Parse type and subtype
             val slashIndex = mimeString.indexOf('/')
             require(slashIndex > 0 && slashIndex != mimeString.length - 1) {
                 "Invalid media type format: $mediaType"
             }
-            val type = mimeString.substring(0, slashIndex).trim().lowercase(Locale.US)
-            val subtype = mimeString.substring(slashIndex + 1).trim().lowercase(Locale.US)
-
-            require(type != "*" || subtype == "*") {
+            val type = mimeString.substring(0, slashIndex)
+            val subtype = mimeString.substring(slashIndex + 1)
+            require(HttpSyntax.isToken(type) && HttpSyntax.isToken(subtype) && (type != "*" || subtype == "*")) {
                 "Invalid media type format: $mediaType"
             }
 
-            val parametersMap =
-                parameterSegments
-                    .filter(String::isNotBlank)
-                    .associate { parameter ->
-                        // Split on the FIRST `=` only — values may legitimately contain
-                        // additional `=` characters (e.g. multipart boundaries such as
-                        // `boundary=abc=def`). A naive `split("=")` would reject those.
-                        val equalsIndex = parameter.indexOf('=')
-                        require(equalsIndex >= 0) {
-                            "Invalid parameter format: $parameter"
-                        }
-                        val key = parameter.substring(0, equalsIndex).trim()
-                        val rawValue = parameter.substring(equalsIndex + 1).trim()
-                        require(key.isNotEmpty() && rawValue.isNotEmpty()) {
-                            "Invalid parameter format: $parameter"
-                        }
-                        // RFC 7230 §3.2.6: strip surrounding double-quotes and unescape
-                        // quoted-pair sequences (`\"` → `"`, `\\` → `\`).
-                        // Keys are lower-cased for case-insensitive lookup; values are preserved
-                        // because boundaries, base64 tokens, etc. are case-sensitive.
-                        key.lowercase(Locale.US) to unescapeQuotedValue(rawValue)
-                    }
+            if (segments.size == 1) {
+                return of(type, subtype)
+            }
 
-            return MediaType(type, subtype, parametersMap)
+            val parametersMap = LinkedHashMap<String, String>(segments.size - 1)
+            for (i in 1 until segments.size) {
+                parseParameter(segments[i], parametersMap)
+            }
+
+            return of(type, subtype, parametersMap)
         }
 
-        /**
-         * Splits [input] on [delimiter], ignoring any delimiter that appears inside a
-         * double-quoted string. A backslash escapes the next character while inside quotes,
-         * so an escaped quote does not end the quoted-string. This is the inverse of the
-         * quoting [formatParameterValue] applies, so `parse(toString(x)) == x` holds for
-         * values that contain the delimiter (e.g. a multipart `boundary`).
-         */
-        private fun splitRespectingQuotes(
-            input: String,
-            delimiter: Char,
-        ): List<String> {
-            val result = ArrayList<String>()
-            val current = StringBuilder()
-            var inQuotes = false
-            var i = 0
-            while (i < input.length) {
-                val ch = input[i]
-                when {
-                    inQuotes && ch == '\\' && i + 1 < input.length -> {
-                        current.append(ch).append(input[i + 1])
-                        i += 2
-                        continue
-                    }
-                    ch == '"' -> {
-                        inQuotes = !inQuotes
-                        current.append(ch)
-                    }
-                    ch == delimiter && !inQuotes -> {
-                        result.add(current.toString())
-                        current.setLength(0)
-                    }
-                    else -> current.append(ch)
-                }
-                i++
-            }
-            result.add(current.toString())
-            return result
-        }
-
-        /**
-         * Strips the surrounding double-quotes from a parameter [rawValue] and unescapes its
-         * quoted-pair sequences (`\"` → `"`, `\\` → `\`), per RFC 7230 §3.2.6. A value that is
-         * not a `quoted-string` is returned unchanged. Inverse of [formatParameterValue].
-         */
-        private fun unescapeQuotedValue(rawValue: String): String {
-            if (!(rawValue.startsWith("\"") && rawValue.endsWith("\"") && rawValue.length >= 2)) {
-                return rawValue
-            }
-            val inner = rawValue.substring(1, rawValue.length - 1)
-            return buildString(inner.length) {
-                var i = 0
-                while (i < inner.length) {
-                    if (inner[i] == '\\' && i + 1 < inner.length) {
-                        append(inner[i + 1])
-                        i += 2
-                    } else {
-                        append(inner[i])
-                        i++
-                    }
-                }
-            }
+        private fun parseParameter(
+            rawSegment: String,
+            out: MutableMap<String, String>,
+        ) {
+            val parameter = rawSegment.trim()
+            val equalsIndex = parameter.indexOf('=')
+            if (equalsIndex <= 0) return
+            val key = parameter.substring(0, equalsIndex).trim()
+            val rawValue = parameter.substring(equalsIndex + 1).trim()
+            if (!HttpSyntax.isToken(key) || rawValue.isEmpty()) return
+            val value = HttpSyntax.unquote(rawValue)
+            if (value.isEmpty() || value.any { isProhibitedInValue(it.code) }) return
+            out.putIfAbsent(key.lowercase(Locale.US), value)
         }
     }
 }

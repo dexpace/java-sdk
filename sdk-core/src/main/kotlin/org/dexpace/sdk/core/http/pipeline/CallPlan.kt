@@ -12,9 +12,9 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
@@ -40,7 +40,7 @@ internal class CallPlan(
     val describeText: String,
     val snapshot: BuilderSnapshot,
     val eventSinks: Array<EventSink> = emptyEventSinks,
-    val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
+    val allowedHeaderNames: Set<String> = HeaderRedactor.defaultAllowedHeaderLowerNames,
     val allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val secretHeaderNames: Set<String> = EventRedactor.defaultSecretHeaderNames,
     val secretQueryParamNames: Set<String> = emptySet(),
@@ -57,6 +57,7 @@ internal class CallPlan(
      * Returns the lazily built side-pipeline [CallPlan], published via lock-free `compareAndSet`
      * without monitors so virtual-thread carriers are never pinned (SD-52).
      */
+    @JvmSynthetic
     internal fun sidePlan(): CallPlan {
         val existing = sidePlanRef.get()
         if (existing != null) {
@@ -74,8 +75,10 @@ internal class CallPlan(
      * Deliberate internal test seam verifying lazy side-pipeline compilation (SD-52) without
      * triggering [sidePlan] itself.
      */
+    @JvmSynthetic
     internal fun hasCompiledSidePlan(): Boolean = sidePlanRef.get() != null
 
+    @JvmSynthetic
     internal fun withAncestorOverrides(
         origins: Array<Origin> = trustedOrigins,
         headers: Array<HttpHeaderName> = secretHeaders,
@@ -124,16 +127,8 @@ internal class BuilderSnapshot(
     val executor: Executor?,
     val scheduler: ScheduledExecutorService?,
     val clock: Clock,
-    val redirectSlot: SlotStage?,
-    val retrySlot: SlotStage?,
-    val authSlot: SlotStage?,
-    val tracingSlot: SlotStage?,
-    val loggingSlot: SlotStage?,
-    val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: List<ContextPropagator>,
     val eventSinks: List<EventSink> = emptyList(),
-    val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
-    val allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val trustedOrigins: List<Origin> = emptyList(),
     val secretHeaders: List<HttpHeaderName> = emptyList(),
     val secretQueryParameters: List<String> = emptyList(),

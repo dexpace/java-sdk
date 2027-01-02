@@ -8,12 +8,12 @@
 package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.IOException
 import java.io.InputStream
@@ -77,6 +77,42 @@ class AsyncResponseBridgeTest {
         )) {
             assertIs<NetworkException>(failure)
             assertEquals(lost.message, failure.message)
+        }
+    }
+
+    @Test
+    fun `BodyWriteFailure unwraps non-IOException unchanged and keeps non-retryable flags`() {
+        val illegalState = IllegalStateException("serializer bug")
+        val assertionError = AssertionError("body bug")
+        val userInternalError = InternalError("user internal error")
+        val uncheckedIo = UncheckedIOException("body unchecked io", IOException("inner"))
+        val completionIo = java.util.concurrent.CompletionException("body completion io", IOException("inner"))
+
+        val nonIoFailures =
+            listOf<Throwable>(illegalState, assertionError, userInternalError, uncheckedIo, completionIo)
+        for (original in nonIoFailures) {
+            val wrapped = IOException("jdk wrap", BodyWriteFailure(original, "write failed"))
+            val inFlight = CompletableFuture.failedFuture<HttpResponse<InputStream>>(wrapped)
+            val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }
+
+            assertSame(original, classifyExecutionFailure(ExecutionException(wrapped), Call.NONE))
+            assertSame(original, async.handle { _, e -> e }.get())
+        }
+
+        val lengthMismatch =
+            NetworkException("fewer than its declared length", isRetryable = false, mayHaveReachedServer = true)
+        val mismatchWrapped = IOException("jdk wrap", BodyWriteFailure(lengthMismatch, "write failed"))
+        val inFlight = CompletableFuture.failedFuture<HttpResponse<InputStream>>(mismatchWrapped)
+        val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }
+
+        for (result in listOf(
+            classifyExecutionFailure(ExecutionException(mismatchWrapped), Call.NONE),
+            async.handle { _, e -> e }.get(),
+        )) {
+            val net = assertIs<NetworkException>(result)
+            assertSame(lengthMismatch, net)
+            assertFalse(net.isRetryable)
+            assertTrue(net.mayHaveReachedServer)
         }
     }
 

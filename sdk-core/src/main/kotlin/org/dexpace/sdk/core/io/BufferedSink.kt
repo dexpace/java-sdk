@@ -20,17 +20,9 @@ import java.nio.charset.Charset
  * ## Thread-safety
  *
  * Instances are not safe for concurrent use; serialize external access if a sink is shared
- * across threads. Adapters skip synchronized lazy-init on [buffer] for the same reason.
+ * across threads.
  */
 public interface BufferedSink : Sink {
-    /**
-     * The adapter's internal buffer. When this sink IS a [Buffer], the property returns `this`.
-     * Otherwise it returns the in-memory staging buffer the adapter uses between typed write
-     * calls and the underlying transport. Mutating the returned buffer directly is undefined
-     * behavior.
-     */
-    public val buffer: Buffer
-
     /** Writes every byte of [source] into this sink. */
     @Throws(IOException::class)
     public fun write(source: ByteArray): BufferedSink
@@ -77,11 +69,4 @@ public interface BufferedSink : Sink {
     /** Returns an [OutputStream] that writes to this sink. Closing the stream closes this. */
     @Throws(IOException::class)
     public fun outputStream(): OutputStream
-
-    /**
-     * Pushes buffered bytes one level toward their final destination without forcing a
-     * system-level flush. Use [flush] when system-level flush semantics are required.
-     */
-    @Throws(IOException::class)
-    public fun emit(): BufferedSink
 }

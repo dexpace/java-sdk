@@ -7,8 +7,13 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.io.IO_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.readStrict
+import org.dexpace.sdk.core.serde.Serde
+import org.dexpace.sdk.core.serde.TypeRef
 import java.io.IOException
 
 /**
@@ -22,10 +27,11 @@ import java.io.IOException
  *
  * A handler that reads the body **owns consuming and closing it**. [handle] is expected to leave
  * the response closed when it returns (whether it read the body or not), so callers do not need a
- * surrounding `use {}` block once they have delegated to a handler. The built-in [string] and
- * [discarding] handlers honor this. Because the body is single-use, a handler must read it at most
- * once; pair a handler with [ParsedResponse] when the typed value must be exposed lazily and
- * memoized so the body is consumed exactly once.
+ * surrounding `use {}` block once they have delegated to a handler. The built-in [decoding],
+ * [string], and [discarding] handlers honor this and reject any response outside 2xx with
+ * [HttpException.from]. Because the body is single-use, a handler must read it at most once; pair
+ * a handler with [ParsedResponse] when the typed value must be exposed lazily and memoized so the
+ * body is consumed exactly once.
  *
  * ## Raw access first
  *
@@ -59,9 +65,25 @@ public fun interface ResponseHandler<out T> {
 
     public companion object {
         /**
-         * A handler that reads the entire response body as a [String] and closes the response.
+         * A handler that decodes a 2xx response body into [type] using [serde] and closes the
+         * response on every path. Delegates to [Response.decode]: any status outside 2xx throws
+         * [HttpException], an empty body throws
+         * [org.dexpace.sdk.core.serde.DeserializationException], and a wire read failure surfaces
+         * as [org.dexpace.sdk.core.errors.SdkException].
+         *
+         * @return A stateless decoding handler.
+         */
+        @JvmStatic
+        public fun <T : Any> decoding(
+            serde: Serde,
+            type: TypeRef<T>,
+        ): ResponseHandler<T> = ResponseHandler { response -> response.decode(serde, type) }
+
+        /**
+         * A handler that reads a 2xx response body as a [String] and closes the response.
+         * Any status outside 2xx throws [HttpException.from] (closing the response first).
          * The body is decoded using the charset declared in its Content-Type media type, falling
-         * back to UTF-8 when none is declared or it is unrecognized. A bodyless response (e.g.
+         * back to UTF-8 when none is declared or it is unrecognized. A bodyless 2xx response (e.g.
          * `204 No Content`) yields an empty string.
          *
          * **Unbounded.** This reads the whole body into a single in-memory [String] with no size
@@ -70,39 +92,62 @@ public fun interface ResponseHandler<out T> {
          * only for trusted endpoints with bounded payloads, not for untrusted or large bodies.
          *
          * @return A stateless [String] handler.
+         * @throws HttpException if the response status is outside 2xx.
          */
         @JvmStatic
-        public fun string(): ResponseHandler<String> = ResponseHandler { r -> r.use { it.body?.string().orEmpty() } }
+        public fun string(): ResponseHandler<String> =
+            ResponseHandler { response ->
+                if (!response.status.isSuccessful) {
+                    throw HttpException.from(response)
+                }
+                val text =
+                    try {
+                        val body = response.body
+                        if (body === ResponseBody.EMPTY) {
+                            ""
+                        } else {
+                            body.source().readString(body.mediaType()?.charset ?: Charsets.UTF_8)
+                        }
+                    } catch (t: Throwable) {
+                        throw closeSuppressing(response, t)
+                    }
+                response.closeBody()
+                text
+            }
 
         /**
-         * A handler that fully drains and closes the body, discarding its bytes, and returns
-         * [Unit]. Use for endpoints whose payload is irrelevant (e.g. a `DELETE` returning a
-         * status only) but whose connection must still be released.
+         * A handler that verifies a 2xx status, fully drains and closes the body, discarding its
+         * bytes, and returns [Unit]. Any status outside 2xx throws [HttpException.from] (closing
+         * the response first). Use for endpoints whose payload is irrelevant (e.g. a `DELETE`
+         * returning a status only) but whose connection must still be released.
          *
          * @return A stateless discarding handler.
+         * @throws HttpException if the response status is outside 2xx.
          */
         @JvmStatic
         public fun discarding(): ResponseHandler<Unit> =
             ResponseHandler { response ->
-                response.use {
-                    val body = it.body ?: return@use
-                    val source = body.source()
-                    // Pump into a throwaway scratch buffer (cleared each round) so the connection
-                    // is released without materializing the whole body in memory. The buffer is
-                    // closed deterministically so its segments are recycled even if the drain
-                    // throws mid-stream, rather than leaning on the GC.
-                    Io.provider.buffer().use { scratch ->
-                        while (source.readStrict(scratch, DRAIN_CHUNK_BYTES) != -1L) {
-                            scratch.clear()
+                if (!response.status.isSuccessful) {
+                    throw HttpException.from(response)
+                }
+                try {
+                    val body = response.body
+                    if (body !== ResponseBody.EMPTY) {
+                        val source = body.source()
+                        // Pump into a throwaway scratch buffer (cleared each round) so the connection
+                        // is released without materializing the whole body in memory. The buffer is
+                        // closed deterministically so its segments are recycled even if the drain
+                        // throws mid-stream, rather than leaning on the GC.
+                        Io.provider.buffer().use { scratch ->
+                            while (source.readStrict(scratch, IO_CHUNK_BYTES) != -1L) {
+                                scratch.clear()
+                            }
                         }
                     }
+                } catch (t: Throwable) {
+                    throw closeSuppressing(response, t)
                 }
+                response.closeBody()
             }
-
-        /**
-         * Per-read pump size for the discarding drain — a reasonable chunk size. `read` treats it
-         * as an upper bound, so the exact value is not load-bearing for correctness.
-         */
-        private const val DRAIN_CHUNK_BYTES: Long = 8 * 1024
     }
 }

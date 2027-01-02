@@ -10,7 +10,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
-    `java-test-fixtures`
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -21,6 +21,19 @@ plugins {
 
 // repositories and shared compileOnly/implementation deps come from the root build.gradle.kts.
 
+// Separate test-only source set standing in for a library built in Kotlin's pre-2.2 default mode,
+// which leaves an interface's own defaults abstract in bytecode (`LegacyAsyncTransport`).
+val legacyFixtures by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+}
+
+// Isolated configuration resolving slf4j-api 1.7.36 for the slf4j17Test compatibility guard.
+val slf4j17Runtime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
         optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
@@ -28,23 +41,15 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 dependencies {
+    api(libs.slf4j.api)
+
+    slf4j17Runtime(libs.slf4j.api.legacy)
+
     testImplementation(kotlin("test"))
-    testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(legacyFixtures.output)
+    testImplementation(project(":sdk-plugin-testing"))
 
-    // SLF4J is `compileOnly` for the main source set; test fixtures (RecordingSlf4jLogger) and tests
-    // that reference SLF4J types (ClientLoggerTest) need it on their compile classpaths, and the
-    // test runtime needs an implementation so LoggerFactory can resolve a binding. Keeping SLF4J
-    // `compileOnly` on testFixtures keeps SLF4J API off the transitive test runtime classpath of
-    // downstream modules that consume `testFixtures(project(":sdk-core"))` (while
-    // `:sdk-core:noSlf4jTest` independently filters `slf4j-*` from its runtime classpath).
-    testFixturesCompileOnly(libs.slf4j.api)
-    testCompileOnly(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
-
-    // Tests that need a real `IoProvider` (e.g. `StubResponse.Builder.body(String)`)
-    // install `OkioIoProvider` from `:sdk-io-okio3`. The Okio adapter depends on
-    // `:sdk-core`'s main classes only, so there is no cycle.
-    testImplementation(project(":sdk-io-okio3"))
 
     // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
     // `HttpUrl`, plus wire-level security tests against MockWebServer through `OkHttpTransport`
@@ -67,19 +72,18 @@ tasks.named<KotlinCompile>("compileTestKotlin") {
     }
 }
 
-// The fixtures stand for a library built in Kotlin's default mode before 2.2, which leaves an interface's own
-// defaults abstract in bytecode (`LegacyAsyncTransport`).
-tasks.named<KotlinCompile>("compileTestFixturesKotlin") {
+tasks.named<KotlinCompile>("compileLegacyFixturesKotlin") {
     compilerOptions {
         jvmDefault.set(JvmDefaultMode.DISABLE)
     }
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("slf4j17", "lincheck")
+    }
     filter {
         excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
-        excludeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
     }
 }
 
@@ -89,7 +93,9 @@ tasks.named<Test>("testOnJdk21") {
         "-Djdk.virtualThreadScheduler.parallelism=1",
         "-Djdk.virtualThreadScheduler.maxPoolSize=1",
     )
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("slf4j17", "lincheck")
+    }
     filter {
         includeTestsMatching("org.dexpace.sdk.core.auth.BearerSharedFetchTest")
         includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
@@ -98,6 +104,7 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkDeadlineTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.MinimalStageTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OriginAuthorityTest")
@@ -107,6 +114,8 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OutboundSecretFilterTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SegmentFailureTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.DecompressionTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.RateLimitTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlRedactorTest")
@@ -127,21 +136,24 @@ val interleavingTest =
         useJUnitPlatform()
         filter {
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.plugins.PermitClockTest")
         }
     }
 
-val noSlf4jTest =
-    tasks.register<Test>("noSlf4jTest") {
-        description = "Runs context-propagation tests with SLF4J excluded from the runtime classpath (SD-48, ASYNC-11)."
+val slf4j17Test =
+    tasks.register<Test>("slf4j17Test") {
+        description = "Verifies ClientLogger rejects SLF4J 1.7 with an actionable IllegalStateException."
         group = "verification"
-        useJUnitPlatform()
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath =
             sourceSets.test.get().runtimeClasspath.filter { file ->
                 !file.name.startsWith("slf4j-")
-            }
+            } + slf4j17Runtime
+        useJUnitPlatform {
+            includeTags("slf4j17")
+        }
         filter {
-            includeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.ClientLoggerTest")
         }
     }
 
@@ -155,5 +167,5 @@ kover {
 }
 
 tasks.named("check") {
-    dependsOn(interleavingTest, noSlf4jTest)
+    dependsOn(interleavingTest, slf4j17Test)
 }

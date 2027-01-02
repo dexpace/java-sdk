@@ -57,31 +57,38 @@ outermost to innermost:
 CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
   → Redirect slot (Redirect)
     → Retry slot (Retry)
-      → ATTEMPT position (interceptors wrapping onRequest / onResponse / onFailure hooks)
-        → Auth slot (Auth)
-          → OutboundSecretFilterStage (always present)
-            → Tracing slot (Tracing)
-              → Logging slot (Logging)
-                → TransportStage (HttpTransport)
+      → RateLimit slot (RateLimit)
+        → ATTEMPT position (interceptors wrapping onRequest / onResponse / onFailure hooks)
+          → Auth slot (Auth)
+            → OutboundSecretFilterStage (always present)
+              → Tracing slot (Tracing)
+                → Logging slot (Logging)
+                  → Decompression slot (Decompression)
+                    → TransportStage (HttpTransport)
 ```
 
-- `Position.CALL` runs once per call, outside Redirect and Retry loops. Plugins like
+- `Position.CALL` runs once per call, outside Redirect, Retry, and RateLimit loops. Plugins like
   `Idempotency`, `UserAgent`, and `HttpErrorMapping` attach here so an idempotency key is
   stamped once across retries and HTTP error mapping inspects only the final response.
 - The Redirect slot follows `3xx` responses across hops.
 - The Retry slot retries eligible failed attempts within the active redirect hop.
-- `Position.ATTEMPT` runs once per transport attempt, inside Redirect and Retry and outside Auth,
-  Tracing, and Logging. `DateHeader` attaches here so every attempt gets a fresh RFC 1123 `Date`
-  header.
+- The RateLimit slot paces initial attempts, retries, and redirect hops against a shared permit
+  clock (pausing `attemptTimeout` while waiting and returning unused permits on cancellation).
+- `Position.ATTEMPT` runs once per transport attempt, inside Redirect, Retry, and RateLimit and
+  outside Auth, Tracing, Logging, and Decompression. `DateHeader` attaches here so every attempt
+  gets a fresh RFC 1123 `Date` header.
 - The Auth slot attaches credentials, handles `401` challenges, and replays the attempt
   when an authenticator's `onChallenge` produces credentials.
 - `OutboundSecretFilterStage` runs inline on every attempt (including auth challenge replays)
-  after Auth and before Tracing, Logging, and the transport.
+  after Auth and before Tracing, Logging, Decompression, and the transport.
 - The Tracing slot manages call and attempt spans when `Tracing` is installed, wrapping the
   Logging slot so structured request/response/failure log events correlate with the active attempt
   span's MDC (`trace.id`, `span.id`).
 - The Logging slot emits structured `http.request` / `http.response` log events and wraps
   observed response bodies when body logging is enabled.
+- The Decompression slot requests `gzip`/`deflate` when the caller did not set `Accept-Encoding`
+  (and skips `HEAD`, `Range`, and SSE requests), decodes compressed responses lazily, and strips
+  `Content-Encoding` / `Content-Length` before `Logging` sees the plaintext body.
 - `TransportStage` sends a single wire exchange. An asynchronous call awaits
   `HttpTransport.executeAsync(request, call)` when the transport is non-blocking; a blocking call,
   what an interceptor proceeds to, and every call of a blocking transport run
@@ -228,9 +235,9 @@ public interface HttpPlugin {
 
 `org.dexpace.sdk.core.http.pipeline.Position` has two values:
 
-- `Position.CALL` — runs once per call, outside Redirect and Retry.
-- `Position.ATTEMPT` — runs once per transport attempt, inside Redirect and Retry and outside
-  Auth, Tracing, and Logging.
+- `Position.CALL` — runs once per call, outside Redirect, Retry, and RateLimit.
+- `Position.ATTEMPT` — runs once per transport attempt, inside Redirect, Retry, and RateLimit and
+  outside Auth, Tracing, Logging, and Decompression.
 
 ### `Order` and Kahn Topological Sorting
 
@@ -267,8 +274,9 @@ Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
   position's `ResponseHook`s. Multiple `FailureHook`s fold in resolved order; throwing an
   `IOException` replaces the error (attaching the previous error as suppressed) and continues the
   fold. Unchecked exceptions bypass `onFailure` and propagate immediately. On a call its deadline
-  ended, the hooks receive the `DeadlineExceededException` and their result stands; on a cancelled
-  call the result is discarded and the call ends cancelled.
+  ended, the hooks receive the SPI `org.dexpace.sdk.core.client.DeadlineExceededException`
+  (surfaced to callers as `CallTimeoutException`) and their result stands; on a cancelled call the
+  result is discarded and the call ends cancelled (`CallCancelledException`).
 - **`Interceptor`**: `intercept(request: Request, chain: Chain): Response` — wraps a position's
   hooks and all downstream stages. Unlike hooks, an interceptor may block, short-circuit by
   returning a `Response` without calling `chain.proceed`, or call `chain.proceed` **multiple
@@ -305,13 +313,15 @@ Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
 
 ## Runtime-Owned Slots
 
-Five internal slots occupy fixed positions in the compiled `CallPlan`:
+Seven internal slots occupy fixed positions in the compiled `CallPlan`:
 
 1. Redirect — configured by `Redirect`
 2. Retry — configured by `Retry`
-3. Auth — configured by `Auth`
-4. Tracing — configured by `Tracing`
-5. Logging — configured by `Logging`
+3. RateLimit — configured by `RateLimit`
+4. Auth — configured by `Auth`
+5. Tracing — configured by `Tracing`
+6. Logging — configured by `Logging`
+7. Decompression — configured by `Decompression`
 
 Because `HttpPipeline.Builder.install(plugin)` replaces an existing plugin with the same `id`,
 and slot configuration methods are `@JvmSynthetic internal` to `sdk-core`, each slot holds at most
@@ -328,11 +338,13 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 |---|---|---|---|
 | `Redirect` | `"dexpace.redirect"` | **Yes** | Redirect slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `followSeeOther = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
 | `Retry` | `"dexpace.retry"` | **Yes** | Retry slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
+| `RateLimit` | `"dexpace.rate-limit"` | No | RateLimit slot. Token-bucket permit pacer (`permits(count, per)`, `burst`, `maxWait`). Pauses `attemptTimeout` while waiting, returns permits on cancellation, emits `CoreEvents.RATE_LIMIT_WAIT`, and refuses excess waits with `RateLimitedException`. |
 | `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. A handler that must see or sign what `Auth` writes is an `Authenticator` registered last: hooks run before `Auth`, while the authenticators registered after the one that answers a `401` run again on its replay. |
 | `Tracing` | `"dexpace.tracing"` | No | Tracing slot. Starts one call span per call and one child attempt span per transport attempt, wrapping `Logging` for MDC correlation (`trace.id`, `span.id`). |
 | `Logging` | `"dexpace.logging"` | No | Logging slot. Emits structured `http.request`/`http.response` logs with redaction and observes response bodies via `ObservedResponseBody`. |
+| `Decompression` | `"dexpace.decompression"` | No | Decompression slot. Injects `Accept-Encoding: gzip, deflate` when unset (skipping `HEAD`, `Range`, and SSE requests), inflates `gzip`/`deflate` response bodies lazily, and strips `Content-Encoding` and `Content-Length`. |
 | `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
-| `HttpErrorMapping` | `"dexpace.http-error-mapping"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
+| `HttpErrorMapping` | `"dexpace.http-error-mapping"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB into `ErrorResponse`, closes original body, throws typed `HttpException`). |
 | `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (preserving existing headers by default). |
 | `UserAgent` | `"dexpace.user-agent"` | No | `Position.CALL` `onRequest`. Appends (or replaces) `User-Agent` tokens (default `dexpace-sdk/<sdkver> jvm/<javaver>`). |
 | `DateHeader` | `"dexpace.date-header"` | No | `Position.ATTEMPT` `onRequest`. Stamps RFC 1123 `Date` from `call.clock.now()` on every attempt so retries stay fresh for signed requests. |
@@ -419,7 +431,7 @@ folding and default ports (`80` for `http`, `443` for `https`):
 
 ## Observability and `CoreEvents`
 
-`org.dexpace.sdk.core.http.pipeline.events.CoreEvents` defines the 11 well-known
+`org.dexpace.sdk.core.http.pipeline.events.CoreEvents` defines the 12 well-known
 `EventDefinition<T>` constants emitted by the runtime and built-in plugins:
 
 | Event constant | Name | Payload | Raised by |
@@ -429,6 +441,7 @@ folding and default ports (`80` for `http`, `443` for `https`):
 | `ATTEMPT_STARTED` | `dexpace.attempt.started` | `AttemptStarted` | Runtime, immediately before each transport attempt |
 | `ATTEMPT_FINISHED` | `dexpace.attempt.finished` | `AttemptFinished` | Runtime, after each attempt gets headers or fails |
 | `RETRY_SCHEDULED` | `dexpace.retry.scheduled` | `RetryScheduled` | `Retry`, before waiting for next attempt |
+| `RATE_LIMIT_WAIT` | `dexpace.rate-limit.wait` | `RateLimitWait` | `RateLimit`, on a permit wait (> 0) or refusal |
 | `REDIRECT_FOLLOWED` | `dexpace.redirect.followed` | `RedirectFollowed` | `Redirect`, when following a redirect hop |
 | `AUTH_CHALLENGED` | `dexpace.auth.challenged` | `AuthChallenged` | `Auth`, on handling an auth challenge |
 | `CREDENTIAL_REFRESHED` | `dexpace.credential.refreshed` | `CredentialRefreshed` | Bearer authenticator on token refresh |
@@ -451,9 +464,9 @@ folding and default ports (`80` for `http`, `443` for `https`):
 ## Async Dispatch and Cancellation
 
 `HttpPipeline.sendAsync(request, options, executor)` captures thread-bound context once on the
-calling thread (built-in `MdcPropagator` when SLF4J is present, plus any registered
-`ContextPropagator`s), creates a `Call`, starts its call span there (if `Tracing` is installed) so
-the caller's current span is its parent, and drives the compiled `CallPlan` through `AsyncDriver`.
+calling thread (built-in `MdcPropagator` plus any registered `ContextPropagator`s), creates a
+`Call`, starts its call span there (if `Tracing` is installed) so the caller's current span is its
+parent, and drives the compiled `CallPlan` through `AsyncDriver`.
 
 - **Every external completion of the returned future aborts the call**: `cancel(false)`,
   `cancel(true)`, `complete(...)`, `completeExceptionally(...)`, `obtrudeValue(...)`, and
@@ -477,9 +490,10 @@ Netty `Future` cancellation directly to the returned `CompletableFuture`.
 
 ## Fast Paths
 
-When a compiled pipeline has **no** handlers, **no** runtime slots (`Redirect`, `Retry`, `Auth`,
-`Tracing`, `Logging`), **no** call span lifecycle, a **blocking** transport, and **no** trusted
-origins, and the call has no parent and no explicit `trustAnchor` with a valid origin URL:
+When a compiled pipeline has **no** handlers, **no** runtime slots (`Redirect`, `Retry`,
+`RateLimit`, `Auth`, `Tracing`, `Logging`, `Decompression`), **no** call span lifecycle, a
+**blocking** transport, and **no** trusted origins, and the call has no parent and no explicit
+`trustAnchor` with a valid origin URL:
 
 - **Fast path 1**: If there are also no `EventSink`s, no `timeout`, and no `attemptTimeout`,
   `send(...)` invokes `transport.execute(request, Call.NONE)` directly.
@@ -505,9 +519,10 @@ The plugin pipeline replaces it with three cleaner mechanisms:
    downstream work, and calling `proceed(...)` more than once cleanly closes the previous
    response and re-runs the position's hooks and downstream stages. There is no cursor to copy.
 2. **Runtime-owned slots for "exactly one" invariants**: The guarantee that there is at most one
-   redirect handler, retry loop, auth handler, tracing stage, and logging handler survives as the
-   five internal runtime-owned slots (Redirect, Retry, Auth, Tracing, Logging), enforced by plugin
-   ID replacement and internal slot setters rather than a public stage enum.
+   redirect handler, retry loop, rate limiter, auth handler, tracing stage, logging handler, and
+   decompression stage survives as the seven internal runtime-owned slots (Redirect, Retry,
+   RateLimit, Auth, Tracing, Logging, Decompression), enforced by plugin ID replacement and
+   internal slot setters rather than a public stage enum.
 3. **Inspection via `describe()`**: Post-build inspectability moves from reading a raw step list
    to `pipeline.describe()`, which prints the compiled stages, resolved handler order with
    reasons, interceptors, slots, unmatched constraints, trusted origins, secret names, and
@@ -516,11 +531,11 @@ The plugin pipeline replaces it with three cleaner mechanisms:
 ### Why one engine serves both sync and async
 
 Maintaining separate blocking and asynchronous pipeline implementations duplicates redirect,
-retry, auth, secret-hygiene, tracing, and logging logic and invites subtle divergence. With one
-compiled `CallPlan` executed by `SyncDriver` (for `send`) and `AsyncDriver` (for `sendAsync`),
-every built-in plugin and slot is written once as a suspend function inside `sdk-core` (with no
-`kotlinx-coroutines` dependency — only Kotlin's stdlib continuation machinery), and both sync
-and async callers observe identical semantics.
+retry, rate-limiting, auth, secret-hygiene, tracing, logging, and decompression logic and invites
+subtle divergence. With one compiled `CallPlan` executed by `SyncDriver` (for `send`) and
+`AsyncDriver` (for `sendAsync`), every built-in plugin and slot is written once as a suspend
+function inside `sdk-core` (with no `kotlinx-coroutines` dependency — only Kotlin's stdlib
+continuation machinery), and both sync and async callers observe identical semantics.
 
 ---
 
@@ -546,6 +561,7 @@ val pipeline = HttpPipeline.builder(transport)
             .level(HttpLogLevel.HEADERS)
             .build(),
     )
+    .install(Decompression.INSTANCE)
     .install(monitor)
     .install(HttpErrorMapping.INSTANCE)
     .defaults(
@@ -558,7 +574,7 @@ val pipeline = HttpPipeline.builder(transport)
 println(pipeline.describe())
 
 pipeline.send(request).use { response ->
-    val body = response.body?.source()?.readUtf8()
+    val body = response.body.string()
     // ...
 }
 
@@ -609,7 +625,7 @@ val pipeline = HttpPipeline.builder(transport)
 ```kotlin
 val textFuture: CompletableFuture<String> = pipeline.sendAsync(
     request,
-    ResponseHandler { response -> response.body?.source()?.readUtf8().orEmpty() },
+    ResponseHandler { response -> response.body.string() },
 )
 // External completion (cancel(false), cancel(true), complete, completeExceptionally)
 // aborts the in-flight call and closes any late response.
@@ -638,7 +654,7 @@ Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
 | `OutboundSecretFilter.kt` | internal | Strips registered secrets on untrusted origins; rejects untrusted side calls at hop 0 |
 | `SidePipeline.kt` | internal | Lazily built side pipeline backing `Call.sendSubrequest` and `Call.detachedSideSender` |
 | `EventLoopCheck.kt` | internal | Rejects Netty event-loop executors and Reactor `NonBlocking` threads |
-| `events/CoreEvents.kt` | public | The 11 well-known `EventDefinition` constants |
+| `events/CoreEvents.kt` | public | The 12 well-known `EventDefinition` constants |
 | `events/CoreEventPayloads.kt` | public | Immutable payload classes for `CoreEvents` |
 | `events/EventDefinition.kt` | public | `EventDefinition<T>` and `EventSink` |
 | `events/EventRedactor.kt` | internal | Redacts headers and URLs in emitted events |
@@ -646,9 +662,11 @@ Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
 | `plugins/Retry.kt` / `RetryStage.kt` | public / internal | Built-in `Retry` plugin, eligibility rules, and slot stage |
 | `plugins/RetryBackoff.kt` / `RetryAfter.kt` | internal | Exponential backoff with jitter and server pacing header parser |
 | `plugins/ResponseHeaderRetryPredicate.kt` | public | Retry predicate honoring `X-Should-Retry` |
+| `plugins/RateLimit.kt` / `PermitClock.kt` / `RateLimitedException.kt` | public / internal / public | Built-in `RateLimit` plugin, permit clock, and refusal exception |
 | `plugins/Auth.kt` | public | Built-in `Auth` plugin and Auth slot |
 | `plugins/Tracing.kt` / `TracingStage.kt` | public / internal | Built-in `Tracing` plugin, Tracing slot, and call span lifecycle |
 | `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin and Logging slot |
+| `plugins/Decompression.kt` | public | Built-in `Decompression` plugin and slot stage (`gzip` / `deflate`) |
 | `plugins/AttemptTraceContext.kt` | internal | Shared attempt trace context and `error.type` formatting between `TracingStage` and `LoggingStage` |
 | `plugins/ObservedResponseBody.kt` | internal | Records response body bytes as read without read-ahead |
 | `plugins/RequestBodyPreview.kt` / `BodyPreviewFormat.kt` | internal | Request preview capture and preview formatting |

@@ -22,7 +22,6 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -51,11 +50,6 @@ import java.util.concurrent.Executors
  * each sample fails **exactly** its intended contract method and zero others.
  */
 class HttpPluginContractSelfTest {
-    @BeforeEach
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun knownBadStatefulPluginFailsOnlyConcurrentCallsCase() {
         assertFailsExactly(
@@ -195,7 +189,7 @@ class HttpPluginContractSelfTest {
     private fun oneShotPost(): Request =
         ContractDefaults.defaultRequest().newBuilder()
             .method(Method.POST)
-            .body(RequestBody.create(Io.provider.source("one-shot".toByteArray())))
+            .body(RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray())))
             .build()
 
     /** Runs the secret case for a plugin of one `ATTEMPT` [interceptor], and throws when the case fails. */
@@ -404,6 +398,33 @@ class HttpPluginContractSelfTest {
         assertFalse(PinnedThreadCapture.isTraceHeader("normal log line"))
     }
 
+    @Test
+    fun mainResourcesContainNoMetaInfServices() {
+        val mainResourcesDir =
+            System.getProperty("sdk.plugin.testing.mainResourcesDir")
+                ?.let { java.io.File(it) }
+                ?: java.io.File("build/resources/main")
+        val sourceResourcesDir = java.io.File("src/main/resources")
+        val found =
+            listOf(mainResourcesDir, sourceResourcesDir)
+                .map { java.io.File(it, "META-INF/services") }
+                .filter { it.exists() }
+                .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
+        assertTrue(
+            found.isEmpty(),
+            "sdk-plugin-testing main resources must not register any META-INF/services entries, found: $found",
+        )
+    }
+
+    @Test
+    fun pinnedThreadListenerIsActiveWhenTracingEnabled() {
+        assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
+        assertTrue(
+            PinnedThreadListener.isActive(),
+            "PinnedThreadListener must be active via test META-INF/services when -Djdk.tracePinnedThreads is set",
+        )
+    }
+
     private fun assertFailsExactly(
         contractClass: Class<out HttpPluginContract>,
         expectedMethod: String,
@@ -476,11 +497,6 @@ internal class WellBehavedSamplePluginContract : HttpPluginContract() {
             Thread(runnable, "sample-custom-route").apply { isDaemon = true }
         }
 
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @AfterEach
     fun tearDownExecutor() {
         customExecutor.shutdownNow()
@@ -523,7 +539,6 @@ internal class OptionsRecordingPluginContract : HttpPluginContract() {
 
     @BeforeEach
     fun setUp(testInfo: TestInfo) {
-        Io.installProvider(OkioIoProvider)
         operations = operationsByCase.getOrPut(testInfo.testMethod.get().name) { ConcurrentLinkedQueue() }
     }
 

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.io.okio.internal
 
 import org.dexpace.sdk.core.io.Source
+import java.io.IOException
 
 /**
  * Adapts an SDK primitive [Source] (one whose `read` writes into our [org.dexpace.sdk.core.io.Buffer])
@@ -28,7 +29,15 @@ internal class SdkSourceAdapter(private val delegate: Source) : okio.Source {
     override fun read(
         sink: okio.Buffer,
         byteCount: Long,
-    ): Long = delegate.read(bufferWrapperCache.wrap(sink), byteCount)
+    ): Long {
+        val n = delegate.read(bufferWrapperCache.wrap(sink), byteCount)
+        if (n == 0L && byteCount > 0L) {
+            throw IOException(
+                "Source returned 0 for byteCount=$byteCount which violates the Source.read contract",
+            )
+        }
+        return n
+    }
 
     override fun timeout(): okio.Timeout = okio.Timeout.NONE
 

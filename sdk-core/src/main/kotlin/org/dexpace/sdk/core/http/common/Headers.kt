@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
+import org.dexpace.sdk.core.internal.immutableList
+import org.dexpace.sdk.core.internal.immutableMapValues
 import java.util.Locale
 
 // Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
@@ -24,14 +27,17 @@ import java.util.Locale
  * the entire list. This matches the HTTP requirement that some headers (`Set-Cookie`,
  * `WWW-Authenticate`, `Via`) may legitimately repeat.
  *
+ * [toString] renders only allow-listed diagnostic header values (with URL-valued headers
+ * redacted via [org.dexpace.sdk.core.instrumentation.UrlRedactor]); every other header name
+ * prints `***` so credentials never leak into logs or diagnostics.
+ *
  * ## Thread-safety
  *
  * [Headers] itself is immutable and therefore freely shareable. [Builder] is **not**
  * thread-safe — confine each builder instance to a single thread or guard externally.
  */
 @Suppress("unused")
-@ConsistentCopyVisibility
-public data class Headers private constructor(
+public class Headers private constructor(
     private val headersMap: Map<String, List<String>>,
 ) {
     /**
@@ -50,7 +56,7 @@ public data class Headers private constructor(
      * Returns all header values for the given name.
      *
      * @param name the header name (case-insensitive)
-     * @return a read-only list of header values, or an empty list if none
+     * @return an unmodifiable list of header values, or an empty list if none
      */
     public fun values(name: String): List<String> = headersMap[sanitizeName(name)].orEmpty()
 
@@ -70,38 +76,44 @@ public data class Headers private constructor(
     public fun contains(name: HttpHeaderName): Boolean = headersMap.containsKey(name.canonicalName)
 
     /**
-     * Returns a snapshot of all header names.
-     *
-     * A defensive copy (`Set<String>`) exposed through Kotlin's read-only [Set] type, so
-     * callers cannot observe later mutations to this [Headers] instance through it.
+     * Returns an unmodifiable view of all header names in insertion order.
      */
-    public fun names(): Set<String> = headersMap.keys.toSet()
+    public fun names(): Set<String> = headersMap.keys
 
     /**
-     * Returns a snapshot of all header entries.
-     *
-     * Each entry is copied into a fresh map so that callers cannot observe later mutations
-     * to this [Headers] instance through the returned set. The set and its per-name value
-     * lists are exposed through Kotlin's read-only [Set] / [List] types.
+     * Returns an unmodifiable view of all header entries in insertion order; both the entry set
+     * and each entry's value list refuse mutation.
      */
-    public fun entries(): Set<Map.Entry<String, List<String>>> {
-        val snapshot = LinkedHashMap<String, List<String>>(headersMap.size)
-        headersMap.forEach { (key, value) ->
-            snapshot[key] = value
-        }
-        return snapshot.entries
-    }
+    public fun entries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
 
     @JvmSynthetic
     internal fun isEmpty(): Boolean = headersMap.isEmpty()
 
+    /**
+     * Re-validates every header value against the strict outbound ASCII grammar so inbound
+     * `obs-text` values cannot be smuggled onto an outgoing [org.dexpace.sdk.core.http.request.Request].
+     */
     @JvmSynthetic
-    internal fun rawEntries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
+    internal fun requireOutboundValues() {
+        headersMap.forEach { (name, values) ->
+            requireValidHeaderValues(name, values)
+        }
+    }
 
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
 
-    override fun toString(): String = headersMap.toString()
+    /** Value equality over normalized header names and ordered per-name value lists. */
+    override fun equals(other: Any?): Boolean = this === other || (other is Headers && headersMap == other.headersMap)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = headersMap.hashCode()
+
+    /**
+     * Renders headers with non-allow-listed values hidden as `***` and URL-valued headers
+     * redacted (e.g. `{accept=[application/json], authorization=***}`).
+     */
+    override fun toString(): String = HeaderRedactor.formatHeaders(this)
 
     /**
      * Builder for constructing [Headers] instances.
@@ -149,29 +161,28 @@ public data class Headers private constructor(
          * Adds an inbound (already-received) header, permitting non-ASCII (obs-text) bytes in
          * [value] that the strict outbound [add] grammar rejects.
          *
-         * A transport uses this when copying a *response*'s headers into the model. RFC 7230 allows
-         * obs-text (`0x80`+) in a field-value — a server legitimately puts Latin-1 bytes in values
+         * A transport uses this when copying a *response*'s headers into the model. RFC 9110 allows
+         * obs-text (`0x80`+) in a field-value — a server legitimately puts non-ASCII bytes in values
          * such as a `Content-Disposition` filename — and both reference transports surface such
          * values on read, so validating them with the outbound grammar would silently drop
-         * legitimate response headers. The name is still validated strictly (control and non-ASCII
-         * bytes rejected); in the value, only the ASCII restriction is relaxed — control characters
-         * are still rejected. Like OkHttp's `addUnsafeNonAscii` this relaxes the value's ASCII
-         * restriction; unlike it (whose `addLenient` validates nothing on the value), the
-         * control-character guard is kept here as defence-in-depth.
+         * legitimate response headers. The name is validated strictly without trimming (RFC 9110
+         * §5.1 forbids surrounding whitespace on a wire field-name, and control/non-ASCII bytes are
+         * rejected); in the value, only the ASCII restriction is relaxed — control characters are
+         * still rejected.
          *
-         * @param name the header name
+         * @param name the header name (must not be empty or have surrounding whitespace)
          * @param value the header value, which may contain non-ASCII bytes
-         * @throws IllegalArgumentException if [name] is blank or contains a control/non-ASCII byte,
-         *   or [value] contains a prohibited control character
+         * @throws IllegalArgumentException if [name] is empty, has surrounding whitespace, or
+         *   contains a control/non-ASCII byte, or if [value] contains a prohibited control character
          */
         public fun addInbound(
             name: String,
             value: String,
         ): Builder =
             apply {
-                val trimmedName = requireValidHeaderName(name)
-                requireValidInboundHeaderValue(trimmedName, value)
-                headersMap.computeIfAbsent(canonicalKey(trimmedName)) { mutableListOf() }.add(value)
+                val validatedName = requireValidInboundHeaderName(name)
+                requireValidInboundHeaderValue(validatedName, value)
+                headersMap.computeIfAbsent(canonicalKey(validatedName)) { mutableListOf() }.add(value)
             }
 
         /**
@@ -276,8 +287,8 @@ public data class Headers private constructor(
         public fun addAll(headers: Headers): Builder =
             apply {
                 // Read the backing map directly (as the copy constructor above does) rather
-                // than entries(), whose defensively-copied snapshot would be discarded after
-                // this single iteration. Keys are already canonical, so merging is unchanged.
+                // than iterating entries() through its unmodifiable entry-set wrapper.
+                // Keys are already canonical, so merging is unchanged.
                 headers.headersMap.forEach { (key, values) ->
                     headersMap.computeIfAbsent(key) { mutableListOf() }.addAll(values)
                 }
@@ -285,14 +296,10 @@ public data class Headers private constructor(
 
         /** Builds an immutable [Headers] instance. */
         public fun build(): Headers {
-            // Deep, defensive copy: snapshot each value list into its own fresh copy so
-            // that later builder mutations cannot reach into the built instance. The
-            // copies are exposed through Kotlin's read-only List type.
-            val snapshot = LinkedHashMap<String, List<String>>(headersMap.size)
-            headersMap.forEach { (key, values) ->
-                snapshot[key] = ArrayList(values)
-            }
-            return Headers(snapshot)
+            if (headersMap.isEmpty()) return EMPTY
+            // Deep, defensive copy: each value list and the enclosing map are unmodifiable so
+            // later builder mutations or downcast caller mutations cannot reach the built instance.
+            return Headers(immutableMapValues(headersMap, ::immutableList))
         }
     }
 
@@ -321,20 +328,5 @@ public data class Headers private constructor(
          * does for raw input) would be redundant. `Locale.US` per [sanitizeName]'s rationale.
          */
         private fun canonicalKey(validatedName: String): String = validatedName.lowercase(Locale.US)
-    }
-}
-
-/**
- * Iterates the internal header map directly without allocating a defensive [LinkedHashMap]
- * snapshot. Keys are canonical lower-case header names.
- *
- * Kept top-level (outside [Headers]) because `sdk-core.pro` retains all members of [Headers]
- * (`-keep class ...Headers { *; }`); an uncalled `inline` member on a kept class keeps its
- * unshrunk body referencing `kotlin.jvm.functions.Function2` after R8 renames `Function2`.
- */
-@JvmSynthetic
-internal inline fun Headers.forEachEntry(action: (name: String, values: List<String>) -> Unit) {
-    for ((name, values) in rawEntries()) {
-        action(name, values)
     }
 }

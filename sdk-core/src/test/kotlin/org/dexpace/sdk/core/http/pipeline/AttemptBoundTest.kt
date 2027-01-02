@@ -8,19 +8,17 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -29,20 +27,13 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** What `attemptTimeout` bounds, and what an attempt it aborted leaves behind (CALL-4, CALL-7). */
 class AttemptBoundTest {
     private val sampleReq = TestExecutors.sampleRequest("/attempt-bound")
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     /** The slots a pipeline keeps: which of them owns the attempt differs in each. */
     private enum class Slots(
@@ -267,7 +258,10 @@ class AttemptBoundTest {
                             response
                         }.build()
 
-                val failure = assertFailsWith<IOException>("$slots, $driver") { send(pipeline, sampleReq) }
+                val failure =
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<IOException>("$slots, $driver") {
+                        send(pipeline, sampleReq)
+                    }
                 assertEquals(NetworkException::class, failure::class, "$slots, $driver")
                 assertEquals(1, body.closeCount, "$slots, $driver")
             }

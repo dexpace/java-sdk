@@ -6,7 +6,7 @@ name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 ## Build & Run
 
 ```bash
-./gradlew build                            # Build all modules — runs tests, ktlint, detekt, apiCheck, kover gate
+./gradlew build                            # Build all modules — runs tests, ktlint, detekt, apiCheck, conventions, kover gate
 ./gradlew :sdk-core:build                  # Build one module
 ./gradlew :sdk-core:compileKotlin          # Fast compile-only check
 ./gradlew test --tests "<FQCN>.<method>"   # Run a single JUnit Platform test
@@ -15,30 +15,35 @@ name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 ./gradlew koverHtmlReport                  # Aggregate coverage report at build/reports/kover/html/
 ./gradlew :sdk-core:testOnJdk21            # Also in :sdk-plugin-testing, :sdk-transport-jdkhttp, :sdk-async-coroutines, :sdk-async-reactor, :sdk-async-netty
 ./gradlew :sdk-core:interleavingTest       # Lincheck model-checking tests (JDK 8, no Kover agent)
-./gradlew :sdk-core:noSlf4jTest            # Context propagation with SLF4J excluded
+./gradlew :sdk-core:slf4j17Test            # Guard failing fast when SLF4J 1.7 is forced onto the classpath
+./gradlew :sdk-consumer-test:check         # Isolated consumer-classpath compile checks for every published library module
 ./gradlew :sdk-example:run                 # Run the end-to-end sample application
 ```
 
-All quality gates break the build: ktlint + detekt (`config/detekt.yml`), `allWarningsAsErrors`, explicit-API
-strict mode, binary-compatibility-validator, and an 80% aggregate line-coverage floor (Kover, wired into the
-root `check` task — see `build.gradle.kts`). Detekt is skipped on the modules that target a non-8 toolchain,
-`sdk-transport-jdkhttp` (11) and the test-only `sdk-shrink-test` (11) — detekt 1.23.x crashes on the
-JDK-25+ system toolchain when a module targets a non-8 toolchain (and stays disabled on JDK 21 too, #326);
-see those build scripts for the upstream issue and re-enable conditions. `:sdk-benchmarks:detekt` reports
-`NO-SOURCE` by design because `sdk-benchmarks` has only a `jmh` source set (which ktlint still checks).
-Detekt runs everywhere else, including `sdk-transport-okhttp`.
+All quality gates break the build: ktlint + detekt (`config/detekt.yml`), `verifyKotlinConventions`
+(no `::addSuppressed` in `src/main` anywhere; no Java-callable `internal` declarations in published
+Kotlin modules), `allWarningsAsErrors`, explicit-API strict mode, binary-compatibility-validator,
+`:sdk-consumer-test:check`, and an 80% aggregate line-coverage floor (Kover, wired into the root
+`check` task — see `build.gradle.kts`). Detekt is skipped on the modules that target a non-8
+toolchain — `sdk-transport-jdkhttp` (11), `sdk-consumer-test` (11), and the test-only
+`sdk-shrink-test` (11) — detekt 1.23.x crashes on the JDK-25+ system toolchain when a module
+targets a non-8 toolchain (and stays disabled on JDK 21 too, #326); see those build scripts for
+the upstream issue and re-enable conditions. `:sdk-benchmarks:detekt` reports `NO-SOURCE` by design
+because `sdk-benchmarks` has only a `jmh` source set (which ktlint still checks). Detekt runs
+everywhere else, including `sdk-transport-okhttp`.
 
 `check` (so a plain `./gradlew build`) also runs:
 - The JDK 21 verification suites (`:sdk-core:testOnJdk21`, `:sdk-plugin-testing:testOnJdk21`,
   `:sdk-transport-jdkhttp:testOnJdk21`, `:sdk-async-coroutines:testOnJdk21`,
   `:sdk-async-reactor:testOnJdk21`, `:sdk-async-netty:testOnJdk21`), `:sdk-core:interleavingTest`
-  (JDK 8), and `:sdk-core:noSlf4jTest`.
+  (JDK 8), `:sdk-core:slf4j17Test`, `:sdk-consumer-test:check`, and `verifyKotlinConventions`.
 - The R8 shrink-survival guard in the test-only `sdk-shrink-test` module. That step **requires a
   JDK 11 toolchain** (Gradle auto-provisions one if absent) and network access to **Google's Maven
   repo** to fetch `com.android.tools:r8`. An offline build fails on `:sdk-shrink-test:r8Run`;
   `./gradlew build -x :sdk-shrink-test:r8Run` skips it and keeps the root `:koverVerify`. One that
-  cannot provision JDK 11 also fails on `sdk-transport-jdkhttp`; build the Java 8 modules alone
-  (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts` for the pipeline.
+  cannot provision JDK 11 also fails on `sdk-transport-jdkhttp` and `sdk-consumer-test`; build the
+  Java 8 modules alone (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts`
+  for the pipeline.
 - The per-call allocation gate (`:sdk-benchmarks:verifyAllocations`) in `sdk-benchmarks`, which
   runs JMH on a JDK 21 toolchain with `-XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat` and checks
   each scenario against `sdk-benchmarks/allocation-baseline.properties` (`NFR-18` in
@@ -51,43 +56,52 @@ Detekt runs everywhere else, including `sdk-transport-okhttp`.
 
 The Gradle modules are the `include(...)` lines of `settings.gradle.kts`. `gradle/libs.versions.toml` is the
 single source of truth for dependency and plugin versions, and `gradle.properties` for the group and version.
-Unpublished and not listed below: `sdk-plugin-testing` (Java 8 conformance kit: `HttpTransportContract`,
-`PluginHarness`, `HttpPluginContract`), `sdk-instrumentation-otel` (Java 8 OpenTelemetry tracer bridge,
-`SD-102`), `sdk-shrink-test` (JDK 11 test-only R8 shrink-survival guard), `sdk-example` (Java 8 runnable
-end-to-end usage sample), and `sdk-benchmarks` (JMH benchmarks and JDK 21 per-call allocation gate).
+Unpublished and not listed below: `sdk-instrumentation-otel` (Java 8 OpenTelemetry tracer bridge, `SD-102`),
+`sdk-consumer-test` (JDK 11 isolated consumer-classpath compile checks), `sdk-shrink-test` (JDK 11 test-only
+R8 shrink-survival guard), `sdk-example` (Java 8 runnable end-to-end usage sample), and `sdk-benchmarks` (JMH
+benchmarks and JDK 21 per-call allocation gate).
 
 | Module | Purpose | JVM target |
 |---|---|---|
-| `sdk-core` | All public contracts: HTTP models, unified plugin-based `HttpPipeline` + `Call` engine, core events, auth, SSE, paging, pagination, serde abstractions, instrumentation, I/O seam. Zero runtime deps beyond SLF4J API (compileOnly) + Kotlin stdlib. | 8 |
-| `sdk-io-okio3` | Okio 3.x implementation of `IoProvider` — the only I/O adapter today. | 8 |
+| `sdk-bom` | Maven BOM (`java-platform`) constraining all nine published library modules to one aligned version. | N/A |
+| `sdk-core` | All public contracts: HTTP models, `errors` hierarchy, unified plugin-based `HttpPipeline` + `Call` engine, core events, auth, SSE, pagination, serde abstractions, instrumentation, I/O seam + built-in JDK `IoProvider`. Declares only Kotlin stdlib and `slf4j-api` (2.0+). | 8 |
+| `sdk-io-okio3` | Optional Okio 3.x implementation of `IoProvider` (`Io.installProvider(OkioIoProvider)`). | 8 |
 | `sdk-async-coroutines` | Kotlin coroutines adapter: `suspend` extensions (`sendAwait`, `serverSentEvents`), MDC propagation. | 8 |
-| `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter (`sendMono`, `serverSentEvents`, `toFlux`) with backpressure. | 8 |
+| `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter (`sendMono`, `serverSentEvents`) with backpressure. | 8 |
 | `sdk-async-netty` | Netty `Future` adapter (`sendNettyFuture`) with bidirectional cancellation. | 8 |
 | `sdk-transport-okhttp` | OkHttp 5.x `HttpTransport` transport (blocking `execute`; `executeAsync` stays `null`). | 8 |
 | `sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) `HttpTransport` transport (sync + async). | **11** |
-| `sdk-serde-jackson` | Jackson 2.18 `Serde` implementation + `Tristate<T>` ser/de. | 8 |
+| `sdk-serde-jackson` | Jackson 2.21 `Serde` implementation + `Tristate<T>`, `OpenEnum`, `JsonField<T>`, `JsonValue` ser/de. | 8 |
+| `sdk-plugin-testing` | Conformance kit (`HttpTransportContract`, `HttpPluginContract`, `PluginHarness`, `IoProviderContract`, `SerdeContract`, `PinnedThreadListener`) and `org.dexpace.sdk.core.testing.*` fixtures. | 8 |
 
-Key `sdk-core` packages (`org.dexpace.sdk.core.*`): `client` (`HttpTransport`, `Sender`, `Call`,
-`ProxyOptions`, `TimedCondition`, `TransportFailures`), `http.request` / `http.response` (+`.exception`) /
-`http.common` (immutable models), `http.sse` (WHATWG Server-Sent Events with push-based
-`ServerSentEventParser`), `http.pipeline` (+`.plugins`, `.events` — unified plugin-based `HttpPipeline`,
-`HttpPlugin`, `Position` (`CALL`/`ATTEMPT`), `Order`, hooks & `Interceptor`, `OutboundSecretFilter`, built-in plugins
-`Redirect`, `Retry`, `Auth`, `Tracing`, `Logging`, `Monitor`, `Idempotency`, `DateHeader`, `HttpErrorMapping`, `UserAgent`,
-and `CoreEvents`), `auth` (credentials, `Authenticator`s, `SecurityRequirement`, RFC 7235 challenges, Digest),
-`pagination` (unified paging: `Page` (raw per-page `Response`, `Closeable`) / `PageResult`,
-`Paginator`/`AsyncPaginator` with item- and page-level views, the auto-closing `CloseablePages`
-view returned by `byPage()`, `PagedIterable`, 3 strategies, internal `PageWalker` driver),
-`operation` (`OperationRequest`, `OperationRequestAssembler`), `serde` (incl. `Tristate`, `JsonField`,
-`OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`, `UrlHeaderRedactor`, `LeakDetector`,
-`Tracer`, `Span`, `ContextPropagator`, `MdcPropagator`, `CapturedContext`), `io` (incl. `readStrict`),
-`config` (`Configuration`, `Clock`), `internal` (shared internal helpers such as `Closeables`, `Futures`,
-`UrlResolver`, `UrlSyntax`, `OutboundHeaderPolicy`, `RetryClassifier`, `HttpDateFormat`). The full package map
-with highlights is in `README.md`.
+Key `sdk-core` packages (`org.dexpace.sdk.core.*`): `errors` (`SdkException`, `HttpException`,
+`ErrorResponse`, `ClientErrorException`, `ServerErrorException`, status subclasses, `TransportException`,
+`CallTimeoutException`, `CallCancelledException`), `client` (`HttpTransport`, `Sender`, `Call`,
+`ProxyOptions`, SPI `NetworkException`/`DeadlineExceededException`/`RetryClassifiable`, `TimedCondition`,
+`TransportFailures`), `http.request` (`Request`, `RequestOptions`, `RequestExtensions`, `RequestBody`,
+…) / `http.response` (`Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `Status`, …) /
+`http.common` (plain immutable models, `BodyTooLargeException`), `http.sse` (WHATWG Server-Sent Events
+with push-based `ServerSentEventParser`, `ServerSentEventReader`, `EventStream`, `IncompleteEvent`,
+`SseMapper`), `http.pipeline` (+`.plugins`, `.events` — unified plugin-based `HttpPipeline`, `HttpPlugin`,
+`Position` (`CALL`/`ATTEMPT`), `Order`, hooks & `Interceptor`, `OutboundSecretFilter`, built-in plugins
+`Redirect`, `Retry`, `RateLimit`, `Auth`, `Tracing`, `Logging`, `Decompression`, `Monitor`, `Idempotency`,
+`DateHeader`, `HttpErrorMapping`, `UserAgent`, and `CoreEvents`), `auth` (`Authenticator`s including
+`ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `HttpDigestAuthenticator`,
+`ClientCredentialsGrant`, `SecurityRequirement`, RFC 7235 challenges), `pagination` (unified paging:
+detached `Page<T>`, `Paginator<T, P>` / `AsyncPaginator<T, P>`, 3 strategies, internal `PageWalk` driver),
+`operation` (`OperationRequest`, `OperationRequestAssembler`), `serde` (`Serde`, `Serdes`, `TypeRef`,
+`Tristate`, `JsonField`, `JsonValue`, `OpenEnum`), `instrumentation` (`ClientLogger`, `UrlRedactor`,
+`HeaderRedactor`, `LeakDetector`, `Tracer`, `Span`, `NoopSpan`, `ContextPropagator`, `MdcPropagator`,
+`CapturedContext`), `io` (contracts, built-in `JdkIoProvider`, `ProgressListener`, `TransferProgress`,
+`readStrict`), `config` (`Configuration`, `Clock`), `internal` (shared internal helpers such as
+`Closeables`, `Fatal`, `Futures`, `Immutables`, `UrlResolver`, `UrlSyntax`, `OutboundHeaderPolicy`,
+`RetryClassifier`, `HttpDateFormat`). The full package map with highlights is in `README.md`.
 
 `docs/` (read before structural changes): `product-spec.md` (normative; see "The spec is in charge"),
 `architecture.md`, `http.md`, `io.md`, `pipelines.md`, `http-body-logging-and-concurrency.md`,
-`implementation-plan.md` (phased work-unit plan), `refs-comparison.md` (survey of peer SDKs). `styleguide/`
-holds the Kotlin / Kotlin-JVM style guides this codebase follows.
+`support-matrix.md`, `release-automation.md`, `implementation-plan.md` (historical work-unit plan),
+`refs-comparison.md` (survey of peer SDKs). `styleguide/` holds the Kotlin / Kotlin-JVM style guides
+this codebase follows.
 
 ## The spec is in charge
 
@@ -127,19 +141,21 @@ overrides the others, so matching the surrounding code is no defence of what is 
 
 The SDK is an **HTTP-client toolkit, not an HTTP client**. `sdk-core` provides abstractions, models, and the
 pipeline runtime; transports plug in via `HttpTransport` (two reference transports ship as modules), and
-concrete I/O plugs in via `IoProvider`.
+concrete I/O uses `sdk-core`'s built-in JDK `IoProvider` by default (with optional adapters via
+`Io.installProvider(...)`).
 
 Layered, from the bottom up:
 
-1. **`io/` contracts** — `Source`/`Sink`, `BufferedSource`/`BufferedSink`, `Buffer`, `TeeSink`. All
-   interfaces; no concrete I/O in `sdk-core`. `Io.provider` resolves the single `IoProvider` seam: an
-   explicit `Io.installProvider(provider)` always wins, otherwise it auto-discovers one on the classpath
-   via `ServiceLoader` (so the Okio adapter registers itself). Zero or multiple providers with no explicit
-   install throw `IllegalStateException` with an actionable message.
-2. **HTTP models** — immutable `Request`/`Response`/`Headers`/`MediaType` etc., private constructor +
-   `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` is
-   a distinct file-backed type so transports can stream directly from disk without buffering the
-   payload in memory.
+1. **`io/` contracts and built-in provider** — `Source`/`Sink`, `BufferedSource`/`BufferedSink`, `Buffer`,
+   `TeeSink`, plus an internal JDK-backed `IoProvider` (`JdkIoProvider`). `Io.provider` returns an
+   explicitly installed provider (`Io.installProvider(provider)`) when set, or falls back to the built-in
+   provider out of the box and never throws. Consumers wanting Okio install `OkioIoProvider` from
+   `sdk-io-okio3` explicitly.
+2. **HTTP models and `errors/`** — plain immutable `Request` (with `options: RequestOptions`), `Response`
+   (with non-null `body: ResponseBody`), `Headers`, `MediaType`, etc., with private constructor +
+   `Builder` + `newBuilder()`. `RequestBody.isReplayable()` / final `toReplayable(maxBytes)`;
+   `FileRequestBody` is a distinct file-backed type so transports can stream from disk in chunks without
+   buffering the payload in memory. Caller failures surface under unchecked `errors.SdkException`.
 3. **Logging bodies** — internal `ObservedRequestBody` (`TeeSink` mirror via `TeeSink.Tap` into a
    `ReentrantLock`-guarded `BoundedPreviewBuffer` with lock-free `AtomicLong` byte counting once full) and
    `ObservedResponseBody` (record-as-read observer with no read-ahead, preview snapshot, and race-safe
@@ -149,11 +165,11 @@ Layered, from the bottom up:
    across both sync and async drivers and side/forked calls.
 5. **Unified plugin pipeline (`http.pipeline`)** — one immutable `HttpPipeline` (implementing `Sender`,
    compiled once into a `CallPlan`) driven by one engine (`SyncDriver` / `AsyncDriver`) with fixed shape:
-   `CALL` hooks/interceptors → `Redirect` → `Retry` → `ATTEMPT` hooks/interceptors → `Auth` → `OutboundSecretFilter` →
-   `Tracing` → `Logging` → `HttpTransport`. `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by
-   default; `Sender.of(transport)` builds an empty pipeline; `asTransport()` nests one pipeline inside
-   another. Lifecycle events (`CoreEvents`) are observed through `Monitor` or `EventSink`. See
-   `docs/pipelines.md` before touching it.
+   `CALL` hooks/interceptors → `Redirect` → `Retry` → `RateLimit` → `ATTEMPT` hooks/interceptors → `Auth` →
+   `OutboundSecretFilter` → `Tracing` → `Logging` → `Decompression` → `HttpTransport`.
+   `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by default; `Sender.of(transport)`
+   builds an empty pipeline; `asTransport()` nests one pipeline inside another. Lifecycle events
+   (`CoreEvents`) are observed through `Monitor` or `EventSink`. See `docs/pipelines.md` before touching it.
 6. **Transports** — `sdk-transport-okhttp` (Java 8; blocking `execute`, `executeAsync` stays `null`) and
    `sdk-transport-jdkhttp` (Java 11; sync + async). Both implement `HttpTransport`, propagate cancellation
    into the native client, and own `close()` for SDK-managed resources only (BYO clients are never closed by
@@ -161,8 +177,8 @@ Layered, from the bottom up:
 
 ## Conventions (enforced — match these when adding code)
 
-- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11) and the test-only `sdk-shrink-test` (11).
-  (`sdk-benchmarks` runs its JMH allocation gate on JDK 21.)
+- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11), `sdk-consumer-test` (11), and the
+  test-only `sdk-shrink-test` (11). (`sdk-benchmarks` runs its JMH allocation gate on JDK 21.)
   Avoid `InputStream.transferTo` (9+), `Thread.threadId()` (19+), records, sealed `permits` in Java-8
   modules. A module that genuinely needs a newer JDK must override **all three** of `jvmToolchain(N)`,
   the `java { sourceCompatibility / targetCompatibility = VERSION_N + toolchain }` block, and
@@ -176,33 +192,38 @@ Layered, from the bottom up:
 - **`ReentrantLock` over `synchronized`** (`lock.withLock { … }`) — synchronized pins carrier threads under
   Loom.
 - **Blocking calls respect `Thread.interrupt()`** — catch `InterruptedException`, restore the interrupt
-  flag, throw `InterruptedIOException` (or add the interrupt as suppressed). See `docs/architecture.md`
-  (Cancellation).
-- **Immutable data + private constructor + `Builder` implementing `SdkBuilder<T>`**, `newBuilder()` pre-filled,
-  `@JvmOverloads`/`@JvmStatic` for Java callers.
+  flag, throw `InterruptedIOException` (surfaced to callers as `CallCancelledException`). See
+  `docs/architecture.md` (Cancellation).
+- **Plain immutable classes (not `data class`) + private constructor + `Builder` implementing `SdkBuilder<T>`**,
+  `newBuilder()` pre-filled, `@JvmOverloads`/`@JvmStatic` for Java callers.
 - **Explicit-API strict mode** on every main source set: every declaration needs an explicit visibility and
   public declarations need explicit return types (`= apply { … }` builder methods must declare the return
   type). Tests are exempt. Use `internal` for cross-package implementation details, `@JvmSynthetic internal`
-  when the mangled name would still be Java-callable, `private` otherwise. Adapter modules expose a single
-  public entry point (e.g. only `OkioIoProvider` is public in `sdk-io-okio3`).
-- **`sdk-core` has zero non-SLF4J runtime deps** — I/O, Jackson, and concurrency libraries live only in
-  adapter modules. SLF4J is `compileOnly` (added by the root build to every Kotlin module).
+  when the mangled name or top-level declaration would still be Java-callable (enforced on published Kotlin
+  modules by `verifyKotlinConventions`, which also forbids `::addSuppressed` in `src/main`), `private`
+  otherwise. Adapter modules expose a single public entry point (e.g. only `OkioIoProvider` is public in
+  `sdk-io-okio3`).
+- **`sdk-core` declares only Kotlin stdlib and `org.slf4j:slf4j-api` (2.0+) (`api`)** — Okio, Jackson, and
+  concurrency libraries live only in adapter modules. Consumers supply any SLF4J 2.0 runtime binding; forcing
+  SLF4J 1.7 onto the classpath fails fast (guarded by `:sdk-core:slf4j17Test`).
 - **Published modules apply `id("dexpace.published-module")`** — the convention plugin in the `build-logic`
   included build (`build-logic/src/main/kotlin/dexpace.published-module.gradle.kts`) carries the
-  `maven-publish` + `signing` setup, shared POM, staging repo, and CI-gated signing. Do not re-inline a
-  `publishing {}`/`signing {}` block in a module; a new publishable module just applies the plugin, and a
-  module that must not be published simply omits it. Coordinates (`group`/`version`) come from
-  `gradle.properties` and apply to every project.
+  `maven-publish` + `signing` setup (supporting both `java` library modules and the `java-platform`
+  `sdk-bom`), shared POM, staging repo, and CI-gated signing. Do not re-inline a `publishing {}`/`signing {}`
+  block in a module; a new publishable module just applies the plugin, and a module that must not be
+  published simply omits it. Coordinates (`group`/`version`) come from `gradle.properties` and apply to every
+  project.
 
 ## Things That Will Bite You
 
 - **Public API changes fail `apiCheck`.** Any visible signature change needs `./gradlew apiDump` and the
   regenerated `api/*.api` files committed alongside the change. Never run `apiDump` to silence an
   *unintentional* break.
-- **`Io.provider` resolves a provider via `ServiceLoader` when none was explicitly installed**, so a
-  single adapter on the classpath (e.g. `sdk-io-okio3`) needs no bootstrap call. An explicit
-  `Io.installProvider(...)` still overrides auto-discovery and always wins; tests install `OkioIoProvider`
-  in `@BeforeTest` to stay deterministic. Zero or multiple providers with no explicit install fail loudly.
+- **`Io.provider` defaults to `sdk-core`'s built-in JDK provider (`JdkIoProvider`)** and never fails. An
+  explicit `Io.installProvider(...)` installs another provider (such as `OkioIoProvider` from `sdk-io-okio3`),
+  succeeding even after the built-in default was already read, and rejects overwriting an already-installed
+  provider with a different one. Tests use `org.dexpace.sdk.core.testing.withIoProvider` (from
+  `sdk-plugin-testing`) for scoped overrides.
 - **Coverage floor is aggregate 80% line coverage.** The `minBound(80)` rule lives on the root-aggregate
   `:koverVerify`, which the root `check` task depends on, so a plain `./gradlew build` enforces it. New
   under-tested code can trip the gate even when its own module builds clean — check `koverHtmlReport` to see

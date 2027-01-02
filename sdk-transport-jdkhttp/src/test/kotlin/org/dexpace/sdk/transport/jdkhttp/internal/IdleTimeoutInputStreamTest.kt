@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
-import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.client.NetworkException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf

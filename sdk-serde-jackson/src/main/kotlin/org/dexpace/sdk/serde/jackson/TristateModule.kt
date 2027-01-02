@@ -18,18 +18,21 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonSerializer
+import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
 import com.fasterxml.jackson.databind.deser.Deserializers
+import com.fasterxml.jackson.databind.jsontype.TypeSerializer
 import com.fasterxml.jackson.databind.module.SimpleModule
-import com.fasterxml.jackson.databind.module.SimpleSerializers
+import com.fasterxml.jackson.databind.ser.ContextualSerializer
+import com.fasterxml.jackson.databind.ser.Serializers
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
+import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import org.dexpace.sdk.core.serde.Tristate
 import org.dexpace.sdk.serde.jackson.internal.ANY_TYPE
 import org.dexpace.sdk.serde.jackson.internal.firstTypeArgumentOrNull
 import org.dexpace.sdk.serde.jackson.internal.isTristate
-
-private const val TRISTATE_MODULE_NAME: String = "TristateModule"
+import org.dexpace.sdk.serde.jackson.internal.specializeType
 
 /**
  * Jackson module wiring [Tristate]<T> ser/de.
@@ -55,9 +58,11 @@ private const val TRISTATE_MODULE_NAME: String = "TristateModule"
  *
  * ## Serialization
  *
- * [TristateSerializer] writes Null as JSON `null` and Present(v) as `v` (recurring through the
- * mapper). Absent is the absence case — handled by [OmittingPropertyWriter] (installed via the
- * [OmittingSerializerModifier]) which **skips the property** entirely when the value is Absent.
+ * [TristateSerializer] writes Null as JSON `null` and Present(v) with the serializer for its
+ * runtime class specialized from the declared element type (preserving polymorphic type ids and
+ * element types inside collections/maps). Absent is the absence case — handled by
+ * [OmittingPropertyWriter] (installed via the [OmittingSerializerModifier]) which **skips the
+ * property** entirely when the value is Absent.
  *
  * The serializer also overrides `isEmpty` so callers relying on `@JsonInclude(NON_EMPTY)` get
  * Absent omission for free even without the bean-property wrapper.
@@ -69,11 +74,14 @@ private const val TRISTATE_MODULE_NAME: String = "TristateModule"
  * or write fails with an `InvalidDefinitionException` rather than silently write the value nested and read
  * a flattened document as Absent.
  */
-public class TristateModule : SimpleModule(TRISTATE_MODULE_NAME, Version(1, 0, 0, null, null, null)) {
+public class TristateModule :
+    // Named by the fully qualified class name so a caller module carrying the simple name
+    // "TristateModule" cannot cause Jackson's duplicate-module guard to skip this module.
+    SimpleModule(TristateModule::class.java.name, Version(1, 0, 0, null, null, null)) {
     override fun setupModule(context: SetupContext) {
         super.setupModule(context)
         context.addDeserializers(TristateDeserializers())
-        context.addSerializers(SimpleSerializers().apply { addSerializer(Tristate::class.java, TristateSerializer()) })
+        context.addSerializers(TristateSerializers())
         context.addBeanDeserializerModifier(UnwrappedRejectingModifier(Tristate::class.java))
         context.addBeanSerializerModifier(OmittingSerializerModifier(Tristate::class.java, Tristate.Absent::class.java))
     }
@@ -142,20 +150,37 @@ internal class TristateDeserializer internal constructor(
     override fun getEmptyValue(ctxt: DeserializationContext): Tristate<*> = Tristate.Absent
 }
 
+/** Resolves [TristateSerializer] with the concrete element [JavaType] from `Tristate<T>`. */
+private class TristateSerializers : Serializers.Base() {
+    override fun findSerializer(
+        config: SerializationConfig,
+        type: JavaType,
+        beanDesc: BeanDescription,
+    ): JsonSerializer<*>? = if (type.isTristate()) TristateSerializer(type.firstTypeArgumentOrNull()) else null
+}
+
 /**
- * Writes [Tristate.Present] payloads through the parent mapper (so nested types serialize
- * correctly) and [Tristate.Null] as JSON `null`. [Tristate.Absent] never reaches this serializer
- * in the typical bean-property path: [OmittingPropertyWriter] short-circuits the property
- * write entirely. For top-level / raw `Tristate` serialization (no wrapping bean), this
- * implementation writes `null` for both Absent and Null — JSON itself has no "field is
- * missing" concept when there's no enclosing object to omit a key from.
+ * Writes [Tristate.Present] payloads using the serializer for their runtime class specialized from
+ * the declared [elementType], contextualized with [property], and wrapped with
+ * [elementTypeSerializer] so polymorphic type ids are preserved. Writes [Tristate.Null] as JSON
+ * `null`. [Tristate.Absent] never reaches this serializer in the typical bean-property path:
+ * [OmittingPropertyWriter] short-circuits the property write entirely. For top-level / raw
+ * `Tristate` serialization (no wrapping bean), writes `null` for both Absent and Null.
  */
-internal class TristateSerializer internal constructor() : JsonSerializer<Tristate<*>>() {
-    // Cached per-type sub-serializer lookup so repeated calls with the same T don't pay
-    // ObjectMapper lookup cost. PropertySerializerMap.findAndAddPrimarySerializer is the
-    // canonical Jackson idiom for this.
+internal class TristateSerializer internal constructor(
+    private val elementType: JavaType? = null,
+    private val property: BeanProperty? = null,
+    private val elementTypeSerializer: TypeSerializer? = null,
+) : StdSerializer<Tristate<*>>(Tristate::class.java, false), ContextualSerializer {
     @Volatile
     private var dynamicSerializers: PropertySerializerMap = PropertySerializerMap.emptyForProperties()
+
+    // Keeps its own elementType: a container contextualises its element serializer with the enclosing
+    // property, so a Tristate inside a container must not take the outer property's element type.
+    override fun createContextual(
+        prov: SerializerProvider,
+        property: BeanProperty?,
+    ): JsonSerializer<*> = TristateSerializer(elementType, property, elementType?.let { prov.findTypeSerializer(it) })
 
     override fun serialize(
         value: Tristate<*>,
@@ -184,21 +209,39 @@ internal class TristateSerializer internal constructor() : JsonSerializer<Trista
         serializers: SerializerProvider,
     ) {
         if (inner == null) {
-            // Defensive only — Tristate.Present is now bounded `T : Any`, so a Present(null) cannot
-            // be constructed through the public API. This branch survives as a belt-and-suspenders
-            // guard against a value smuggled in via raw/erased generics; a Null is the right shape.
+            // Defensive guard against a null smuggled in via raw/erased generics.
             gen.writeNull()
             return
         }
-        val klass = inner::class.java
+        val serializer = serializerFor(inner.javaClass, serializers)
+        val typeSerializer = elementTypeSerializer
+        if (typeSerializer == null) {
+            serializer.serialize(inner, gen, serializers)
+        } else {
+            serializer.serializeWithType(inner, gen, serializers, typeSerializer)
+        }
+    }
+
+    private fun serializerFor(
+        runtimeClass: Class<*>,
+        provider: SerializerProvider,
+    ): JsonSerializer<Any> {
         val map = dynamicSerializers
-        val cached: JsonSerializer<Any>? = map.serializerFor(klass)
-        val resolved: JsonSerializer<Any> =
-            cached ?: run {
-                val result = map.findAndAddPrimarySerializer(klass, serializers, null)
-                dynamicSerializers = result.map
-                result.serializer
+        map.serializerFor(runtimeClass)?.let { return it }
+        val declared = elementType
+        val result =
+            if (declared != null && declared.rawClass.isAssignableFrom(runtimeClass)) {
+                val target = specializeType(declared, runtimeClass, provider.typeFactory)
+                if (target.rawClass == runtimeClass) {
+                    map.findAndAddSecondarySerializer(target, provider, property)
+                } else {
+                    val ser = provider.findValueSerializer(target, property)
+                    PropertySerializerMap.SerializerAndMapResult(ser, map.newWith(runtimeClass, ser))
+                }
+            } else {
+                map.findAndAddSecondarySerializer(runtimeClass, provider, property)
             }
-        resolved.serialize(inner, gen, serializers)
+        dynamicSerializers = result.map
+        return result.serializer
     }
 }

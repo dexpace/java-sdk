@@ -26,6 +26,7 @@ internal class CompositeAbortHandle(
  * whose hooks live until the caller closes the response (CALL-7), with the exchange the response came
  * from when that is another's and can still be aborted.
  */
+@JvmSynthetic
 internal fun bindAbortHandle(
     call: Call,
     carried: Any?,
@@ -40,6 +41,7 @@ internal fun bindAbortHandle(
  * the [Call] that delivered it, a [CompositeAbortHandle], a transport's own [Runnable] on `Call.NONE`, or
  * `null` for a response with no exchange to abort (SD-27).
  */
+@JvmSynthetic
 internal fun fireAbortHandle(handle: Any?) {
     when (handle) {
         is Call -> handle.fireAbortHooks(finalAbort = true)
@@ -52,6 +54,7 @@ internal fun fireAbortHandle(handle: Any?) {
 }
 
 /** Drops the hooks [handle] reaches, once the caller closed the response that carried it (CALL-7). */
+@JvmSynthetic
 internal fun releaseAbortHandle(handle: Any?) {
     when (handle) {
         is Call -> handle.resetAttemptAbortHooks()

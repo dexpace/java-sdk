@@ -9,6 +9,7 @@ package org.dexpace.sdk.plugin.testing
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -34,6 +35,7 @@ private const val DROPPED_HEADER_SENDS: Int = 2
  * asserts the recorded SLF4J levels for [eventName] match each mode's contract (`WARN_ALWAYS`
  * -> WARN/WARN, `WARN_ONCE_PER_HEADER` -> WARN/DEBUG, `DEBUG_ONLY` -> DEBUG/DEBUG).
  */
+@InternalDexpaceApi
 public fun assertDroppedHeaderLoggingModes(
     server: MockWebServer,
     loggerName: String,

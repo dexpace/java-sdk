@@ -7,11 +7,14 @@
 
 package org.dexpace.sdk.serde.jackson;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import org.dexpace.sdk.core.serde.DeserializationException;
 import org.dexpace.sdk.core.serde.OpenEnum;
 import org.dexpace.sdk.core.serde.Serde;
+import org.dexpace.sdk.core.serde.Serdes;
+import org.dexpace.sdk.core.serde.TypeRef;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -66,6 +69,16 @@ final class OpenEnumJavaTest {
     }
 
     private final Serde serde = JacksonSerde.withDefaults();
+    private final TypeRef<Color> colorType = TypeRef.of(Color.class);
+    private final TypeRef<Swatch> swatchType = TypeRef.of(Swatch.class);
+
+    private <T> String encodeString(T value, TypeRef<T> type) {
+        return new String(Serdes.encodeToBytes(serde, value, type), StandardCharsets.UTF_8);
+    }
+
+    private <T> T decodeString(String json, TypeRef<T> type) {
+        return Serdes.decode(serde, json.getBytes(StandardCharsets.UTF_8), type);
+    }
 
     private static String describe(Color color) {
         switch (color.value()) {
@@ -82,9 +95,9 @@ final class OpenEnumJavaTest {
 
     @Test
     void knownValueRoundTripsAndClassifies() {
-        assertEquals("\"red\"", serde.getSerializer().serialize(Color.RED));
+        assertEquals("\"red\"", encodeString(Color.RED, colorType));
 
-        Color decoded = serde.getDeserializer().deserialize("\"green\"", Color.class);
+        Color decoded = decodeString("\"green\"", colorType);
         assertEquals(Color.GREEN, decoded);
         assertSame(Color.Known.GREEN, decoded.known());
         assertFalse(decoded.isUnknown());
@@ -93,14 +106,14 @@ final class OpenEnumJavaTest {
 
     @Test
     void unknownValueRoundTripsWithoutThrowing() {
-        Color decoded = serde.getDeserializer().deserialize("\"teal\"", Color.class);
+        Color decoded = decodeString("\"teal\"", colorType);
 
         assertTrue(decoded.isUnknown());
         assertSame(Color.Value.UNKNOWN, decoded.value());
         assertNull(decoded.knownOrNull());
         assertThrows(IllegalStateException.class, decoded::known);
         assertEquals("unrecognised teal", describe(decoded));
-        assertEquals("\"teal\"", serde.getSerializer().serialize(decoded));
+        assertEquals("\"teal\"", encodeString(decoded, colorType));
     }
 
     @Test
@@ -109,10 +122,10 @@ final class OpenEnumJavaTest {
         swatch.name = "sky";
         swatch.color = Color.of("teal");
 
-        String json = serde.getSerializer().serialize(swatch);
+        String json = encodeString(swatch, swatchType);
         assertEquals("{\"name\":\"sky\",\"color\":\"teal\"}", json);
 
-        Swatch decoded = serde.getDeserializer().deserialize(json, Swatch.class);
+        Swatch decoded = decodeString(json, swatchType);
         assertEquals("sky", decoded.name);
         assertEquals(Color.of("teal"), decoded.color);
     }
@@ -134,6 +147,6 @@ final class OpenEnumJavaTest {
     void nonStringFieldIsRejected() {
         assertThrows(
                 DeserializationException.class,
-                () -> serde.getDeserializer().deserialize("{\"name\":\"sky\",\"color\":7}", Swatch.class));
+                () -> decodeString("{\"name\":\"sky\",\"color\":7}", swatchType));
     }
 }

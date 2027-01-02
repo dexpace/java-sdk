@@ -102,4 +102,67 @@ class ExampleAppTest {
         assertNull(healthRequest.headers[REQUEST_TAG_HEADER.toString()])
         assertEquals<List<String?>>(listOf("createUser", "healthCheck"), operations)
     }
+
+    @Test
+    fun basicDigestAndClientCredentialsAuthFlowsRoundTrip() {
+        val activeTls = checkNotNull(tls)
+        val serde = JacksonSerde.withDefaults()
+
+        // 1. Basic auth
+        activeTls.server.enqueue(MockResponse.Builder().code(Status.OK.code).body("basic-ok").build())
+        // 2. Digest 401 challenge + 200 replay
+        activeTls.server.enqueue(
+            MockResponse.Builder()
+                .code(Status.UNAUTHORIZED.code)
+                .addHeader(
+                    HttpHeaderName.WWW_AUTHENTICATE.rawName,
+                    "Digest realm=\"example\", nonce=\"example-nonce-1\", qop=\"auth\", algorithm=SHA-256",
+                )
+                .build(),
+        )
+        activeTls.server.enqueue(MockResponse.Builder().code(Status.OK.code).body("digest-ok").build())
+        // 3. OAuth 2.0 token response + 200 protected resource
+        activeTls.server.enqueue(
+            MockResponse.Builder()
+                .code(Status.OK.code)
+                .addHeader(HttpHeaderName.CONTENT_TYPE.toString(), CommonMediaTypes.APPLICATION_JSON.toString())
+                .body("""{"access_token":"example-access-token","token_type":"Bearer","expires_in":3600}""")
+                .build(),
+        )
+        activeTls.server.enqueue(MockResponse.Builder().code(Status.OK.code).body("oauth-ok").build())
+
+        activeTls.createTrustedTransport().use { transport ->
+            assertEquals("basic-ok", callWithBasicAuth(transport, activeTls.server.url("/v1/basic").toUrl()))
+            assertEquals("digest-ok", callWithDigestAuth(transport, activeTls.server.url("/v1/digest").toUrl()))
+            assertEquals(
+                "oauth-ok",
+                callWithClientCredentials(
+                    transport = transport,
+                    serde = serde,
+                    tokenUrl = activeTls.server.url("/oauth/token").toString(),
+                    endpoint = activeTls.server.url("/v1/protected").toUrl(),
+                ),
+            )
+        }
+
+        val basicReq = activeTls.server.takeRequest()
+        assertTrue(basicReq.headers["Authorization"].orEmpty().startsWith("Basic "))
+
+        val digestInitial = activeTls.server.takeRequest()
+        assertNull(digestInitial.headers["Authorization"])
+        val digestReplay = activeTls.server.takeRequest()
+        val digestHeader = digestReplay.headers["Authorization"].orEmpty()
+        assertTrue(digestHeader.startsWith("Digest "), "expected Digest header, got $digestHeader")
+        assertTrue(digestHeader.contains("realm=\"example\""), digestHeader)
+        assertTrue(digestHeader.contains("nonce=\"example-nonce-1\""), digestHeader)
+
+        val tokenReq = activeTls.server.takeRequest()
+        assertEquals("/oauth/token", tokenReq.url.encodedPath)
+        assertTrue(tokenReq.headers["Authorization"].orEmpty().startsWith("Basic "))
+        assertEquals("grant_type=client_credentials", tokenReq.body?.utf8())
+
+        val protectedReq = activeTls.server.takeRequest()
+        assertEquals("/v1/protected", protectedReq.url.encodedPath)
+        assertEquals("Bearer example-access-token", protectedReq.headers["Authorization"])
+    }
 }

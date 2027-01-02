@@ -27,10 +27,13 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  *     `?`/`#`/`/`/`\`, whitespace, or control characters), then parsed via
  *     `url.toExternalForm().toHttpUrl()` so `ws:`/`wss:` are rejected identically to
  *     [org.dexpace.sdk.transport.okhttp.OkHttpTransport.canSend]. Any [IllegalArgumentException]
- *     from OkHttp is rethrown with only [UrlRedactor.redact] and no native cause (TRANSPORT-38,
+ *     from OkHttp is rethrown with only [UrlRedactor.origin] and no native cause (TRANSPORT-38,
  *     XCUT-19).
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [RESTRICTED_HEADERS] (which OkHttp
- *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
+ *     computes from the body / connection) and logging any header OkHttp's grammar rejects. When
+ *     [sendIdentityAcceptEncoding] is `true` (SDK-managed clients only; caller-supplied clients are
+ *     left untouched) and the request sets no `Accept-Encoding`, adds `Accept-Encoding: identity`
+ *     so OkHttp does not add `gzip` and inflate responses behind the pipeline's back (TRANSPORT-39).
  *  3. Method + body: an SDK body is wrapped in [SdkRequestBodyAdapter]. Body-less POST/PUT/PATCH
  *     requests receive an empty zero-length body per
  *     [OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent] (TRANSPORT-26).
@@ -40,6 +43,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
 internal class RequestAdapter(
     private val logger: ClientLogger,
     droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
+    private val sendIdentityAcceptEncoding: Boolean = false,
 ) {
     private val headerPolicy =
         OutboundHeaderPolicy(
@@ -58,7 +62,7 @@ internal class RequestAdapter(
                 Request.Builder().url(httpUrl)
             } catch (_: IllegalArgumentException) {
                 // Intentionally omit the native cause: its message can quote unredacted URL parts (XCUT-19).
-                throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.redact(url)}")
+                throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.origin(url)}")
             }
         headerPolicy.copyHeaders(
             headers = request.headers,
@@ -69,7 +73,10 @@ internal class RequestAdapter(
         ) { name, value ->
             builder.addHeader(name, value)
         }
-        val methodToken = request.method.token
+        if (sendIdentityAcceptEncoding && request.headers.get("Accept-Encoding") == null) {
+            builder.header("Accept-Encoding", "identity")
+        }
+        val methodToken = request.method.name
         val body = request.body
         val explicitContentType = request.headers.get("Content-Type")
         val okhttpBody =

@@ -56,6 +56,7 @@ internal object OrderResolver {
      * Resolves [nodes] using Kahn's algorithm, always dequeuing the ready node with the smallest
      * `(entryIndex, regSeq)` key.
      */
+    @JvmSynthetic
     internal fun <T> resolve(nodes: List<Node<T>>): Resolution<T> {
         if (nodes.isEmpty()) {
             return Resolution(emptyList(), emptyList(), emptyList())

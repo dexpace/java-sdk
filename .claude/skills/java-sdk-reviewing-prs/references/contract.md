@@ -4,9 +4,8 @@ The angle that reads the change from outside, as each consumer meets it: the pub
 declarations of each published module, their binary compatibility, the Java caller's view of them,
 the SPIs a third party implements (`HttpTransport` in
 `sdk-core/src/main/kotlin/org/dexpace/sdk/core/client/HttpTransport.kt`,
-`IoProvider`, `Serde`), `ServiceLoader` registration, the consumer shrink rules, and each module's
-JVM target. Each changes on purpose or not at all. It loads `java-sdk-changing-the-public-api` and
-`java-sdk-shipping-prs`.
+`IoProvider`, `Serde`), the consumer shrink rules, and each module's JVM target. Each changes on
+purpose or not at all. It loads `java-sdk-changing-the-public-api` and `java-sdk-shipping-prs`.
 
 1. Diff each module's `<module>/api/<module>.api` between `$main` and the head, and read each
    removed line by its class, name and descriptor
@@ -29,11 +28,11 @@ JVM target. Each changes on purpose or not at all. It loads `java-sdk-changing-t
    two transports, a builder and its `newBuilder()`.
 5. Read a Java-8 module's class files for major version 52 (`javap -v <class> | grep major`), and a
    module whose target moved for all three overrides `CLAUDE.md` names.
-6. Hold each service registration the change adds or moves
-   (`sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider` is one)
-   to the class it names, and each class reached by reflection or `ServiceLoader` to the module's
-   consumer rules (`sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro` is one),
-   which `sdk-shrink-test` checks under R8.
+6. Hold each class reached by reflection or generic `TypeRef` capture to the module's consumer
+   rules (`sdk-core/src/main/resources/META-INF/proguard/sdk-core.pro` and
+   `sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro` are examples), which
+   `sdk-shrink-test` checks under R8, and verify published ABI dependency scopes through
+   `sdk-consumer-test`.
 
 The matrix is each surface with its diff on both trees and where the PR states it.
 

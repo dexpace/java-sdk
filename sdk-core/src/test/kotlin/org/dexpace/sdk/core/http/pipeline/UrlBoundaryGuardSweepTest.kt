@@ -23,22 +23,20 @@ import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.request.setQueryParam
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlResolver
 import org.dexpace.sdk.core.internal.UrlSyntax
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.pagination.LinkHeaderPaginationStrategy
-import org.dexpace.sdk.core.pagination.PageResult
+import org.dexpace.sdk.core.pagination.Page
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.pagination.Paginator
-import org.dexpace.sdk.core.pagination.RequestRebuilder
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.management.ManagementFactory
 import java.net.MalformedURLException
@@ -46,7 +44,6 @@ import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -64,11 +61,6 @@ import kotlin.test.assertTrue
  */
 class UrlBoundaryGuardSweepTest {
     private val defaultCanSendTransport = HttpTransport { req, _ -> okResponse(req) }
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun tryUrl(
         protocol: String,
@@ -141,7 +133,7 @@ class UrlBoundaryGuardSweepTest {
         }
 
     @Test
-    fun `fused authority and non-slash path is rejected across UrlSyntax, Origin, RequestRebuilder, and UrlRedactor`() {
+    fun `fused authority and non-slash path is rejected across UrlSyntax, Origin, setQueryParam, and UrlRedactor`() {
         val goodRoot = URL("http://good.example/v1")
         val trustedPipeline =
             HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
@@ -173,8 +165,8 @@ class UrlBoundaryGuardSweepTest {
             assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(fusedUrl), "$label: targetOrigin")
 
             assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(fusedUrl), "$label: UrlRedactor.redact")
-            assertFailsWith<MalformedURLException>("$label: RequestRebuilder.setQueryParam must reject fused URL") {
-                RequestRebuilder.setQueryParam(fusedUrl, "page", "2")
+            assertFailsWith<MalformedURLException>("$label: setQueryParam must reject fused URL") {
+                setQueryParam(fusedUrl, "page", "2")
             }
         }
 
@@ -205,7 +197,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(fusedUrl)
+                            .rewrittenUrl(fusedUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -240,7 +232,7 @@ class UrlBoundaryGuardSweepTest {
                     okResponse(req)
                 },
             ).build()
-        val items = Paginator(paginatorPipeline, initial, singleNextTargetStrategy(nextUrl)).items().toList()
+        val items = Paginator(paginatorPipeline, initial, singleNextTargetStrategy(nextUrl)).toList()
         assertEquals(listOf("page-1"), items, "$label: pipeline paginator must stop at page 1")
         assertEquals(1, pipelineSeen.size, "$label: transport must not receive page 2")
 
@@ -250,15 +242,15 @@ class UrlBoundaryGuardSweepTest {
                 senderSeen.add(req)
                 okResponse(req)
             }
-        val senderItems = Paginator(bareSender, initial, singleNextTargetStrategy(nextUrl)).items().toList()
+        val senderItems = Paginator(bareSender, initial, singleNextTargetStrategy(nextUrl)).toList()
         assertEquals(listOf("page-1"), senderItems, "$label: bare Sender paginator must stop at page 1")
         assertEquals(1, senderSeen.size, "$label: bare Sender must not receive page 2")
     }
 
     @Test
-    fun `RequestRebuilder setQueryParam never promotes empty or userinfo-only authority paths into hosts`() {
+    fun `setQueryParam never promotes empty or userinfo-only authority paths into hosts`() {
         val emptyAuth = URL("http", "", -1, "evil.example/steal?page=1#frag")
-        val rebuiltEmpty = RequestRebuilder.setQueryParam(emptyAuth, "page", "2")
+        val rebuiltEmpty = setQueryParam(emptyAuth, "page", "2")
         assertEquals("", rebuiltEmpty.authority)
         assertEquals("", rebuiltEmpty.host)
         assertTrue(UrlSyntax.hasNoAuthority(rebuiltEmpty))
@@ -267,7 +259,7 @@ class UrlBoundaryGuardSweepTest {
         assertEquals("frag", rebuiltEmpty.ref)
 
         val userinfoOnlySlash = URL("http://x@/p?page=1")
-        val rebuiltUserinfoSlash = RequestRebuilder.setQueryParam(userinfoOnlySlash, "page", "2")
+        val rebuiltUserinfoSlash = setQueryParam(userinfoOnlySlash, "page", "2")
         assertEquals("x@", rebuiltUserinfoSlash.authority)
         assertEquals("", rebuiltUserinfoSlash.host)
         assertEquals("/p", rebuiltUserinfoSlash.path)
@@ -275,7 +267,7 @@ class UrlBoundaryGuardSweepTest {
 
         tryUrl("http", "x@", -1, "evil.example/steal?page=1")?.let { userinfoNonSlash ->
             assertFailsWith<MalformedURLException>("x@ with non-slash path must not promote path into host") {
-                RequestRebuilder.setQueryParam(userinfoNonSlash, "page", "2")
+                setQueryParam(userinfoNonSlash, "page", "2")
             }
         }
     }
@@ -290,7 +282,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(url)
+                            .rewrittenUrl(url)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -359,7 +351,7 @@ class UrlBoundaryGuardSweepTest {
                     .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer SEED_TOKEN")
                     .build()
 
-            val items = Paginator(pipeline, initial, strategy).items().toList()
+            val items = Paginator(pipeline, initial, strategy).toList()
             assertEquals(listOf("page-1"), items, "$label: pipeline paginator must stop before page 2")
             assertEquals(1, pipelineSeen.size, "$label: transport must not receive page 2")
 
@@ -370,7 +362,7 @@ class UrlBoundaryGuardSweepTest {
                     lambdaSeen.add(req)
                     okResponse(req)
                 }
-            Paginator(lambdaSender, initial, singleNextTargetStrategy(nextUrl)).items().toList()
+            Paginator(lambdaSender, initial, singleNextTargetStrategy(nextUrl)).toList()
             if (lambdaSeen.size > 1) {
                 val page2 = lambdaSeen[1]
                 assertNull(page2.headers.get(HttpHeaderName.AUTHORIZATION), "$label: lambda page 2 must drop auth")
@@ -398,7 +390,6 @@ class UrlBoundaryGuardSweepTest {
                 .build()
         val twoAtItems =
             Paginator(twoAtPipeline, initial, singleNextTargetStrategy(URL("http://a@b@other.example/p2")))
-                .items()
                 .toList()
         assertEquals(listOf("page-1", "page-2"), twoAtItems)
         assertEquals("http://other.example/p2", twoAtSeen[1].url.toExternalForm())
@@ -682,8 +673,8 @@ class UrlBoundaryGuardSweepTest {
             assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(url), "$label: targetOrigin")
 
             assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(url), "$label: UrlRedactor.redact")
-            assertFailsWith<MalformedURLException>("$label: RequestRebuilder.setQueryParam must reject") {
-                RequestRebuilder.setQueryParam(url, "page", "2")
+            assertFailsWith<MalformedURLException>("$label: setQueryParam must reject") {
+                setQueryParam(url, "page", "2")
             }
         }
         assertEquals(
@@ -711,7 +702,7 @@ class UrlBoundaryGuardSweepTest {
                     .addSecretQueryParameter("api_key")
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder()
-                            .url(delimiterUrl)
+                            .rewrittenUrl(delimiterUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     }
@@ -734,7 +725,7 @@ class UrlBoundaryGuardSweepTest {
         val noSecretEvents = mutableListOf<SecretStripped>()
         val noSecretTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         HttpPipeline.builder(noSecretTransport)
-            .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(cleanDelimiterUrl).build() }
+            .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().rewrittenUrl(cleanDelimiterUrl).build() }
             .addEventSink(secretStrippedSink(noSecretEvents))
             .build()
             .send(Request.builder().get().url(goodRoot).build())
@@ -749,6 +740,10 @@ class UrlBoundaryGuardSweepTest {
         val noSecretMalformedUrls =
             buildList {
                 add("fused path" to URL("http", "good.example", -1, "@evil.example/steal"))
+                add(
+                    "fused path with non-URI query space" to
+                        URL("http", "good.example", -1, "@evil.example/steal?q=a b"),
+                )
                 tryUrl("http", "good.example?x=1", -1, "/steal")?.let { add("authority query delimiter" to it) }
                 tryUrl("http", "good.example#frag", -1, "/steal")?.let { add("authority fragment delimiter" to it) }
                 tryUrl("http", "good.example\\evil", -1, "/steal")?.let { add("authority backslash delimiter" to it) }
@@ -760,7 +755,7 @@ class UrlBoundaryGuardSweepTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .onRequest(Position.CALL) { req, call ->
-                        call.detachedSideSender.send(Request.builder().get().url(badUrl).build()).close()
+                        call.detachedSideSender.send(Request.builder().get().rewrittenUrl(badUrl).build()).close()
                         req
                     }
                     .addEventSink(secretStrippedSink(sideEvents))
@@ -798,7 +793,7 @@ class UrlBoundaryGuardSweepTest {
                     val sideReq =
                         Request.builder()
                             .get()
-                            .url(badUrl)
+                            .rewrittenUrl(badUrl)
                             .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
                             .build()
                     val err =
@@ -930,7 +925,7 @@ class UrlBoundaryGuardSweepTest {
                         .build()
                 }
             val redirectPipeline = HttpPipeline.builder(redirectTransport).build()
-            redirectPipeline.send(Request.builder().get().url(base).build()).use { resp ->
+            redirectPipeline.send(Request.builder().get().rewrittenUrl(base).build()).use { resp ->
                 assertEquals(302, resp.status.code, "$label: Redirect must not follow relative Location")
             }
             assertEquals(1, redirectTransport.requestCount, "$label: Redirect must issue only 1 request")
@@ -946,8 +941,8 @@ class UrlBoundaryGuardSweepTest {
                 }
             val pagePipeline = HttpPipeline.builder(pageTransport).build()
             val strategy = LinkHeaderPaginationStrategy<String>(itemsExtractor = { listOf("page-1") })
-            val pageReq = Request.builder().get().url(base).build()
-            val items = Paginator(pagePipeline, pageReq, strategy).items().toList()
+            val pageReq = Request.builder().get().rewrittenUrl(base).build()
+            val items = Paginator(pagePipeline, pageReq, strategy).toList()
             assertEquals(listOf("page-1"), items, "$label: Paginator must stop at page 1")
             assertEquals(1, pageTransport.requestCount, "$label: Paginator must issue only 1 request")
         }
@@ -1115,7 +1110,7 @@ class UrlBoundaryGuardSweepTest {
                 HttpPipeline.builder(transport)
                     .install(Tracing.create(tracer))
                     .build()
-            pipeline.send(Request.builder().get().url(badUrl).build()).close()
+            pipeline.send(Request.builder().get().rewrittenUrl(badUrl).build()).close()
 
             val attemptSpan = tracer.spans[1]
             assertEquals(UrlRedactor.MALFORMED, attemptSpan.initialAttributes["url.full"], "$badUrl")
@@ -1175,14 +1170,14 @@ class UrlBoundaryGuardSweepTest {
         assertEquals("a/b//c@d", UrlRedactor.redact("a/b//c@d"))
     }
 
-    private fun singleNextTargetStrategy(nextUrl: URL): PaginationStrategy<String> {
+    private fun singleNextTargetStrategy(nextUrl: URL): PaginationStrategy<Page<String>> {
         var page = 0
-        return PaginationStrategy { _, initial ->
+        return PaginationStrategy { response, initial ->
             page++
             if (page == 1) {
-                PageResult(listOf("page-1"), initial.newBuilder().url(nextUrl).build())
+                Page(response, listOf("page-1"), initial.newBuilder().rewrittenUrl(nextUrl).build())
             } else {
-                PageResult(listOf("page-$page"), null)
+                Page(response, listOf("page-$page"), null)
             }
         }
     }

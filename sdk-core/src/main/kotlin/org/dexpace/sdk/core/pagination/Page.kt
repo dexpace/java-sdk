@@ -10,79 +10,58 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import java.io.Closeable
-import java.io.IOException
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.immutableList
 
 /**
- * A single page of results that holds the live transport [Response].
+ * A single materialized page of results produced by a [PaginationStrategy].
  *
- * `Page` carries two kinds of state with different lifetimes:
+ * `Page` is a plain value: it holds no live [Response] and no network connection, so callers never
+ * close it and breaking out of a page loop early never leaks a connection. The pagination engine
+ * closes the underlying [Response] immediately after [PaginationStrategy.parse] returns.
  *
- * - **Materialized/derived state that survives [close].** [items] are already drained from the
- *   response body into a `List<T>`, and [statusCode], [headers] and [request] are derived from
- *   the [Response] object (which outlives [close] — closing only releases the body/connection).
- *   All of these remain readable after [close].
- * - **The raw [response] body/connection, valid only until [close].** Reading [response] (its
- *   body stream, in particular) is only safe while the page is "current"; once the page is
- *   closed the body/connection is released.
+ * This class is `open` so generated code and callers can subclass it to carry typed envelope
+ * fields alongside [items] (for example a total count, cursor, or metadata object):
  *
- * Paging metadata covers HATEOAS links ([nextLink], [previousLink], [firstLink], [lastLink])
- * and an opaque [continuationToken]; strategy-produced pages leave the link/token fields `null`
- * (the strategy folds that state into the next request).
- *
- * ## Ownership and closing
- *
- * Whoever pulls a `Page` owns closing it. The SDK handles this for you on both common paths:
- *
- * - **Item-level** iteration ([PagedIterable.iterator], [Paginator.items], the `stream`
- *   variants) closes each page automatically — it copies the materialized [items], closes the
- *   page, then yields the items, so item consumers carry no close burden and a partial consume
- *   never strands a connection.
- * - **Page-level** iteration ([PagedIterable.byPage] / [Paginator.byPage]) returns an
- *   auto-closing [CloseablePages] view; wrap it in `use { }` / try-with-resources so an early
- *   break still releases the held page.
- *
- * A `Page` handed to you directly (e.g. by a [FirstPageFetcher]) is owned by the SDK once built;
- * fetchers must NOT close the [Response] themselves.
+ * ```kotlin
+ * class ListPetsPage(
+ *     response: Response,
+ *     val body: ListPetsResponse,
+ *     nextRequest: Request?,
+ * ) : Page<Pet>(response, body.data, nextRequest)
+ * ```
  *
  * @param T Element type carried in [items].
- * @property response Live transport response backing this page; its body/connection is valid
- *   only until [close].
- * @property items Items on the page, fully materialized; survive [close]. Never `null`; may be empty.
- * @property continuationToken Opaque cursor for the next page, or `null`.
- * @property nextLink HATEOAS `rel="next"` link, or `null`.
- * @property previousLink HATEOAS `rel="prev"` link, or `null`.
- * @property firstLink HATEOAS `rel="first"` link, or `null`.
- * @property lastLink HATEOAS `rel="last"` link, or `null`.
+ * @param response Response this page was parsed from; only [status], [headers], and [request] are
+ *   copied out of it, and [response] itself is not retained.
+ * @param items Materialized items for this page; stored as an unmodifiable copy.
+ * @property nextRequest Request for the next page, or `null` at end of stream. Send a saved
+ *   `nextRequest` only through [Paginator.pagesFrom] or [AsyncPaginator.forEachPageFromAsync] so
+ *   the initial request's origin trust rules and options apply — sending it directly through a
+ *   `Sender` would treat its host as trusted and send the caller's credentials there. To persist
+ *   a bookmark across processes, save its URL and body and reconstruct the [Request] when resuming.
  */
-public class Page<T>
-    @JvmOverloads
-    constructor(
-        public val response: Response,
-        public val items: List<T>,
-        public val continuationToken: String? = null,
-        public val nextLink: String? = null,
-        public val previousLink: String? = null,
-        public val firstLink: String? = null,
-        public val lastLink: String? = null,
-    ) : Closeable {
-        /** HTTP status code, derived from [response]; survives [close]. */
-        public val statusCode: Int get() = response.status.code
+public open class Page<T>(
+    response: Response,
+    items: List<T>,
+    public val nextRequest: Request?,
+) {
+    /** Unmodifiable items on this page, in server-defined order. Never `null`; may be empty. */
+    public val items: List<T> = immutableList(items)
 
-        /** Response headers, derived from [response]; survive [close]. */
-        public val headers: Headers get() = response.headers
+    /** HTTP status returned for this page. */
+    public val status: Status = response.status
 
-        /** Request that produced this page, derived from [response]; survives [close]. */
-        public val request: Request get() = response.request
+    /** Response headers returned for this page. */
+    public val headers: Headers = response.headers
 
-        /**
-         * Releases the underlying [response] body/connection. [items], [statusCode], [headers]
-         * and [request] remain readable afterwards; only the raw [response] body becomes invalid.
-         *
-         * @throws IOException If the response's close fails.
-         */
-        @Throws(IOException::class)
-        override fun close() {
-            response.close()
-        }
-    }
+    /**
+     * Request as sent for this page.
+     *
+     * Because this is the wire request after pipeline plugins ran, it carries the per-call
+     * credential and idempotency key of that exchange. Always build next-page requests from the
+     * strategy's `initialRequest` template rather than from `Page.request` — a server that
+     * recognises the prior idempotency key would answer a second `POST` with the first page.
+     */
+    public val request: Request = response.request
+}

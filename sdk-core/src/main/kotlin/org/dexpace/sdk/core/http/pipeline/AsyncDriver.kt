@@ -10,9 +10,12 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.applyReachedServer
 import org.dexpace.sdk.core.client.nanosUntilOnClock
+import org.dexpace.sdk.core.client.toSdkException
+import org.dexpace.sdk.core.client.withoutForkFrame
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.instrumentation.foldFailure
@@ -21,6 +24,7 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUndeliveredResult
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -47,8 +51,10 @@ internal object AsyncDriver {
      * propagator that throws fails the returned future, as any other user code of the call does,
      * instead of the caller (ASYNC-2).
      */
+    @JvmSynthetic
     internal inline fun capturing(
         plan: CallPlan,
+        forCaller: Boolean = true,
         send: (CapturedContext) -> CompletableFuture<Response>,
     ): CompletableFuture<Response> {
         val captured =
@@ -57,18 +63,27 @@ internal object AsyncDriver {
             } catch (vm: VirtualMachineError) {
                 throw vm
             } catch (t: Throwable) {
-                return Futures.failed(wrapForeignCancellation(t))
+                val wrapped = wrapForeignCancellation(t)
+                val reported =
+                    if (forCaller && wrapped is IOException) {
+                        wrapped.toSdkException(null, defaultReached = false)
+                    } else {
+                        wrapped
+                    }
+                return Futures.failed(reported)
             }
         return send(captured)
     }
 
+    @JvmSynthetic
     internal fun start(
         call: Call,
         executor: Executor,
+        forCaller: Boolean = true,
     ): CallFuture {
         call.markAsync()
         call.phase = Call.PHASE_QUEUED
-        val future = CallFuture(call, executor)
+        val future = CallFuture(call, executor, forCaller)
         try {
             startCallSpan(call)
             executor.execute(QueuedCall.timing(call, future) ?: future)
@@ -193,16 +208,16 @@ private class QueuedCall(
  *   cancelled and the future failed with what it threw, unless the call already ended, so a call it
  *   already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
  *   the first task, after closing a response its future already holds, which nobody receives
- *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback
- *   or a scheduler's timer task, where `CompletableFuture` or the scheduler catches it and nobody
- *   reads it: the future fails with it unless the call already ended, when nothing holds it
- *   (#602). A scheduler that rejects Retry's backoff fails the call the same way, so the retryable
- *   response it was waiting to re-send is closed, not returned (#317 records this for the deleted
- *   RetryRecovery).
+ *   (SEAM-30); to the thread dispatching a resumption, or via the thread's uncaught-exception
+ *   handler inside a stage's completion callback or a scheduler's timer task where
+ *   `CompletableFuture` or the scheduler would otherwise swallow a rethrow (PIPE-57). A scheduler
+ *   that rejects Retry's backoff fails the call the same way, so the retryable response it was
+ *   waiting to re-send is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
 internal class CallFuture(
     private val call: Call,
     private val executor: Executor,
+    private val forCaller: Boolean = true,
 ) : ExternalCompletionFuture<Response>(), EngineDriver, Runnable {
     @Volatile
     @field:JvmSynthetic
@@ -256,6 +271,7 @@ internal class CallFuture(
      * so it is aborted here too and no handler of an expired call runs; whichever abort comes second does
      * nothing, and the future fails on whichever of the two threads gets to it first.
      */
+    @JvmSynthetic
     internal fun runExpired() {
         call.cancel(byDeadline = true)
         if (call.isCancelled) {
@@ -277,33 +293,36 @@ internal class CallFuture(
     }
 
     /** Fails the future of a call whose deadline passed before [executor] ran it. */
+    @JvmSynthetic
     internal fun completeExpired() {
-        completeExceptionallyInternal(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
+        fail(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
     }
 
     private fun runFirstSegment() {
-        val scope =
+        call.withoutForkFrame {
+            val scope =
+                try {
+                    EventLoopCheck.checkCurrentThread()
+                    call.context.restore()
+                } catch (t: Throwable) {
+                    failUnstarted(t)
+                    return
+                }
+            var outcome: Any? = null
+            var failure: Throwable? = null
             try {
-                EventLoopCheck.checkCurrentThread()
-                call.context.restore()
+                outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
             } catch (t: Throwable) {
-                failUnstarted(t)
-                return
+                failure = t
             }
-        var outcome: Any? = null
-        var failure: Throwable? = null
-        try {
-            outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
-        } catch (t: Throwable) {
-            failure = t
-        }
-        failure = scope.closeAfter(failure)
-        when {
-            outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
-            failure == null -> deliverResponse(outcome as Response)
-            else -> {
-                val reported = closeSuppressing(outcome as Response?, failure)
-                deliverFailure(reported)
+            failure = scope.closeAfter(failure)
+            when {
+                outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
+                failure == null -> deliverResponse(outcome as Response)
+                else -> {
+                    val reported = closeSuppressing(outcome as Response?, failure)
+                    deliverFailure(reported)
+                }
             }
         }
     }
@@ -373,12 +392,24 @@ internal class CallFuture(
      * one it already started stops there and sends nothing more, and its unwinding reports this
      * failure, as a call whose resumption the executor failed does.
      */
+    @JvmSynthetic
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
         val reported = rejectionError ?: wrapForeignCancellation(error)
-        completeExceptionallyInternal(reported)
+        fail(reported)
         endSpanOfUnstartedCall(reported)
+    }
+
+    private fun fail(error: Throwable): Boolean {
+        applyReachedServer(call, error)
+        val toDeliver =
+            if (forCaller && error is IOException) {
+                error.toSdkException(call)
+            } else {
+                error
+            }
+        return completeExceptionallyInternal(toDeliver)
     }
 
     private fun deliverResponse(response: Response) {
@@ -394,12 +425,12 @@ internal class CallFuture(
             recordRejection(mapped)
             val reported = attachDistinctFailure(rejectionError ?: mapped, mapped)
             if (unwindingFuture.get() !== this) {
-                completeExceptionallyInternal(reported)
+                fail(reported)
             }
             throw reported
         }
         if (unwindingFuture.get() !== this) {
-            completeExceptionallyInternal(rejectionError ?: mapped)
+            fail(rejectionError ?: mapped)
         }
     }
 
@@ -456,7 +487,7 @@ internal class CallFuture(
                 winning is VirtualMachineError -> winning
                 else -> null
             }
-        completeExceptionallyInternal(winning)
+        fail(winning)
         if (toThrow != null) {
             throw toThrow
         }

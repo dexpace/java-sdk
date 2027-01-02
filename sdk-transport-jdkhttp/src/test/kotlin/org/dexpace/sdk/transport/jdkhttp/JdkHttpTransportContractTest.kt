@@ -18,7 +18,9 @@ import okhttp3.tls.HeldCertificate
 import okio.Buffer
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -28,13 +30,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.awaitCondition
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.dexpace.sdk.transport.jdkhttp.internal.DrainOnCloseBodySubscriber
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,7 +44,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
@@ -98,11 +96,6 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * by the 407 proxy-auth tests in `JdkHttpTransportTest`.
  */
 class JdkHttpTransportContractTest : HttpTransportContract() {
-    @BeforeEach
-    fun installIoProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override val isNonBlockingTransport: Boolean = true
 
     override val rejectsNonUriUrls: Boolean = true
@@ -370,7 +363,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             val noAuthReq = Request.builder().method(Method.GET).url(server.url("/m18-all-basic").toUrl()).build()
             transport.execute(noAuthReq, Call.NONE).use { resp ->
                 assertEquals(200, resp.status.code)
-                assertEquals("authed", resp.body?.string())
+                assertEquals("authed", resp.body.string())
             }
             assertNull(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).headers["Authorization"])
             val second = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -419,7 +412,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build())
         val proxyOpts =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress.createUnresolved("unused-proxy.invalid", 8080))
                 .username("pu")
                 .password("pp")
@@ -486,7 +478,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     "managed without credentials" to {
                         managedTransportWithProxy(
                             ProxyOptions.builder()
-                                .type(ProxyOptions.Type.HTTP)
                                 .address(proxyAddr)
                                 .build(),
                         )
@@ -494,7 +485,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     "managed with credentials under default disabled Basic tunneling" to {
                         managedTransportWithProxy(
                             ProxyOptions.builder()
-                                .type(ProxyOptions.Type.HTTP)
                                 .address(proxyAddr)
                                 .username("proxy-user")
                                 .password("proxy-pass")
@@ -521,7 +511,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     val req = Request.builder().method(Method.GET).url(URL("https://origin.invalid/secret")).build()
                     transport.execute(req, Call.NONE).use { resp ->
                         assertEquals(407, resp.status.code, label)
-                        assertEquals("", resp.body?.string(), "$label: body must be empty, not NPE")
+                        assertEquals("", resp.body.string(), "$label: body must be empty, not NPE")
                         assertEquals("Basic realm=\"proxy\"", resp.headers.get("Proxy-Authenticate"), label)
                     }
                 }
@@ -564,7 +554,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             val start = System.nanoTime()
             transport.close()
             assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1), "close() must not wait for the body")
-            assertEquals(lines, response.body?.string())
+            assertEquals(lines, response.body.string())
         }
     }
 
@@ -605,7 +595,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             .use { transport ->
                 transport.execute(getRequest("/huge-rt"), Call.NONE).use { resp ->
                     assertEquals(200, resp.status.code)
-                    assertEquals("huge-timeout-ok", resp.body?.string())
+                    assertEquals("huge-timeout-ok", resp.body.string())
                 }
             }
     }
@@ -647,13 +637,9 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             val openResponse = closedTransport.execute(getRequest("/post-close-read"), Call.NONE)
             closedTransport.close()
             openResponse.use { resp ->
-                val failure = expectFailure { resp.body?.string() }
-                assertInstanceOf(
-                    NetworkException::class.java,
-                    failure,
-                    "post-close read timeout must fail with NetworkException, got $failure",
-                )
-                assertInstanceOf(SocketTimeoutException::class.java, failure.cause)
+                val failure = expectFailure { resp.body.string() }
+                val net = org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(failure)
+                assertInstanceOf(SocketTimeoutException::class.java, net.cause)
             }
         } finally {
             release.countDown()
@@ -677,7 +663,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         Thread.currentThread().contextClassLoader = sentinelLoader
         try {
             transport.execute(getRequest("/watchdog-ccl"), Call.NONE).use { resp ->
-                assertEquals("hello", resp.body?.string())
+                assertEquals("hello", resp.body.string())
             }
         } finally {
             Thread.currentThread().contextClassLoader = previousCcl
@@ -774,9 +760,9 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             server.enqueue(MockResponse.Builder().body("piped").build())
             server.enqueue(MockResponse.Builder().headersDelay(10, TimeUnit.SECONDS).build())
             JdkHttpTransport.builder().responseTimeout(Duration.ofSeconds(2)).build().use { transport ->
-                transport.execute(getRequest("/direct"), Call.NONE).use { assertEquals("direct", it.body?.string()) }
+                transport.execute(getRequest("/direct"), Call.NONE).use { assertEquals("direct", it.body.string()) }
                 HttpPipeline.builder(transport).build().send(getRequest("/piped"))
-                    .use { assertEquals("piped", it.body?.string()) }
+                    .use { assertEquals("piped", it.body.string()) }
                 val failure = expectFailure { transport.execute(getRequest("/held"), Call.NONE).close() }
                 assertInstanceOf(NetworkException::class.java, failure)
             }
@@ -847,12 +833,12 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             https.dispatcher = fixedAnswer(MockResponse.Builder().body(Buffer().write(ByteArray(4_000_000))).build())
             repeat(30) {
                 transport.execute(Request.get(https.url("/large").toString()), Call.NONE).use { response ->
-                    response.body?.source()?.readByteArray(1_000)
+                    response.body.source().readByteArray(1_000)
                 }
             }
             https.dispatcher = fixedAnswer(MockResponse.Builder().body("small").build())
             transport.execute(Request.get(https.url("/small").toString()), Call.NONE).use { response ->
-                assertEquals("small", response.body?.string())
+                assertEquals("small", response.body.string())
             }
         }
     }
@@ -999,7 +985,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                         }
                     assertEquals(ending == "refused" && supportsNativeAbortBeforeHeaders, response != null, ending)
                     awaitCondition("the writer of the upload ($ending, async=$async)") { writing.get() == 0 }
-                    response?.use { assertEquals("too large", it.body?.string()) }
+                    response?.use { assertEquals("too large", it.body.string()) }
                 }
             }
         }
@@ -1023,7 +1009,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             val client = HttpClient.newBuilder().sslContext(clientCerts.sslContext()).build()
             val transport = JdkHttpTransport.create(client)
             val getSmall = Request.get(https.url("/small").toString())
-            val small = Callable { transport.execute(getSmall, Call.NONE).use { it.body?.string() } }
+            val small = Callable { transport.execute(getSmall, Call.NONE).use { it.body.string() } }
             assertEquals("small", small.call())
             val resume = CountDownLatch(1)
             val paused = CountDownLatch(1)
@@ -1078,10 +1064,14 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 val stored = sends.map { it(steady, once) }
                 val stopped = sends.map { it(stalled, once) }
                 val expired = sends.map { it(steady, short) }
-                stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body?.string()) } }
-                stopped.forEach { assertInstanceOf(NetworkException::class.java, expectFailure { it.get() }.cause) }
+                stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body.string()) } }
+                stopped.forEach {
+                    org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(expectFailure { it.get() }.cause!!)
+                }
                 expired.forEach {
-                    assertInstanceOf(DeadlineExceededException::class.java, expectFailure { it.get() }.cause)
+                    org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(
+                        expectFailure { it.get() }.cause!!,
+                    )
                 }
             }
         } finally {
@@ -1194,7 +1184,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
 
             val opts =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxy.hostName, proxy.port))
                     .username("proxy-user")
                     .password("proxy-password")
@@ -1208,7 +1197,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     val req = Request.builder().method(Method.GET).url(URL("https://localhost:4443/secret")).build()
                     transport.execute(req, Call.NONE).use { resp ->
                         assertEquals(200, resp.status.code)
-                        assertEquals("tunnel-ok", resp.body?.string())
+                        assertEquals("tunnel-ok", resp.body.string())
                     }
                 }
 
@@ -1292,7 +1281,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         MockWebServer().use { proxy ->
             proxy.start()
             val proxyAddr = InetSocketAddress(proxy.hostName, proxy.port)
-            val proxyOpts = ProxyOptions.builder().type(ProxyOptions.Type.HTTP).address(proxyAddr).build()
+            val proxyOpts = ProxyOptions.builder().address(proxyAddr).build()
             val transports =
                 listOf(
                     "managed-plain-proxy" to { JdkHttpTransport.builder().proxy(proxyOpts).build() },
@@ -1336,7 +1325,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 "managed-tunnel" to { proxy ->
                     val opts =
                         ProxyOptions.builder()
-                            .type(ProxyOptions.Type.HTTP)
                             .address(InetSocketAddress(proxy.hostName, proxy.port))
                             .build()
                     JdkHttpTransport.builder()
@@ -1563,11 +1551,19 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         assertTrue(interruptedAfter, "submitting thread interrupt flag must remain untouched")
         val thrown = awaitAsyncFailure(stage.toCompletableFuture())
-        assertSame(
-            rawCause,
-            thrown,
-            "active executeAsync call with ambient interrupt must surface raw body IOException unchanged, got $thrown",
+        assertFalse(
+            thrown is InterruptedIOException,
+            "active executeAsync call must ignore submitting thread interrupt, got $thrown",
         )
+        assertInstanceOf(
+            NetworkException::class.java,
+            thrown,
+            "active executeAsync eager body IOException must classify as NetworkException, got $thrown",
+        )
+        val net = thrown as NetworkException
+        assertTrue(net.isRetryable, "plain eager body IOException must be retryable")
+        assertFalse(net.mayHaveReachedServer, "eager body copy runs before dispatch")
+        assertSame(rawCause, net.cause, "classified NetworkException must preserve original IOException cause")
     }
 
     private fun eagerFailingPost(

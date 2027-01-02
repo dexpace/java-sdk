@@ -7,19 +7,15 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import kotlin.test.BeforeTest
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class PaginatorCapTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/loop")
@@ -28,47 +24,42 @@ class PaginatorCapTest {
 
     private val itemsExtractor =
         ItemsExtractor<String> { resp ->
-            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
+            val body = resp.body.source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
 
     /**
-     * A server that always points `rel="next"` back at the same URL never advances its
-     * cursor. Without a safety cap this drives an unbounded fetch loop; [Paginator.maxPages]
-     * must terminate it after exactly [maxPages] fetches.
+     * A server that emits an ever-advancing `rel="next"` cursor (`?page=2`, `?page=3`, …).
+     * [Paginator.maxPages] must stop the walk after exactly [maxPages] fetches.
      */
-    private fun stuckCursorClient(): StubSender {
-        val client = StubSender()
-        client.on("https://api.example.com/loop") { req ->
-            // The next link points right back at this same URL — the cursor never advances.
+    private fun advancingSender(calls: AtomicInteger): Sender =
+        Sender { req, _ ->
+            val page = calls.incrementAndGet()
             textResponse(
                 req,
-                "item",
-                extraHeaders = mapOf("Link" to "<https://api.example.com/loop>; rel=\"next\""),
+                "item-$page",
+                extraHeaders = mapOf("Link" to "<https://api.example.com/loop?page=${page + 1}>; rel=\"next\""),
             )
         }
-        return client
-    }
 
     @Test
-    fun `maxPages caps a server that returns the same cursor forever`() {
-        val client = stuckCursorClient()
+    fun `maxPages caps a server with an advancing cursor`() {
+        val calls = AtomicInteger(0)
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
-        val paginator = Paginator(client, initialRequest(), strategy, maxPages = 3L)
+        val paginator = Paginator(advancingSender(calls), initialRequest(), strategy, maxPages = 3L)
 
-        // Each page yields one item; the cap stops fetching after 3 pages.
-        assertEquals(listOf("item", "item", "item"), paginator.items().toList())
-        assertEquals(3, client.callCount)
+        assertEquals(listOf("item-1", "item-2", "item-3"), paginator.toList())
+        assertEquals(3, calls.get())
     }
 
     @Test
     fun `maxPages of one fetches only the first page`() {
-        val client = stuckCursorClient()
+        val calls = AtomicInteger(0)
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
-        val paginator = Paginator(client, initialRequest(), strategy, maxPages = 1L)
+        val paginator = Paginator(advancingSender(calls), initialRequest(), strategy, maxPages = 1L)
 
-        assertEquals(listOf("item"), paginator.items().toList())
-        assertEquals(1, client.callCount)
+        assertEquals(listOf("item-1"), paginator.toList())
+        assertEquals(1, calls.get())
     }
 
     @Test
@@ -83,14 +74,12 @@ class PaginatorCapTest {
             )
         }
         client.on("https://api.example.com/loop?page=2") { req ->
-            // No Link header → natural end of stream well before any cap.
             textResponse(req, "c")
         }
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
-        // No maxPages argument → defaults to Long.MAX_VALUE.
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        assertEquals(listOf("a", "b", "c"), paginator.items().toList())
+        assertEquals(listOf("a", "b", "c"), paginator.toList())
         assertEquals(2, client.callCount)
     }
 

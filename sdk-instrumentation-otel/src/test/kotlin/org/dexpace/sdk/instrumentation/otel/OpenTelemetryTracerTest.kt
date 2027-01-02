@@ -24,6 +24,7 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import io.opentelemetry.sdk.trace.samplers.Sampler
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -36,14 +37,12 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithMdc
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
@@ -61,7 +60,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -84,7 +82,6 @@ class OpenTelemetryTracerTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         originalMdcAdapter = MDC.getMDCAdapter()
         installBasicMdcAdapter()
         MDC.clear()
@@ -234,7 +231,7 @@ class OpenTelemetryTracerTest {
                 .build()
         val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
 
-        assertFailsWith<NetworkException> { pipeline.send(request) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(request) }
 
         val spans = activeExporter().finishedSpanItems
         assertEquals(2, spans.size)
@@ -291,7 +288,7 @@ class OpenTelemetryTracerTest {
                     .install(Tracing.create(sdkTracer))
                     .install(logging)
                     .build()
-            assertFailsWith<NetworkException> { failPipeline.send(request) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { failPipeline.send(request) }
 
             assertAttemptSpanMdcCorrelation(
                 captured,
@@ -392,9 +389,9 @@ class OpenTelemetryTracerTest {
             assertNull(MDC.get("span.id"))
         }
 
-        assertEquals(TraceId.getInvalid(), Span.NOOP.traceId)
-        assertEquals(OtelSpanId.getInvalid(), Span.NOOP.spanId)
-        Span.NOOP.makeCurrentWithMdc().use {
+        assertEquals(TraceId.getInvalid(), NoopSpan.traceId)
+        assertEquals(OtelSpanId.getInvalid(), NoopSpan.spanId)
+        NoopSpan.makeCurrentWithMdc().use {
             assertNull(MDC.get("trace.id"))
             assertNull(MDC.get("span.id"))
         }
@@ -466,7 +463,7 @@ class OpenTelemetryTracerTest {
                     .url(URL("http://127.0.0.1:$closedPort/items?api_key=$querySecret"))
                     .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer $authSecret")
                     .build()
-            assertFailsWith<NetworkException> { pipeline.send(refusedReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(refusedReq) }
 
             assertNoSecretInSpans(activeExporter().finishedSpanItems, listOf(authSecret, querySecret))
         } finally {
@@ -503,7 +500,7 @@ class OpenTelemetryTracerTest {
                     .method(Method.GET)
                     .url(URL("http://user:$userinfoSecret@extra@127.0.0.1:$closedPort/items"))
                     .build()
-            assertFailsWith<NetworkException> { pipeline.send(refusedReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { pipeline.send(refusedReq) }
 
             assertNoSecretInSpans(activeExporter().finishedSpanItems, listOf(userinfoSecret))
         } finally {
@@ -692,7 +689,7 @@ class OpenTelemetryTracerTest {
         span.end()
 
         val throwingTracer = OpenTelemetryTracer.create(ThrowingOtelTracer)
-        assertEquals(Span.NOOP, throwingTracer.startSpan("ignored"))
+        assertEquals(NoopSpan, throwingTracer.startSpan("ignored"))
 
         val throwingSpan = OpenTelemetrySpan(ThrowingOtelSpan)
         assertEquals(TraceId.getInvalid(), throwingSpan.traceId)

@@ -14,7 +14,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 
 /** Convenience: build a 200 OK response from this request + body string + optional headers. */
 internal fun textResponse(
@@ -92,8 +91,8 @@ private fun singleUseResponseBody(content: String): ResponseBody {
 
 /**
  * Convenience: build a 200 OK response whose [body] is readable AND whose `close()` increments
- * [closeCount], then runs [onClose]. Used to assert page-level closing precisely (each [Page.close]
- * forwards to its response's `close()`), and to act at the moment a page is closed.
+ * [closeCount], then runs [onClose]. Used to assert response closing precisely and to act at the
+ * moment a response is closed.
  */
 internal fun closeRecordingResponse(
     request: Request,
@@ -140,9 +139,7 @@ private fun closeRecordingBody(
 
 /**
  * Convenience: a 200 OK response whose body reads normally but whose `close()` always throws an
- * [java.io.IOException] with [closeMessage]. Lets tests exercise the close-failure paths — the
- * parse-failure suppression in [parseAndPrepareOrClose] and the stream close handler's `UncheckedIOException`
- * wrapping in [CloseablePages.stream].
+ * [java.io.IOException] with [closeMessage]. Lets tests exercise close-failure paths in [PageWalk].
  */
 internal fun closeFailingResponse(
     request: Request,
@@ -176,9 +173,4 @@ private fun closeFailingBody(
             throw java.io.IOException(closeMessage)
         }
     }
-}
-
-/** Install the Okio IoProvider so test response bodies are readable. */
-internal fun installIoProvider() {
-    Io.installProvider(OkioIoProvider)
 }

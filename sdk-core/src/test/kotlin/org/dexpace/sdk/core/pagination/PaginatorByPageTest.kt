@@ -9,14 +9,13 @@ package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Status
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
+import java.util.stream.StreamSupport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PaginatorByPageTest {
-    @BeforeTest fun setup() = installIoProvider()
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")
@@ -25,7 +24,7 @@ class PaginatorByPageTest {
 
     private val extractor =
         CursorExtractor<String> { resp ->
-            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
+            val body = resp.body.source().use { it.readUtf8() }
             val itemsLine = body.lineSequence().firstOrNull { it.startsWith("items=") } ?: "items="
             val cursorLine = body.lineSequence().firstOrNull { it.startsWith("cursor=") } ?: "cursor="
             val itemsRaw = itemsLine.removePrefix("items=")
@@ -35,7 +34,7 @@ class PaginatorByPageTest {
         }
 
     @Test
-    fun `byPage exposes one rich page per HTTP exchange with live response, then closes each`() {
+    fun `pages exposes one value page per HTTP exchange with its response already closed`() {
         val closes = AtomicInteger(0)
         val client = StubSender()
         client.on(
@@ -47,28 +46,24 @@ class PaginatorByPageTest {
         val paginator = Paginator(client, initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
 
         val collectedItems = mutableListOf<List<String>>()
-        val collectedStatuses = mutableListOf<Int>()
-        paginator.byPage().use { pages ->
-            var idx = 0
-            for (p in pages) {
-                // The current page's response is live inside the loop body (not closed yet).
-                assertEquals(idx, closes.get(), "current page's response must still be open")
-                // Raw access: the live Response and per-page status are readable.
-                assertEquals(200, p.response.status.code)
-                collectedStatuses += p.statusCode
-                collectedItems += p.items
-                idx++
-            }
+        val collectedStatuses = mutableListOf<Status>()
+        var idx = 0
+        for (p in paginator.pages()) {
+            idx++
+            // Each page's response is closed before the page is delivered to the caller.
+            assertEquals(idx, closes.get(), "response must already be closed when Page $idx is delivered")
+            collectedStatuses += p.status
+            collectedItems += p.items
         }
 
         assertEquals(listOf(listOf("a", "b"), listOf("c")), collectedItems)
-        assertEquals(listOf(200, 200), collectedStatuses)
+        assertEquals(listOf(Status.OK, Status.OK), collectedStatuses)
         assertEquals(2, client.callCount)
-        assertEquals(2, closes.get(), "each page's response must be closed after the use-block")
+        assertEquals(2, closes.get())
     }
 
     @Test
-    fun `byPage stream yields one page per HTTP exchange and closes each`() {
+    fun `StreamSupport over pages yields one page per HTTP exchange and closes each`() {
         val closes = AtomicInteger(0)
         val client = StubSender()
         client.on(
@@ -79,10 +74,10 @@ class PaginatorByPageTest {
         ) { req -> closeRecordingResponse(req, closes, "items=c\ncursor=") }
         val paginator = Paginator(client, initialRequest(), CursorPaginationStrategy(extractor, "cursor"))
 
-        val count = paginator.byPage().use { it.stream().count() }
+        val count = StreamSupport.stream(paginator.pages().spliterator(), false).count()
 
         assertEquals(2L, count)
         assertEquals(2, client.callCount)
-        assertEquals(2, closes.get(), "fully consuming byPage().stream() must close every page response")
+        assertEquals(2, closes.get())
     }
 }

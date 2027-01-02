@@ -7,11 +7,8 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.http.HttpClient
 import java.time.Duration
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,11 +23,6 @@ import kotlin.test.assertTrue
  * the internal JDK client.
  */
 class JdkHttpTransportDefaultConnectTimeoutTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `builder applies 10s connect timeout by default`() {
         val transport = JdkHttpTransport.builder().build()

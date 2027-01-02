@@ -12,7 +12,7 @@ package org.dexpace.sdk.core.instrumentation
  * CALL-11).
  *
  * Restore order is fixed:
- * 1. The built-in SLF4J MDC propagator (when SLF4J is loadable on the classpath).
+ * 1. The built-in SLF4J MDC propagator.
  * 2. Application propagators registered via `HttpPipeline.Builder.addContextPropagator(...)`, in registration
  *    order.
  * 3. The call's tracing span (`Span.makeCurrentWithMdc()`), last so `trace.id` and
@@ -69,21 +69,18 @@ public class CapturedContext private constructor(
 
         /**
          * Shared empty context with zero restorers, used for blocking `send`, `Call.NONE`, and
-         * async calls when SLF4J is absent and no application propagators are registered.
+         * captures with no propagators registered.
          */
         @get:JvmSynthetic
         internal val empty: CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = false)
 
         /**
-         * Shared empty-MDC context for async calls when SLF4J is loadable, the caller's MDC is
-         * empty, no application propagators are registered, and no call span is configured
-         * (§6.2.3 rule 3). Allocates nothing per call while still clearing stale MDC on pooled
-         * executor threads.
+         * Shared empty-MDC context for async calls when the caller's MDC is empty, no application
+         * propagators are registered, and no call span is configured (§6.2.3 rule 3). Allocates
+         * nothing per call while still clearing stale MDC on pooled executor threads.
          */
-        private val emptyMdc: CapturedContext? =
-            MdcPropagator.emptyRestorer?.let { restorer ->
-                CapturedContext(arrayOf(restorer), supportsCallSpan = false)
-            }
+        private val emptyMdc: CapturedContext =
+            CapturedContext(arrayOf(MdcPropagator.emptyRestorer), supportsCallSpan = false)
 
         /** Allocates a per-call context carrying only the call span (used by blocking `send`). */
         @JvmSynthetic
@@ -91,8 +88,7 @@ public class CapturedContext private constructor(
 
         /**
          * Captures context on the calling thread through every propagator in [propagators]
-         * (ordered: built-in MDC propagator first when available, then user propagators in
-         * registration order).
+         * (ordered: built-in MDC propagator first, then user propagators in registration order).
          *
          * Shares [empty] or [emptyMdc] whenever nothing was captured and [bindCallSpan] is
          * `false` (§6.2.3 rule 3).
@@ -108,7 +104,7 @@ public class CapturedContext private constructor(
             if (!bindCallSpan && propagators.size == 1 && propagators[0] === MdcPropagator.instance) {
                 val restorer = propagators[0].capture()
                 if (restorer === MdcPropagator.emptyRestorer) {
-                    return emptyMdc ?: empty
+                    return emptyMdc
                 }
                 return CapturedContext(arrayOf(restorer), supportsCallSpan = false)
             }

@@ -23,7 +23,10 @@ import java.util.concurrent.CompletionStage
  * performing retries, or answering origin authentication challenges. A delegating transport MUST
  * pass [Call] unchanged to its delegate (never substituting [Call.NONE]) and delegate [canSend]
  * and [isNonBlocking] so nested trust roots, abort cascades, and execution-mode classification
- * remain intact.
+ * remain intact. To nest another pipeline as a transport, use
+ * [org.dexpace.sdk.core.http.pipeline.HttpPipeline.asTransport], which hands on whom the call
+ * trusts; a custom transport that calls `send` instead starts a new call rooted at a redirect's
+ * target origin and can authenticate there.
  *
  * ## Timeouts and cancellation
  * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by

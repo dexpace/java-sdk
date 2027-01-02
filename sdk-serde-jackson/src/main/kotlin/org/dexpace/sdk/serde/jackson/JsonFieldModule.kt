@@ -38,6 +38,7 @@ import org.dexpace.sdk.serde.jackson.internal.ANY_TYPE
 import org.dexpace.sdk.serde.jackson.internal.firstTypeArgumentOrNull
 import org.dexpace.sdk.serde.jackson.internal.isJsonField
 import org.dexpace.sdk.serde.jackson.internal.isJsonValue
+import org.dexpace.sdk.serde.jackson.internal.specializeType
 import java.io.InterruptedIOException
 import java.math.BigInteger
 import java.net.SocketTimeoutException
@@ -54,6 +55,8 @@ import java.util.IdentityHashMap
  *    no default gets `null`, which writes back as `null`. A setter- or field-bound property keeps its
  *    declared default, so default it to Absent.
  *  - `null` → [JsonField.Null].
+ *  - Jackson's empty value (`@JsonSetter(nulls = Nulls.AS_EMPTY)` / `contentNulls = Nulls.AS_EMPTY`)
+ *    is [JsonField.Absent], so a null turned into an empty value is omitted on write.
  *  - any other value is copied into a Jackson [TokenBuffer] and `T` is bound from that copy, the way
  *    Jackson binds a value it buffers itself (e.g. members ahead of a trailing polymorphic type id). The
  *    copy keeps float and big-integer literals as text, so a `BigDecimal` binds the exact wire literal.
@@ -73,9 +76,17 @@ import java.util.IdentityHashMap
  *    written for such a field reads back as Raw).
  *
  * `T`'s deserializer is resolved when the property is contextualised, outside the bind, so a definition
- * or configuration error found there fails the decode. One that Jackson only detects during the bind
- * itself (e.g. a malformed `@JsonFormat` pattern on a polymorphic subtype, whose deserializer Jackson
- * resolves when it first reads that type id) arrives as an ordinary exception and so yields Raw.
+ * or configuration error found there fails the decode. An [InvalidDefinitionException] raised lazily
+ * during the bind itself also fails the decode; only a configuration defect raised as an ordinary
+ * exception during the bind (e.g. a malformed `@JsonFormat` pattern on a polymorphic subtype, whose
+ * deserializer Jackson resolves when it first reads that type id) yields Raw.
+ *
+ * ## Buffering cost
+ *
+ * Each `JsonField` value is buffered once into a [TokenBuffer] so a failed bind can be replayed as
+ * [JsonField.Raw], and each nested `JsonField` re-buffers its subtree. For a self-recursive model
+ * (such as a linked node carrying `JsonField<Node>`), total buffering work and peak memory grow as
+ * `O(depth * size)`; prefer a plain nullable type for self-recursive links.
  *
  * Encoding: Absent omits the property, Null writes `null`, Known writes the value with the
  * serializer for its declared element type (keeping polymorphic type ids and the property's
@@ -95,7 +106,8 @@ import java.util.IdentityHashMap
  * parser they read, so a model can capture and re-emit unknown members without Jackson types. A JSON
  * `null` decodes to [JsonValue.JsonNull] when the target admits it (a subtype target such as `JsonValue.JsonObject`
  * gets no value); an absent creator parameter decodes to `null`. A `byte[]` reached through
- * `convertValue` becomes its Base64 [JsonValue.JsonString], as it would on the wire.
+ * `convertValue` becomes its Base64 [JsonValue.JsonString], as it would on the wire; any other embedded
+ * object, including Jackson's `RawValue` (from `@JsonRawValue` via `convertValue`), is rejected.
  */
 public class JsonFieldModule :
     // Named (and so identified for duplicate-registration checks) by the fully qualified class name, so
@@ -372,11 +384,16 @@ private class JsonFieldSerializer(
         map.serializerFor(runtimeClass)?.let { return it }
         val declared = elementType
         val result =
-            if (declared != null && declared.hasGenericTypes() && declared.rawClass.isAssignableFrom(runtimeClass)) {
-                // Specialise the declared generic type (List<Animal> → ArrayList<Animal>) so element
-                // types, and their type ids, survive the runtime-class lookup.
-                val specialised = provider.constructSpecializedType(declared, runtimeClass)
-                map.findAndAddSecondarySerializer(specialised, provider, property)
+            if (declared != null && declared.rawClass.isAssignableFrom(runtimeClass)) {
+                val target = specializeType(declared, runtimeClass, provider.typeFactory)
+                if (target.rawClass == runtimeClass) {
+                    map.findAndAddSecondarySerializer(target, provider, property)
+                } else {
+                    // Fallback to the declared type (e.g. HashMap.values() -> Collection<Pet>):
+                    // resolve the serializer for the declared type and cache it under runtimeClass.
+                    val ser = provider.findValueSerializer(target, property)
+                    PropertySerializerMap.SerializerAndMapResult(ser, map.newWith(runtimeClass, ser))
+                }
             } else {
                 map.findAndAddSecondarySerializer(runtimeClass, provider, property)
             }
@@ -526,7 +543,8 @@ private object JsonValueCodec {
 
     /**
      * An embedded value only arises from a non-textual source such as `convertValue`'s token buffer. A
-     * `byte[]` becomes its Base64 string, as it would be written to JSON; anything else has no JSON form.
+     * `byte[]` becomes its Base64 string, as it would be written to JSON; anything else — including
+     * Jackson's `RawValue` produced by `@JsonRawValue` during `convertValue` — is rejected.
      */
     private fun readEmbedded(
         p: JsonParser,

@@ -15,7 +15,6 @@ import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readStrict
 import java.io.IOException
@@ -59,7 +58,6 @@ internal class BodyObservation(
 internal class ObservedResponseBody(
     private val original: ResponseBody,
     private val maxPreviewBytes: Int,
-    private val provider: IoProvider = Io.provider,
     private val onComplete: (BodyObservation) -> Unit,
 ) : ResponseBody() {
     init {
@@ -94,7 +92,7 @@ internal class ObservedResponseBody(
                 cachedSource?.let { return it }
                 try {
                     val delegateSource = original.source()
-                    provider.bufferedSource(ObservedSource(delegateSource)).also { cachedSource = it }
+                    Io.provider.bufferedSource(ObservedSource(delegateSource)).also { cachedSource = it }
                 } catch (t: Throwable) {
                     openFailure = t
                     null
@@ -265,7 +263,7 @@ internal class ObservedResponseBody(
                 return
             }
             val toCapture = minOf(bytesRead, remaining.toLong())
-            val buf = scratch ?: provider.buffer().also { scratch = it }
+            val buf = scratch ?: Io.provider.buffer().also { scratch = it }
             buf.clear()
             sink.copyTo(buf, offset = offsetBefore, byteCount = toCapture)
             val chunk = buf.readByteArray()

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.common
 
 import org.dexpace.sdk.core.internal.HttpDateFormat
+import org.dexpace.sdk.core.internal.immutableList
 import java.time.Instant
 
 /**
@@ -118,8 +119,8 @@ public class RequestConditions private constructor(
          */
         public fun build(): RequestConditions =
             RequestConditions(
-                ifMatch = normalizeTags(ifMatch.toList()),
-                ifNoneMatch = normalizeTags(ifNoneMatch.toList()),
+                ifMatch = immutableList(normalizeTags(ifMatch)),
+                ifNoneMatch = immutableList(normalizeTags(ifNoneMatch)),
                 ifModifiedSince = ifModifiedSince,
                 ifUnmodifiedSince = ifUnmodifiedSince,
             )

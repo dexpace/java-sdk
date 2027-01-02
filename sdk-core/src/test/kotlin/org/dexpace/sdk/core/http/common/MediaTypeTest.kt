@@ -104,18 +104,35 @@ class MediaTypeTest {
     }
 
     @Test
-    fun `parse fails on parameter without equals sign`() {
-        assertFailsWith<IllegalArgumentException> { MediaType.parse("a/b; c") }
+    fun `parse skips unreadable parameters instead of throwing`() {
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; c"))
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; =value"))
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; key="))
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; key=\"\""))
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; bad key=value"))
+        assertEquals(MediaType.of("a", "b"), MediaType.parse("a/b; bad=caf\u00E9"))
+        assertEquals(
+            MediaType.of("text", "plain", mapOf("charset" to "utf-8")),
+            MediaType.parse("text/plain; bad; =v; k=; k2=\"\"; bad key=1; x=\"a\u0001b\"; charset=utf-8"),
+        )
     }
 
     @Test
-    fun `parse fails on parameter with empty key`() {
-        assertFailsWith<IllegalArgumentException> { MediaType.parse("a/b; =value") }
+    fun `parse keeps the first occurrence of a repeated parameter (WHATWG MIME Sniffing)`() {
+        val mt = MediaType.parse("text/plain; charset=utf-8; CHARSET=iso-8859-1; Charset=us-ascii")
+        assertEquals(mapOf("charset" to "utf-8"), mt.parameters)
+        // If an earlier occurrence is unreadable, the first readable occurrence wins.
+        val afterInvalid = MediaType.parse("text/plain; charset=; charset=\"a\u0001b\"; charset=utf-8")
+        assertEquals(mapOf("charset" to "utf-8"), afterInvalid.parameters)
     }
 
     @Test
-    fun `parse fails on parameter with empty value`() {
-        assertFailsWith<IllegalArgumentException> { MediaType.parse("a/b; key=") }
+    fun `parse rejects non-token type or subtype`() {
+        assertFailsWith<IllegalArgumentException> { MediaType.parse("text/plain/extra") }
+        assertFailsWith<IllegalArgumentException> { MediaType.parse("te xt/plain") }
+        assertFailsWith<IllegalArgumentException> { MediaType.parse("text/pla in") }
+        assertFailsWith<IllegalArgumentException> { MediaType.parse("text / plain") }
+        assertFailsWith<IllegalArgumentException> { MediaType.parse("caf\u00E9/plain") }
     }
 
     @Test
@@ -246,11 +263,29 @@ class MediaTypeTest {
     }
 
     @Test
-    fun `parse rejects a parameter value carrying a control character`() {
-        // A control byte inside a quoted value survives unescaping and must be rejected by
-        // construction, so the validation applies on the parse path too, not just `of`.
+    fun `parse skips a parameter value carrying a control character`() {
+        val mt = MediaType.parse("text/plain; x=\"a\u0001b\"; charset=utf-8")
+        assertEquals(mapOf("charset" to "utf-8"), mt.parameters)
+    }
+
+    @Test
+    fun `of rejects non-token type, subtype, or parameter name`() {
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text/plain", "json") }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text", "plain;charset=utf-8") }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("te xt", "plain") }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text", "pla in") }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text", "plain", mapOf("bad key" to "v")) }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text", "plain", mapOf("" to "v")) }
+        assertFailsWith<IllegalArgumentException> { MediaType.of("text", "plain", mapOf("a;b" to "v")) }
+    }
+
+    @Test
+    fun `of rejects case-insensitive duplicate parameter names and empty parameter values`() {
         assertFailsWith<IllegalArgumentException> {
-            MediaType.parse("text/plain; x=\"a\u0001b\"")
+            MediaType.of("text", "plain", linkedMapOf("charset" to "utf-8", "CHARSET" to "latin1"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            MediaType.of("text", "plain", mapOf("x" to ""))
         }
     }
 
@@ -392,16 +427,6 @@ class MediaTypeTest {
     }
 
     @Test
-    fun `toString quotes an empty parameter value`() {
-        // An empty value cannot be emitted bare (parse rejects an empty rawValue); it must
-        // be quoted so the original (empty) value survives a round trip.
-        val mt = MediaType.of("text", "plain", mapOf("x" to ""))
-        assertEquals("text/plain;x=\"\"", mt.toString())
-        assertEquals(mt, MediaType.parse(mt.toString()))
-        assertEquals("", MediaType.parse(mt.toString()).parameters["x"])
-    }
-
-    @Test
     fun `toString escapes quote and backslash characters in a parameter value`() {
         val mt = MediaType.of("multipart", "form-data", mapOf("boundary" to "a\"b\\c"))
         // Each `"` and `\` is emitted as a quoted-pair inside the quoted-string.
@@ -412,7 +437,7 @@ class MediaTypeTest {
 
     @Test
     fun `toString leaves a bare token value unquoted`() {
-        // A value made entirely of RFC 7230 tchar characters needs no quoting.
+        // A value made entirely of RFC 9110 tchar characters needs no quoting.
         val mt = MediaType.of("application", "json", mapOf("charset" to "utf-8"))
         assertEquals("application/json;charset=utf-8", mt.toString())
     }
@@ -425,11 +450,17 @@ class MediaTypeTest {
                 "a;b",
                 "a=b",
                 "hello world",
+                "  leading and trailing  ",
+                " ",
+                "\t",
                 "with\"quote",
                 "with\\backslash",
+                "\\",
+                "\"",
+                "ends\\",
+                "ends\"",
                 "with,comma",
                 "tab\there",
-                "",
                 "AbCdEf",
             )
         for (value in tricky) {
@@ -437,6 +468,60 @@ class MediaTypeTest {
             val reparsed = MediaType.parse(mt.toString())
             assertEquals(value, reparsed.parameters["boundary"], "round trip failed for value [$value]")
             assertEquals(mt, reparsed, "MediaType inequality after round trip for value [$value]")
+        }
+    }
+
+    @Test
+    fun `100_000 random valid MediaTypes round-trip through toString and parse`() {
+        val tokenChars =
+            buildString {
+                for (c in 'a'..'z') append(c)
+                for (c in 'A'..'Z') append(c)
+                for (c in '0'..'9') append(c)
+                append("!#$%&'*+-.^_`|~")
+            }
+        val valueChars =
+            buildString {
+                append('\t')
+                for (code in 0x20..0x7E) append(code.toChar())
+                // Oversample syntax-significant delimiters so quotes, escapes, and separators are hit often.
+                repeat(8) { append("\"\\;= \t") }
+            }
+        val rng = kotlin.random.Random(0x5EED_0300L)
+
+        fun randomToken(maxLen: Int): String {
+            val len = rng.nextInt(1, maxLen + 1)
+            return buildString(len) {
+                repeat(len) { append(tokenChars[rng.nextInt(tokenChars.length)]) }
+            }
+        }
+
+        fun randomValue(): String {
+            val len = rng.nextInt(1, 13)
+            return buildString(len) {
+                repeat(len) { append(valueChars[rng.nextInt(valueChars.length)]) }
+            }
+        }
+
+        repeat(100_000) { i ->
+            var type = randomToken(8)
+            var subtype = randomToken(8)
+            if (type == "*" && subtype != "*") {
+                subtype = "*"
+            }
+            val paramCount = rng.nextInt(0, 5)
+            val params = LinkedHashMap<String, String>(paramCount)
+            val seenLower = HashSet<String>(paramCount)
+            repeat(paramCount) {
+                val key = randomToken(6)
+                if (seenLower.add(key.lowercase(java.util.Locale.US))) {
+                    params[key] = randomValue()
+                }
+            }
+            val mt = MediaType.of(type, subtype, params)
+            val wire = mt.toString()
+            val reparsed = MediaType.parse(wire)
+            assertEquals(mt, reparsed, "Round-trip failed on iteration $i for wire=[$wire]")
         }
     }
 

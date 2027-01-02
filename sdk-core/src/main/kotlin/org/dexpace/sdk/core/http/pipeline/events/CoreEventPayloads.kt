@@ -9,8 +9,8 @@ package org.dexpace.sdk.core.http.pipeline.events
 
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.internal.immutableSet
 import java.time.Duration
-import java.util.Collections
 import java.util.Objects
 
 /**
@@ -371,7 +371,7 @@ public class RedirectFollowed private constructor(
     removedHeaderNames: Set<String>,
 ) {
     /** Unmodifiable set of header names removed before following the redirect. */
-    public val removedHeaderNames: Set<String> = unmodifiableCopy(removedHeaderNames)
+    public val removedHeaderNames: Set<String> = immutableSet(removedHeaderNames)
 
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -495,10 +495,10 @@ public class SecretStripped private constructor(
     public val targetOrigin: String,
 ) {
     /** Unmodifiable set of secret header names stripped from the outgoing request. */
-    public val headerNames: Set<String> = unmodifiableCopy(headerNames)
+    public val headerNames: Set<String> = immutableSet(headerNames)
 
     /** Unmodifiable set of secret query parameter names stripped from the outgoing URL. */
-    public val queryParameterNames: Set<String> = unmodifiableCopy(queryParameterNames)
+    public val queryParameterNames: Set<String> = immutableSet(queryParameterNames)
 
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -597,9 +597,38 @@ public class CallCancelled private constructor(
     }
 }
 
-private fun unmodifiableCopy(source: Set<String>): Set<String> =
-    if (source.isEmpty()) {
-        Collections.emptySet()
-    } else {
-        Collections.unmodifiableSet(LinkedHashSet(source))
+/**
+ * Payload for [CoreEvents.RATE_LIMIT_WAIT] (SD-70, EVT-4, PLUG-18).
+ *
+ * @property callId Unique identifier of the call.
+ * @property wait Duration the call waits for its permit, or the wait that would have been required
+ *   when [isRefused] is `true`.
+ * @property isRefused `true` when the call was refused instead of waiting.
+ */
+public class RateLimitWait private constructor(
+    public val callId: Long,
+    public val wait: Duration,
+    public val isRefused: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is RateLimitWait &&
+                    callId == other.callId &&
+                    wait == other.wait &&
+                    isRefused == other.isRefused
+            )
+
+    override fun hashCode(): Int = Objects.hash(callId, wait, isRefused)
+
+    override fun toString(): String = "RateLimitWait(callId=$callId, wait=$wait, isRefused=$isRefused)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            wait: Duration,
+            isRefused: Boolean,
+        ): RateLimitWait = RateLimitWait(callId, wait, isRefused)
     }
+}

@@ -11,12 +11,10 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,11 +23,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServerSentEventParserTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun parseChunks(chunks: List<ByteArray>): List<ServerSentEvent> {
         val parser = ServerSentEventParser()
         val events = mutableListOf<ServerSentEvent>()
@@ -299,5 +292,63 @@ class ServerSentEventParserTest {
         assertTrue(field.get(parser) !== initial, "a 1 MiB line's buffer must not be kept for the stream's life")
         feedInTwoChunks("\n")
         assertEquals(listOf("short", "x".repeat(1 shl 20)), parser.poll()!!.data)
+    }
+
+    @Test
+    fun `IncompleteEvent DISPATCH delivers unterminated final event and marks it incomplete`() {
+        val parser = ServerSentEventParser(IncompleteEvent.DISPATCH)
+        val bytes = "id: 1\ndata: complete\n\nid: 2\ndata: {\"tok".toByteArray(Charsets.UTF_8)
+        parser.feed(bytes, 0, bytes.size)
+        val complete = assertNotNull(parser.poll())
+        assertEquals(listOf("complete"), complete.data)
+        assertEquals(false, parser.isIncomplete(complete))
+        assertNull(parser.poll())
+
+        parser.endOfInput()
+        val cutOff = assertNotNull(parser.poll())
+        assertEquals("2", cutOff.id)
+        assertEquals(listOf("{\"tok"), cutOff.data)
+        assertTrue(parser.isIncomplete(cutOff), "EOF-dispatched event must be flagged incomplete")
+        assertNull(parser.poll())
+    }
+
+    @Test
+    fun `IncompleteEvent DISCARD drops pending event without trailing blank line`() {
+        val cases =
+            listOf(
+                "data: complete\n\ndata: {\"tok",
+                "data: complete\n\nid: 2\ndata: cut\n",
+                "data: only-cut\r",
+            )
+        for (raw in cases) {
+            val parser = ServerSentEventParser(IncompleteEvent.DISCARD)
+            val bytes = raw.toByteArray(Charsets.UTF_8)
+            parser.feed(bytes, 0, bytes.size)
+            parser.endOfInput()
+            val events = mutableListOf<ServerSentEvent>()
+            drain(parser, events)
+            val expected =
+                if (raw.startsWith("data: complete")) {
+                    listOf(ServerSentEvent(data = listOf("complete")))
+                } else {
+                    emptyList()
+                }
+            assertEquals(expected, events, "DISCARD failed for input: $raw")
+        }
+    }
+
+    @Test
+    fun `IncompleteEvent DISCARD still delivers events properly terminated by blank line`() {
+        val parser = ServerSentEventParser(IncompleteEvent.DISCARD)
+        val bytes = "id: 1\ndata: ok\n\nid: 2\ndata: also-ok\r\n\r\n".toByteArray(Charsets.UTF_8)
+        parser.feed(bytes, 0, bytes.size)
+        parser.endOfInput()
+        val first = assertNotNull(parser.poll())
+        val second = assertNotNull(parser.poll())
+        assertNull(parser.poll())
+        assertEquals(listOf("ok"), first.data)
+        assertEquals(listOf("also-ok"), second.data)
+        assertEquals(false, parser.isIncomplete(first))
+        assertEquals(false, parser.isIncomplete(second))
     }
 }

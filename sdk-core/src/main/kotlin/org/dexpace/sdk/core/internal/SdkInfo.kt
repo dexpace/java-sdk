@@ -24,9 +24,8 @@ package org.dexpace.sdk.core.internal
  *   enclosing JAR), it falls back to `"unknown"`. The fallback is intentional: identity tokens
  *   must always render a non-blank value so that downstream `joinToString(" ")` cannot produce a
  *   malformed `User-Agent`.
- * - [javaVersion], [javaVendor], [osName] are read from `System.getProperty(...)`. The
- *   same `"unknown"` fallback applies if a property is unset (uncommon but possible in
- *   stripped-down embedded JVMs).
+ * - [javaVersion] is read from `System.getProperty("java.version")`. The same `"unknown"` fallback
+ *   applies if the property is unset (uncommon but possible in stripped-down embedded JVMs).
  *
  * ## Thread-safety
  *
@@ -48,17 +47,6 @@ internal object SdkInfo {
      * set.
      */
     public val javaVersion: String = System.getProperty("java.version") ?: UNKNOWN
-
-    /**
-     * Value of the `java.vendor` system property, or `"unknown"` if the property is not
-     * set.
-     */
-    public val javaVendor: String = System.getProperty("java.vendor") ?: UNKNOWN
-
-    /**
-     * Value of the `os.name` system property, or `"unknown"` if the property is not set.
-     */
-    public val osName: String = System.getProperty("os.name") ?: UNKNOWN
 
     /**
      * Returns the default ordered token list used by

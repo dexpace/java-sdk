@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
 import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.auth.TokenRequest
@@ -27,14 +28,11 @@ import org.dexpace.sdk.core.http.response.PeekedResponse
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.peek
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.File
 import java.lang.reflect.Modifier
 import java.net.InetSocketAddress
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -73,11 +71,7 @@ class RedactedToStringTest {
             setOf(
                 "org.dexpace.sdk.core.auth.AuthChallengeParser",
                 "org.dexpace.sdk.core.auth.AuthChallenge",
-                "org.dexpace.sdk.core.auth.AuthorizationHeader",
-                "org.dexpace.sdk.core.auth.BasicChallengeHandler",
                 "org.dexpace.sdk.core.auth.BearerToken",
-                "org.dexpace.sdk.core.auth.CompositeChallengeHandler",
-                "org.dexpace.sdk.core.auth.DigestChallengeHandler",
                 "org.dexpace.sdk.core.client.ProxyOptions",
             )
 
@@ -88,11 +82,15 @@ class RedactedToStringTest {
         private val COVERED_TREE_CLASSES: Set<String> =
             setOf(
                 "org.dexpace.sdk.core.auth.ApiKeyAuthenticator",
+                "org.dexpace.sdk.core.auth.ClientCredentialsGrant",
                 "org.dexpace.sdk.core.auth.HttpBasicAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpBearerAuthenticator",
+                "org.dexpace.sdk.core.auth.HttpDigestAuthenticator",
                 "org.dexpace.sdk.core.auth.SecurityRequirement",
                 "org.dexpace.sdk.core.auth.TokenRequest",
                 "org.dexpace.sdk.core.client.Call",
+                "org.dexpace.sdk.core.client.DeadlineExceededException",
+                "org.dexpace.sdk.core.client.NetworkException",
                 "org.dexpace.sdk.core.http.pipeline.Chain",
                 "org.dexpace.sdk.core.http.pipeline.HttpPipeline",
                 "org.dexpace.sdk.core.http.pipeline.Order",
@@ -105,15 +103,19 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed",
                 "org.dexpace.sdk.core.http.pipeline.events.CallDeadlineExceeded",
                 "org.dexpace.sdk.core.http.pipeline.events.EventDefinition",
+                "org.dexpace.sdk.core.http.pipeline.events.RateLimitWait",
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
                 "org.dexpace.sdk.core.http.pipeline.plugins.DateHeader",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Decompression",
                 "org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Monitor",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RateLimit",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RateLimitedException",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.ResponseHeaderRetryPredicate",
@@ -122,11 +124,6 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.plugins.Tracing",
                 "org.dexpace.sdk.core.http.pipeline.plugins.UserAgent",
             )
-    }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
     }
 
     private fun okResponse(
@@ -229,7 +226,6 @@ class RedactedToStringTest {
         val security = SecurityRequirement.of("apiKey", "items:read")
         val proxy =
             ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
                 .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
                 .username(PLANTED_USERINFO_USER)
                 .password(PLANTED_USERINFO_PASS)
@@ -353,6 +349,30 @@ class RedactedToStringTest {
         val apiKeyQuery = ApiKeyAuthenticator.query("apiKeyQuery", "api_key", PLANTED_QUERY)
         val apiKeyCookie = ApiKeyAuthenticator.cookie("apiKeyCookie", "sid", PLANTED_COOKIE)
         val basicAuth = HttpBasicAuthenticator("basic", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val digestAuth = HttpDigestAuthenticator("digest", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val dummySerde =
+            object : org.dexpace.sdk.core.serde.Serde {
+                override val mediaType = org.dexpace.sdk.core.http.common.CommonMediaTypes.APPLICATION_JSON
+
+                override fun <T : Any> encode(
+                    value: T,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                    output: java.io.OutputStream,
+                ) = Unit
+
+                override fun <T : Any> decode(
+                    input: java.io.InputStream,
+                    type: org.dexpace.sdk.core.serde.TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
+            }
+        val grantBuilder =
+            org.dexpace.sdk.core.auth.ClientCredentialsGrant.builder()
+                .tokenUrl("https://u:$PLANTED_USERINFO_PASS@auth.example/token?k=$PLANTED_QUERY")
+                .clientId(PLANTED_API_KEY)
+                .clientSecret(PLANTED_AUTH)
+                .parameter("audience", PLANTED_COOKIE)
+                .serde(dummySerde)
+        val grant = grantBuilder.build()
         val bearerAuth =
             HttpBearerAuthenticator(
                 "bearer",
@@ -365,6 +385,7 @@ class RedactedToStringTest {
                 .addAuthenticator(apiKeyQuery)
                 .addAuthenticator(apiKeyCookie)
                 .addAuthenticator(basicAuth)
+                .addAuthenticator(digestAuth)
                 .addAuthenticator(bearerAuth)
                 .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
         val authPlugin = authBuilder.build()
@@ -395,6 +416,9 @@ class RedactedToStringTest {
             "ApiKeyAuthenticator.query" to apiKeyQuery.toString(),
             "ApiKeyAuthenticator.cookie" to apiKeyCookie.toString(),
             "HttpBasicAuthenticator" to basicAuth.toString(),
+            "HttpDigestAuthenticator" to digestAuth.toString(),
+            "ClientCredentialsGrant" to grant.toString(),
+            "ClientCredentialsGrant.Builder" to grantBuilder.toString(),
             "HttpBearerAuthenticator" to bearerAuth.toString(),
             "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),
@@ -490,7 +514,7 @@ class RedactedToStringTest {
                 override fun startSpan(
                     name: String,
                     attributes: Map<String, Any>,
-                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.Span.NOOP
+                ): org.dexpace.sdk.core.instrumentation.Span = org.dexpace.sdk.core.instrumentation.NoopSpan
 
                 override fun toString(): String = "SecretTracer($PLANTED_API_KEY)"
             }
@@ -509,13 +533,25 @@ class RedactedToStringTest {
             userAgentBuilder.toString().startsWith("UserAgent.Builder("),
             "UserAgent.Builder must override toString(): $userAgentBuilder",
         )
+        val rateLimitBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.RateLimit.builder()
+                .permits(10, java.time.Duration.ofSeconds(1))
+        assertTrue(
+            rateLimitBuilder.toString().startsWith("RateLimit.Builder("),
+            "RateLimit.Builder must override toString(): $rateLimitBuilder",
+        )
         return listOf(
             "Idempotency" to idempotencyBuilder.build().toString(),
             "Idempotency.Builder" to idempotencyBuilder.toString(),
             "Monitor" to monitor.toString(),
             "Subscription" to sub.toString(),
             "DateHeader" to org.dexpace.sdk.core.http.pipeline.plugins.DateHeader.INSTANCE.toString(),
+            "Decompression" to org.dexpace.sdk.core.http.pipeline.plugins.Decompression.INSTANCE.toString(),
             "HttpErrorMapping" to org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping.INSTANCE.toString(),
+            "RateLimit" to rateLimitBuilder.build().toString(),
+            "RateLimit.Builder" to rateLimitBuilder.toString(),
+            "RateLimitedException" to
+                org.dexpace.sdk.core.http.pipeline.plugins.RateLimitedException("refused").toString(),
             "Tracing" to tracingBuilder.build().toString(),
             "Tracing.Builder" to tracingBuilder.toString(),
             "UserAgent" to userAgentBuilder.build().toString(),
@@ -529,6 +565,12 @@ class RedactedToStringTest {
     ): List<Pair<String, String>> {
         val redactedUrl = org.dexpace.sdk.core.http.pipeline.events.EventRedactor.redactUrl(call, req.url)
         return listOf(
+            "RateLimitWait" to
+                org.dexpace.sdk.core.http.pipeline.events.RateLimitWait(
+                    callId = 42L,
+                    wait = java.time.Duration.ofMillis(50),
+                    isRefused = false,
+                ).toString(),
             "RetryScheduled" to
                 org.dexpace.sdk.core.http.pipeline.events.RetryScheduled(
                     callId = 42L,
@@ -625,10 +667,12 @@ class RedactedToStringTest {
 
         for (fqcn in COVERED_TREE_CLASSES) {
             val clazz = Class.forName(fqcn)
-            assertTrue(
-                Modifier.isFinal(clazz.modifiers),
-                "SD-75 requires $fqcn to be final",
-            )
+            if (!Throwable::class.java.isAssignableFrom(clazz)) {
+                assertTrue(
+                    Modifier.isFinal(clazz.modifiers),
+                    "SD-75 requires $fqcn to be final",
+                )
+            }
         }
     }
 

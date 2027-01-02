@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
 import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -19,11 +20,13 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.DateHeader
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpErrorMapping
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.RateLimit
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
@@ -35,19 +38,13 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
-import org.junit.jupiter.api.BeforeEach
 import java.net.URL
+import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Base class installing [OkioIoProvider] before every built-in plugin contract case. */
-abstract class BuiltInPluginContractBase : HttpPluginContract() {
-    @BeforeEach
-    fun setUpIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-}
+/** Base class installing [Io.provider] before every built-in plugin contract case. */
+abstract class BuiltInPluginContractBase : HttpPluginContract()
 
 /** Contract suite for the built-in [Redirect] plugin (§10.2). */
 class RedirectPluginContractTest : BuiltInPluginContractBase() {
@@ -173,6 +170,41 @@ class AuthBearerPluginContractTest : BuiltInPluginContractBase() {
     override fun secretValues(): Set<String> = setOf(bearerSecret)
 }
 
+/** Contract suite for built-in [Auth] with [HttpDigestAuthenticator] (§10.2). */
+class AuthDigestPluginContractTest : BuiltInPluginContractBase() {
+    private val user = "contract-user"
+    private val password = "digest-secret-password"
+    private val instance =
+        Auth.builder()
+            .addAuthenticator(HttpDigestAuthenticator("digestAuth", user, password))
+            .defaultSecurity(SecurityRequirement.of("digestAuth"))
+            .build()
+
+    override fun plugin(): HttpPlugin = instance
+
+    override fun secretValues(): Set<String> = setOf(password)
+
+    override fun configureHarness(harness: PluginHarness) {
+        harness.transport.respond { req, _ ->
+            val auth = req.headers.get(HttpHeaderName.AUTHORIZATION)
+            if (auth == null || !auth.startsWith("Digest ")) {
+                Response.builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.UNAUTHORIZED)
+                    .addHeader(
+                        HttpHeaderName.WWW_AUTHENTICATE.rawName,
+                        "Digest realm=\"contract\", nonce=\"contract-nonce-1\", qop=\"auth\", algorithm=SHA-256",
+                    )
+                    .body(CloseCountingResponseBody.ofText("challenge"))
+                    .build()
+            } else {
+                ContractDefaults.okResponse(req, "digest-ok")
+            }
+        }
+    }
+}
+
 /** Contract suite for built-in [Logging] at [HttpLogLevel.NONE] (§10.2). */
 class LoggingNonePluginContractTest : BuiltInPluginContractBase() {
     private val instance = Logging.builder().level(HttpLogLevel.NONE).build()
@@ -246,4 +278,16 @@ class MonitorPluginContractTest : BuiltInPluginContractBase() {
         }
 
     override fun plugin(): HttpPlugin = instance
+}
+
+/** Contract suite for the built-in [RateLimit] plugin (§10.2). */
+class RateLimitPluginContractTest : BuiltInPluginContractBase() {
+    private val instance = RateLimit.builder().permits(1_000, Duration.ofSeconds(1)).burst(128).build()
+
+    override fun plugin(): HttpPlugin = instance
+}
+
+/** Contract suite for the built-in [Decompression] plugin (§10.2). */
+class DecompressionPluginContractTest : BuiltInPluginContractBase() {
+    override fun plugin(): HttpPlugin = Decompression.INSTANCE
 }

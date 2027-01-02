@@ -12,9 +12,7 @@ import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.io.TeeSink
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -29,12 +27,11 @@ import kotlin.concurrent.withLock
  * mirrored up to `tapLimit` bytes while the transport receives the full stream. If `writeTo`
  * throws partway, [snapshot] returns the bytes mirrored up to the failure.
  *
- * ## Multi-attempt and replayable-rewrite capture sharing (#254)
+ * ## Multi-attempt and replayable-rewrite capture sharing
  * Each call to [writeTo] resets the capture state first so retries against a replayable delegate
- * do not accumulate earlier attempts. Calling [toReplayable] on a single-use delegate returns a new
- * `ObservedRequestBody` sharing the **same** underlying capture state, so a transport that calls
- * `toReplayable()` before writing still populates the original wrapper's [snapshot] and
- * [totalBytesWritten].
+ * do not accumulate earlier attempts. [RequestBody.toReplayable] is final: calling it on this
+ * wrapper drains through [writeTo] into a plain replayable copy, filling this wrapper's [snapshot]
+ * and [totalBytesWritten] as the copy is made.
  *
  * ## Thread-safety (XCUT-11)
  * One writer executes [writeTo] at a time, while readers on another thread (for example the
@@ -44,18 +41,13 @@ import kotlin.concurrent.withLock
  * the preview buffer is full, subsequent writes update [totalBytesWritten] atomically without
  * taking the lock.
  */
-internal class ObservedRequestBody private constructor(
+internal class ObservedRequestBody internal constructor(
     private val delegate: RequestBody,
-    private val capture: CaptureState,
+    tapLimit: Long = Long.MAX_VALUE,
 ) : RequestBody() {
-    internal constructor(
-        delegate: RequestBody,
-        provider: IoProvider = Io.provider,
-        tapLimit: Long = Long.MAX_VALUE,
-    ) : this(delegate, CaptureState(provider, tapLimit))
+    private val capture: CaptureState = CaptureState(tapLimit)
 
     private class CaptureState(
-        val provider: IoProvider,
         tapLimit: Long,
     ) : TeeSink.Tap {
         init {
@@ -87,7 +79,6 @@ internal class ObservedRequestBody private constructor(
             copyScratch = null
         }
 
-        @Throws(IOException::class)
         override fun onBuffer(
             source: Buffer,
             copyCount: Long,
@@ -97,7 +88,7 @@ internal class ObservedRequestBody private constructor(
                 totalBytes.addAndGet(totalByteCount)
                 return
             }
-            val scratch = copyScratch ?: provider.buffer().also { copyScratch = it }
+            val scratch = copyScratch ?: Io.provider.buffer().also { copyScratch = it }
             scratch.clear()
             source.copyTo(scratch, offset = 0L, byteCount = copyCount)
             val chunk = scratch.readByteArray()
@@ -164,6 +155,7 @@ internal class ObservedRequestBody private constructor(
     }
 
     /** Total bytes written to the transport sink on the most recent [writeTo] call. */
+    @get:JvmSynthetic
     internal val totalBytesWritten: Long
         get() = capture.totalBytesWritten
 
@@ -173,19 +165,9 @@ internal class ObservedRequestBody private constructor(
 
     override fun isReplayable(): Boolean = delegate.isReplayable()
 
-    override fun toReplayable(provider: IoProvider): RequestBody =
-        if (delegate.isReplayable()) {
-            this
-        } else {
-            // Share the same CaptureState so writing through the replayable rewrite still
-            // updates the original wrapper's snapshot and total byte count (SD-63, #254).
-            ObservedRequestBody(delegate.toReplayable(provider), capture)
-        }
-
-    @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         capture.reset()
-        val tee = TeeSink(sink, capture, capture.provider, capture.maxPreviewBytes.toLong())
+        val tee = TeeSink(sink, capture, capture.maxPreviewBytes.toLong())
         try {
             delegate.writeTo(tee)
         } finally {
@@ -197,12 +179,14 @@ internal class ObservedRequestBody private constructor(
      * Returns an independent copy of the bytes captured so far. Empty array before [writeTo] has
      * been called.
      */
+    @JvmSynthetic
     internal fun snapshot(): ByteArray = capture.snapshot()
 
     /**
      * Returns up to [maxBytes] bytes captured so far without disturbing the internal preview
      * buffer. Clamps [maxBytes] to [Buffer.MAX_BYTE_ARRAY_SIZE].
      */
+    @JvmSynthetic
     internal fun snapshot(maxBytes: Int): ByteArray {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         return capture.snapshot(minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE))
@@ -212,6 +196,7 @@ internal class ObservedRequestBody private constructor(
      * Atomically captures both up to [maxBytes] preview bytes and a consistent [totalBytesWritten]
      * count (`totalBytes >= preview.size` even while [writeTo] is still executing on another thread).
      */
+    @JvmSynthetic
     internal fun snapshotWithTotal(maxBytes: Int): Pair<ByteArray, Long> {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         return capture.snapshotWithTotal(minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE))

@@ -12,9 +12,13 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.errors.HttpException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
@@ -32,10 +36,6 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.internal.RetryClassifier
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
@@ -44,7 +44,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -64,7 +63,6 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -93,11 +91,6 @@ class RetryTest {
 
     private val drivers: List<DriverMode> = listOf(DriverMode.SYNC, DriverMode.ASYNC_SCHEDULER)
     private val directExecutor = java.util.concurrent.Executor { it.run() }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `a clock that throws while dating Retry-After falls back to backoff and closes the 503 once`() {
@@ -330,7 +323,7 @@ class RetryTest {
     // ---- Status axis ----
 
     @Test
-    fun `default status classifier, HttpException flag, and defaultPredicate agree across all statuses 100 to 599`() {
+    fun `default status classifier and defaultPredicate agree across all statuses 100 to 599`() {
         val req = request()
         val retryableCodes = setOf(408, 429) + (500..599).filter { it != 501 && it != 505 }.toSet()
         for (code in 100..599) {
@@ -339,10 +332,6 @@ class RetryTest {
             val resp = response(req, Status.fromCode(code))
             val ctx = RetryContext(req, Call.NONE, resp, null, null)
             assertEquals(expected, Retry.defaultPredicate().shouldRetry(ctx), "defaultPredicate mismatch for $code")
-            if (code >= 400) {
-                val ex = HttpExceptionFactory.fromResponse(resp)
-                assertEquals(expected, ex.isRetryable, "HttpException.isRetryable mismatch for $code")
-            }
             resp.close()
         }
     }
@@ -447,7 +436,7 @@ class RetryTest {
                 val hookCalls = AtomicInteger(0)
                 val transport = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.OK) }
                 val thrown =
-                    assertFailsWith<IOException> {
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                         runCall(mode, transport, retry) {
                             onRequest(Position.ATTEMPT) { _, _ ->
                                 hookCalls.incrementAndGet()
@@ -465,8 +454,7 @@ class RetryTest {
             assertSame(retryableRt, assertFailsWith<RetryableRuntimeException> { runCall(mode, rtTransport, retry) })
             assertEquals(1, rtTransport.requestCount)
 
-            val httpEx = HttpExceptionFactory.fromResponse(response(request(), Status.SERVICE_UNAVAILABLE))
-            assertTrue(httpEx.isRetryable)
+            val httpEx = HttpException.from(response(request(), Status.SERVICE_UNAVAILABLE))
             val httpExTransport = FakeHttpTransport().enqueueFailure(httpEx)
             assertSame(httpEx, assertFailsWith<RuntimeException> { runCall(mode, httpExTransport, retry) })
             assertEquals(1, httpExTransport.requestCount)
@@ -552,7 +540,7 @@ class RetryTest {
             }
         val pipeline = HttpPipeline.builder(transport).install(retry).build()
         try {
-            assertFailsWith<InterruptedIOException> { pipeline.send(req) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> { pipeline.send(req) }
             assertEquals(1, transport.calls.get(), "Interrupted failure must not be retried")
         } finally {
             Thread.interrupted()
@@ -582,7 +570,12 @@ class RetryTest {
                 .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(1)).build())
                 .build()
         try {
-            val thrown = assertFailsWith<InterruptedIOException> { pipeline.send(request()) }
+            val thrown =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                    pipeline.send(
+                        request(),
+                    )
+                }
             assertTrue(Thread.currentThread().isInterrupted, "Interrupt flag must be restored")
             assertEquals(1, transport.requestCount)
             assertTrue(thrown.suppressed.any { it === io1 }, "Prior failure must be attached as suppressed")
@@ -689,7 +682,9 @@ class RetryTest {
                     assertEquals(200, ok.status.code, "[$mode] ${c.label} should retry on IOException")
                     assertEquals(2, ioTransport.requestCount)
                 } else {
-                    assertFailsWith<NetworkException>("[$mode] ${c.label} must not retry on IOException") {
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException>(
+                        "[$mode] ${c.label} must not retry on IOException",
+                    ) {
                         runCall(mode, ioTransport, c.plugin, freshReq)
                     }
                     assertEquals(1, ioTransport.requestCount)
@@ -1148,7 +1143,7 @@ class RetryTest {
                     }
                     .enqueueSync { r, _ -> response(r, Status.OK) }
             val opts4 = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
-            assertFailsWith<DeadlineExceededException> {
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                 runCall(
                     mode,
                     t4,
@@ -1263,14 +1258,21 @@ class RetryTest {
             val e2 = NetworkException("e2")
             val e3 = NetworkException("e3")
             val t1 = FakeHttpTransport().enqueueFailure(e1).enqueueFailure(e2).enqueueFailure(e3)
-            val thrown = assertFailsWith<NetworkException> { runCall(mode, t1, retry) }
+            val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> { runCall(mode, t1, retry) }
             assertSame(e3, thrown)
             assertEquals(listOf<Throwable>(e1, e2), thrown.suppressed.toList())
 
             // Same exception instance reused on every attempt: no IllegalArgumentException self-suppression
             val shared = NetworkException("shared-instance")
             val t2 = FakeHttpTransport().enqueueFailure(shared).enqueueFailure(shared).enqueueFailure(shared)
-            val thrownShared = assertFailsWith<NetworkException> { runCall(mode, t2, retry) }
+            val thrownShared =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
+                    runCall(
+                        mode,
+                        t2,
+                        retry,
+                    )
+                }
             assertSame(shared, thrownShared)
             assertEquals(0, thrownShared.suppressed.size)
 
@@ -1736,7 +1738,14 @@ class RetryTest {
                     FakeHttpTransport(nonBlocking = mode == DriverMode.ASYNC_SCHEDULER)
                         .enqueueFailure(err)
                         .enqueueSync { r, _ -> response(r, Status.OK) }
-                val thrown = assertFailsWith<IOException> { runCall(mode, directTransport, retry) }
+                val thrown =
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                        runCall(
+                            mode,
+                            directTransport,
+                            retry,
+                        )
+                    }
                 assertSame(err, thrown, "[$mode] direct transport ${err.javaClass.simpleName} must not wrap or retry")
                 assertEquals(1, directTransport.requestCount, "[$mode] must not retry ${err.javaClass.simpleName}")
 
@@ -1749,7 +1758,7 @@ class RetryTest {
                         .executor(directExecutor)
                         .build()
                 val nestedThrown =
-                    assertFailsWith<IOException> {
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
                         if (mode == DriverMode.SYNC) {
                             outerPipeline.send(request())
                         } else {
@@ -1880,7 +1889,7 @@ class RetryTest {
                 .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build())
                 .build()
         val options = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
-        assertFailsWith<DeadlineExceededException> { pipeline.send(request(), options) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(request(), options) }
         assertEquals(2, attempts.get())
         assertEquals(0, earlierHookRuns.get(), "attempt 1's hook must not fire when the deadline aborts attempt 2")
     }
@@ -2055,7 +2064,7 @@ class RetryTest {
                             true
                         }
                     }
-                    assertFailsWith<InterruptedIOException>(
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException>(
                         "[$mode, cancelInDelay=$cancelInDelay, onError=$onError] must abort immediately",
                     ) {
                         runCall(mode, transport, retryBuilder.build()) {

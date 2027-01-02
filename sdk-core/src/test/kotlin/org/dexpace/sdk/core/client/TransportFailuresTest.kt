@@ -11,12 +11,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.ManualClock
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
@@ -28,7 +23,6 @@ import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,11 +36,6 @@ import kotlin.test.assertTrue
  * classification, envelope unwrapping, and interrupt-flag handling (SD-29, SD-32).
  */
 class TransportFailuresTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `checkBeforeSend enforces cancelled, call deadline, thread interrupt, and attempt deadline in order`() {
         val clock = ManualClock()
@@ -183,7 +172,7 @@ class TransportFailuresTest {
             Request.builder()
                 .method(Method.POST)
                 .url(URL("https://api.example/"))
-                .body(RequestBody.create(Io.provider.source("one-shot".toByteArray())))
+                .body(RequestBody.create(java.io.ByteArrayInputStream("one-shot".toByteArray())))
                 .build()
         assertFalse(TransportFailures.isBodyResendable(oneShot))
 
@@ -333,5 +322,159 @@ class TransportFailuresTest {
         assertSame(wrapped, TransportFailures.classify(wrapped, live))
         assertSame(deepWrapped, TransportFailures.classify(deepWrapped, live))
         assertIs<NetworkException>(TransportFailures.classify(cyclicA, live))
+    }
+
+    @Test
+    fun `transport failure classification sets isRetryable and mayHaveReachedServer on classify and classifyAsync`() {
+        data class Row(
+            val label: String,
+            val failure: IOException,
+            val expectedRetryable: Boolean,
+            val expectedReached: Boolean,
+        )
+
+        val rows =
+            listOf(
+                Row("UnknownHostException", java.net.UnknownHostException("no dns"), true, false),
+                Row("ConnectException", ConnectException("connection refused"), true, false),
+                Row("NoRouteToHostException", java.net.NoRouteToHostException("no route"), true, false),
+                Row("SSLPeerUnverifiedException", javax.net.ssl.SSLPeerUnverifiedException("hostname"), false, false),
+                Row(
+                    "SSLException with CertificateException",
+                    javax.net.ssl.SSLException("untrusted", java.security.cert.CertificateException("bad cert")),
+                    false,
+                    false,
+                ),
+                Row("ProtocolException", java.net.ProtocolException("bad status line"), false, true),
+                Row("SocketTimeoutException", SocketTimeoutException("Read timed out"), true, true),
+                Row(
+                    "connect SocketTimeoutException (safe default)",
+                    SocketTimeoutException("Connect timed out"),
+                    true,
+                    true,
+                ),
+                Row("SocketException", java.net.SocketException("Connection reset"), true, true),
+                Row("EOFException", java.io.EOFException("unexpected eof"), true, true),
+                Row("bare SSLException", javax.net.ssl.SSLException("broken record"), true, true),
+                Row(
+                    "bare SSLHandshakeException without cert cause",
+                    javax.net.ssl.SSLHandshakeException("eof"),
+                    true,
+                    true,
+                ),
+                Row("plain IOException", IOException("other"), true, true),
+            )
+
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+        for (row in rows) {
+            val sync = assertIs<NetworkException>(TransportFailures.classify(row.failure, live), "sync ${row.label}")
+            assertEquals(row.expectedRetryable, sync.isRetryable, "sync isRetryable ${row.label}")
+            assertEquals(row.expectedReached, sync.mayHaveReachedServer, "sync mayHaveReachedServer ${row.label}")
+
+            val async =
+                assertIs<NetworkException>(
+                    TransportFailures.classifyAsync(CompletionException(row.failure), live),
+                    "async ${row.label}",
+                )
+            assertEquals(row.expectedRetryable, async.isRetryable, "async isRetryable ${row.label}")
+            assertEquals(row.expectedReached, async.mayHaveReachedServer, "async mayHaveReachedServer ${row.label}")
+        }
+    }
+
+    @Test
+    fun `certificate failure detection walks arbitrary cause chain depths including JDK 21 shape and cycles`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+
+        // 1. Direct CertificateException under SSLHandshakeException
+        val direct =
+            javax.net.ssl.SSLHandshakeException("untrusted").apply {
+                initCause(java.security.cert.CertificateException("expired"))
+            }
+        // 2. Two-deep: SSLException -> IOException -> CertificateException
+        val twoDeep =
+            javax.net.ssl.SSLException(
+                "ssl",
+                IOException("wrapper", java.security.cert.CertificateException("revoked")),
+            )
+        // 3. JDK 21 shape: SSLHandshakeException -> SSLHandshakeException -> CertificateException -> CertPathBuilderException
+        val innerHandshake =
+            javax.net.ssl.SSLHandshakeException("PKIX path building failed").apply {
+                initCause(
+                    java.security.cert.CertificateException(
+                        "validator failed",
+                        java.security.cert.CertPathBuilderException("unable to find valid certification path"),
+                    ),
+                )
+            }
+        val jdk21Shape =
+            javax.net.ssl.SSLHandshakeException("request failed").apply {
+                initCause(innerHandshake)
+            }
+        // 4. SSLPeerUnverifiedException (OkHttp wrong-host shape)
+        val wrongHost = javax.net.ssl.SSLPeerUnverifiedException("Hostname api.example not verified")
+
+        for ((name, chain) in listOf(
+            "direct" to direct,
+            "twoDeep" to twoDeep,
+            "jdk21" to jdk21Shape,
+            "wrongHost" to wrongHost,
+        )) {
+            val sync = assertIs<NetworkException>(TransportFailures.classify(chain, live), "sync $name")
+            assertFalse(sync.isRetryable, "sync $name must not be retryable")
+            assertFalse(sync.mayHaveReachedServer, "sync $name must report mayHaveReachedServer=false")
+
+            val async =
+                assertIs<NetworkException>(
+                    TransportFailures.classifyAsync(CompletionException(chain), live),
+                    "async $name",
+                )
+            assertFalse(async.isRetryable, "async $name must not be retryable")
+            assertFalse(async.mayHaveReachedServer, "async $name must report mayHaveReachedServer=false")
+        }
+
+        // Cyclic non-certificate SSLException terminates and stays retryable + reached=true
+        val sslCycleA = javax.net.ssl.SSLException("a")
+        val sslCycleB = IOException("b", sslCycleA)
+        sslCycleA.initCause(sslCycleB)
+        val cyclic = assertIs<NetworkException>(TransportFailures.classify(sslCycleA, live))
+        assertTrue(cyclic.isRetryable)
+        assertTrue(cyclic.mayHaveReachedServer)
+    }
+
+    @Test
+    fun `classifyAsync preserves non-retryable cause inside UncheckedIOException`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+        val nonRetryable =
+            object : IOException("length mismatch"), RetryClassifiable {
+                override val isRetryable: Boolean = false
+            }
+        val unchecked = UncheckedIOException(nonRetryable)
+
+        for (raw in listOf<Throwable>(unchecked, CompletionException(unchecked))) {
+            val mapped = assertIs<NetworkException>(TransportFailures.classifyAsync(raw, live))
+            assertFalse(mapped.isRetryable, "non-retryable cause under UncheckedIOException must stay non-retryable")
+            assertTrue(mapped.mayHaveReachedServer)
+            assertSame(unchecked, mapped.cause)
+        }
+    }
+
+    @Test
+    fun `classify treats java net http HttpConnectTimeoutException as retryable and not reached on JDK 11+`() {
+        val cls =
+            try {
+                Class.forName("java.net.http.HttpConnectTimeoutException")
+            } catch (_: ClassNotFoundException) {
+                return
+            }
+        val instance = cls.getConstructor(String::class.java).newInstance("HTTP connect timed out") as IOException
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, ManualClock())
+
+        val sync = assertIs<NetworkException>(TransportFailures.classify(instance, live))
+        assertTrue(sync.isRetryable)
+        assertFalse(sync.mayHaveReachedServer)
+
+        val async = assertIs<NetworkException>(TransportFailures.classifyAsync(CompletionException(instance), live))
+        assertTrue(async.isRetryable)
+        assertFalse(async.mayHaveReachedServer)
     }
 }

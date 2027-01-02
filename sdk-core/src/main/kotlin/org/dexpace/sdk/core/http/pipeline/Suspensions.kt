@@ -14,19 +14,22 @@ import org.dexpace.sdk.core.client.CALL_CANCELLED
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ClaimableFutureTask
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.wireFailure
 import org.dexpace.sdk.core.client.withEarliestDeadline
+import org.dexpace.sdk.core.client.withoutForkFrame
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.internal.reportFatal
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -111,19 +114,25 @@ internal interface TimerTarget {
  */
 internal class LeafTimerTask(
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var leaf: TimerTarget?,
     private val isDeadlineExpiry: Boolean,
     private val isCallDeadline: Boolean,
 ) : Runnable {
     override fun run() {
-        // The scheduler catches what this task throws, so a virtual-machine error from the
-        // resumption it dispatches never leaves the scheduler's thread (#602).
         val target = leaf ?: return
         leaf = null
-        if (isDeadlineExpiry) {
-            target.onDeadlineTimer(isCallDeadline)
-        } else {
-            target.onDelayTimer()
+        try {
+            if (isDeadlineExpiry) {
+                target.onDeadlineTimer(isCallDeadline)
+            } else {
+                target.onDelayTimer()
+            }
+        } catch (vm: VirtualMachineError) {
+            // The scheduler catches what this task throws, so report directly to the thread's
+            // uncaught-exception handler (PIPE-57).
+            reportFatal(vm)
         }
     }
 }
@@ -144,6 +153,7 @@ internal object Suspensions {
      * inline to avoid starvation on single-threaded executors (SD-26).
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal suspend fun <T> awaitStage(
         call: Call,
         stage: CompletionStage<T>,
@@ -190,6 +200,7 @@ internal object Suspensions {
      * through [Call.sleep] inside a blocking region using the pipeline clock.
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal suspend fun delay(
         call: Call,
         duration: Duration,
@@ -334,6 +345,7 @@ internal object Suspensions {
     }
 
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun <T> finalizeStageValue(
         call: Call,
         value: T?,
@@ -352,6 +364,7 @@ internal object Suspensions {
         return value as T
     }
 
+    @JvmSynthetic
     internal fun finalizeStageFailure(
         call: Call,
         error: Throwable,
@@ -433,9 +446,6 @@ internal object Suspensions {
             if (remNanos <= 0L) {
                 throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
             }
-            // As a call's await does, this wait keeps the deadline in force when it began: one stopped,
-            // re-armed or coming into force while it waits is not followed, a known limitation against
-            // CALL-8 and CALL-5 (#604).
             try {
                 call.getBeforeDeadline(future, ownerClock, ownerDeadlineNanos, remNanos)
             } catch (e: Throwable) {
@@ -475,22 +485,27 @@ internal object Suspensions {
             NetworkException(ATTEMPT_DEADLINE_EXCEEDED, cause)
         }
 
+    @JvmSynthetic
     internal fun mapStageThrowable(
         call: Call,
         error: Throwable,
         isTransportStage: Boolean,
-    ): Throwable =
-        when (val unwrapped = Futures.unwrap(error)) {
-            is CancellationException ->
-                if (call.isSelfOrAncestorAborted()) {
-                    call.selfOrAncestorAbortException(unwrapped)
-                } else {
-                    IOException("Async stage was cancelled", unwrapped)
-                }
-            is IOException -> mapStageIo(call, unwrapped, isTransportStage)
-            is RuntimeException, is Error -> unwrapped
+    ): Throwable {
+        val unwrapped = Futures.unwrap(error)
+        if (unwrapped is CancellationException) {
+            return if (call.isSelfOrAncestorAborted()) {
+                call.selfOrAncestorAbortException(unwrapped)
+            } else {
+                IOException("Async stage was cancelled", unwrapped)
+            }
+        }
+        val wire = unwrapped.wireFailure()
+        return when {
+            wire != null -> mapStageIo(call, wire, isTransportStage)
+            unwrapped is RuntimeException || unwrapped is Error -> unwrapped
             else -> IOException(unwrapped.message ?: "Async stage failed", unwrapped)
         }
+    }
 
     private fun mapStageIo(
         call: Call,
@@ -510,11 +525,19 @@ internal object Suspensions {
      * thread awaits one, and the thread it learns of the failure on is whichever completed the stage or
      * runs the executor's task, so that thread's interrupt flag says nothing about the call.
      */
+    @JvmSynthetic
     internal fun classifyStageIo(
         call: Call,
         io: IOException,
-    ): IOException = TransportFailures.classifyAsync(io, call) as IOException
+    ): IOException {
+        val classified = TransportFailures.classifyAsyncFromEngine(io, call) as IOException
+        if (classified is NetworkException && !classified.mayHaveReachedServer) {
+            call.decrementOpenAttempts()
+        }
+        return classified
+    }
 
+    @JvmSynthetic
     internal fun clearActiveLeafIfSelf(
         call: Call,
         leaf: Any,
@@ -658,27 +681,29 @@ private abstract class TimedLeaf<T>(
      * never swallowed.
      */
     private inline fun resumeInSegment(block: () -> Unit) {
-        call.phase = restorePhase
-        val scope =
+        call.withoutForkFrame {
+            call.phase = restorePhase
+            val scope =
+                try {
+                    call.context.restore()
+                } catch (t: Throwable) {
+                    val reported = closeCarriedResponseSuppressing(t)
+                    continuation.resumeWith(Result.failure(reported))
+                    return
+                }
+            var thrown: Throwable? = null
             try {
-                call.context.restore()
+                block()
             } catch (t: Throwable) {
-                val reported = closeCarriedResponseSuppressing(t)
-                continuation.resumeWith(Result.failure(reported))
-                return
+                thrown = t
             }
-        var thrown: Throwable? = null
-        try {
-            block()
-        } catch (t: Throwable) {
-            thrown = t
-        }
-        val failure = scope.closeAfter(thrown)
-        if (failure != null) {
-            if (thrown == null) {
-                driver.failSegmentExit(failure)
-            } else {
-                throw failure
+            val failure = scope.closeAfter(thrown)
+            if (failure != null) {
+                if (thrown == null) {
+                    driver.failSegmentExit(failure)
+                } else {
+                    throw failure
+                }
             }
         }
     }
@@ -722,9 +747,6 @@ private class StageLeaf<T>(
     private var outcomeValue: T? = null
 
     fun armDeadlineTimer(scheduler: ScheduledExecutorService) {
-        // The timer is armed for the deadline in force when the wait begins: one stopped, re-armed or
-        // coming into force before it fires is not followed, a known limitation against CALL-8 and
-        // CALL-5 (#604), as for the blocking wait.
         call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
             if (ownerDeadlineNanos == Call.NO_DEADLINE) {
                 return
@@ -738,15 +760,19 @@ private class StageLeaf<T>(
         value: T?,
         error: Throwable?,
     ) {
-        if (tryDecide()) {
-            if (error != null) {
-                outcomeError = error
-            } else {
-                outcomeValue = value
+        try {
+            if (tryDecide()) {
+                if (error != null) {
+                    outcomeError = error
+                } else {
+                    outcomeValue = value
+                }
+                driver.dispatch(this)
+            } else if (value is Response) {
+                closeQuietly(value)
             }
-            driver.dispatch(this)
-        } else if (value is Response) {
-            closeQuietly(value)
+        } catch (vm: VirtualMachineError) {
+            reportFatal(vm)
         }
     }
 
@@ -799,9 +825,6 @@ private class DelayLeaf(
         var delayNanos = targetNanos
         var isDeadlineExpiry = false
         var isCallDeadline = false
-        // As the stage's timer is, this one is armed for the deadline in force when the delay begins:
-        // one stopped, re-armed or coming into force before it fires is not followed, a known
-        // limitation against CALL-8 and CALL-5 (#604).
         call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, winnerIsCall ->
             if (ownerDeadlineNanos != Call.NO_DEADLINE) {
                 val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.nanoTime()).coerceAtLeast(0L)

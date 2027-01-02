@@ -194,12 +194,9 @@ class InstallScopeTest {
                 "onResponse" to { b -> b.onResponse(Position.CALL) { resp, _ -> resp } },
                 "onFailure" to { b -> b.onFailure(Position.CALL) { err, _ -> err } },
                 "intercept" to { b -> b.intercept(Position.CALL) { req, chain -> chain.proceed(req) } },
-                "configureRedirectSlot" to { b -> b.configureRedirectSlot(null) },
-                "configureRetrySlot" to { b -> b.configureRetrySlot(null) },
-                "configureAuthSlot" to { b -> b.configureAuthSlot(null) },
-                "configureTracingSlot" to { b -> b.configureTracingSlot(null) },
-                "configureLoggingSlot" to { b -> b.configureLoggingSlot(null) },
+                "configureSlot" to { b -> b.configureSlot(SlotKind.REDIRECT, null) },
                 "configureCallSpan" to { b -> b.configureCallSpan(null) },
+                "configureEventRedaction" to { b -> b.configureEventRedaction(emptySet(), emptySet()) },
                 "defaults" to { b -> b.defaults(RequestOptions.EMPTY) },
                 "executor" to { b -> b.executor(directExecutor) },
                 "scheduler" to { b -> b.scheduler(scheduler) },
@@ -411,5 +408,13 @@ class InstallScopeTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `application builder rejects internal slot, call-span, and event-redaction configuration`() {
+        val builder = HttpPipeline.builder(FakeHttpTransport())
+        assertFailsWith<IllegalStateException> { builder.configureSlot(SlotKind.REDIRECT, null) }
+        assertFailsWith<IllegalStateException> { builder.configureCallSpan(null) }
+        assertFailsWith<IllegalStateException> { builder.configureEventRedaction(emptySet(), emptySet()) }
     }
 }

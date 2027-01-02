@@ -36,7 +36,7 @@ class RequestTest {
         assertEquals(original.url, copy.url)
         assertEquals(original.headers, copy.headers)
         assertEquals(original.body, copy.body)
-        // newBuilder must produce a *new* Request — but data class equality should hold
+        // newBuilder must produce a *new* Request — but value equality should hold
         assertEquals(original, copy)
     }
 
@@ -427,16 +427,103 @@ class RequestTest {
 
         val fromUri =
             assertFailsWith<IllegalArgumentException> {
-                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
+                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/secret-path?k=s3cret"))
             }
+        assertNull(fromUri.cause)
+        assertEquals("Invalid URL: bogus://h.example", fromUri.message)
         assertFalse(fromUri.stackTraceToString().contains("s3cret"), fromUri.stackTraceToString())
+        assertFalse(fromUri.stackTraceToString().contains("secret-path"), fromUri.stackTraceToString())
 
         // A URI with no scheme fails `toURL()` with an IllegalArgumentException, not a MalformedURLException.
         val relativeUri =
             assertFailsWith<IllegalArgumentException> {
-                Request.builder().url(java.net.URI("//user:s3cret@h.example/?k=s3cret"))
+                Request.builder().url(java.net.URI("//user:s3cret@h.example/secret-path?k=s3cret"))
             }
-        assertTrue(relativeUri.message.orEmpty().startsWith("Invalid URL: "), relativeUri.message)
+        assertNull(relativeUri.cause)
+        assertEquals("Invalid URL: [malformed url]", relativeUri.message)
         assertFalse(relativeUri.stackTraceToString().contains("s3cret"), relativeUri.stackTraceToString())
+        assertFalse(relativeUri.stackTraceToString().contains("secret-path"), relativeUri.stackTraceToString())
+    }
+
+    @Test
+    fun `Request Builder headers rejects inbound non-ASCII values and accepts them once removed`() {
+        val inbound =
+            Headers.builder()
+                .add("X-Ascii", "ok")
+                .addInbound("X-Obs", "caf\u00E9")
+                .build()
+
+        // Response keeps inbound obs-text untouched.
+        val response =
+            org.dexpace.sdk.core.http.response.Response.builder()
+                .request(Request.get("https://api.example/x"))
+                .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                .status(org.dexpace.sdk.core.http.response.Status.OK)
+                .headers(inbound)
+                .build()
+        assertEquals("caf\u00E9", response.headers.get("X-Obs"))
+
+        // Request.Builder.headers re-validates by the outbound rule and does not corrupt prior headers on failure.
+        val reqBuilder = Request.builder().get().url("https://api.example/x").setHeader("X-Keep", "1")
+        assertFailsWith<IllegalArgumentException> { reqBuilder.headers(inbound) }
+        assertEquals("1", reqBuilder.build().headers.get("X-Keep"))
+
+        // Removing the offending non-ASCII header lets the remaining headers pass.
+        val cleaned = inbound.newBuilder().remove("X-Obs").build()
+        val request = Request.builder().get().url("https://api.example/x").headers(cleaned).build()
+        assertEquals("ok", request.headers.get("X-Ascii"))
+        assertNull(request.headers.get("X-Obs"))
+    }
+
+    @Test
+    fun `Request Builder url rejects unencoded spaces and non-URI characters with origin-only message and no cause`() {
+        val raw = "https://alice:S3CR3T_PW@api.example:8443/secret/path?q=a b&api_key=S3CR3T_KEY#frag"
+        val fromString = assertFailsWith<IllegalArgumentException> { Request.builder().url(raw) }
+        val fromUrl = assertFailsWith<IllegalArgumentException> { Request.builder().url(URL(raw)) }
+
+        for (ex in listOf(fromString, fromUrl)) {
+            assertNull(ex.cause, "URL validation error must carry no native cause")
+            assertEquals("Invalid URL (Illegal character in query at index 56): https://api.example:8443", ex.message)
+            val trace = ex.stackTraceToString()
+            for (leaked in listOf("S3CR3T_PW", "S3CR3T_KEY", "alice", "/secret/path", "api_key", "frag")) {
+                assertFalse(trace.contains(leaked), "leaked '$leaked' in $trace")
+            }
+        }
+
+        // URI("https://#...") converts via toURL() to URL("https:#..."), which then fails URL.toURI().
+        val uriRoundTripFail =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("https://#S3CR3T_FRAG"))
+            }
+        assertNull(uriRoundTripFail.cause, "url(URI) round-trip failure must carry no native cause")
+        assertEquals(
+            "Invalid URL (Expected scheme-specific part at index 6): [malformed url]",
+            uriRoundTripFail.message,
+        )
+        assertFalse(uriRoundTripFail.stackTraceToString().contains("S3CR3T_FRAG"))
+
+        // Unencoded space in path and fragment are rejected too.
+        val badPath = assertFailsWith<IllegalArgumentException> { Request.builder().url("https://h.example/a b") }
+        assertNull(badPath.cause)
+        assertTrue(badPath.message.orEmpty().endsWith(": https://h.example"), badPath.message)
+        assertFalse(badPath.message.orEmpty().contains("/a b"), badPath.message)
+
+        val badFrag = assertFailsWith<IllegalArgumentException> { Request.builder().url("https://h.example/x#a b") }
+        assertNull(badFrag.cause)
+        assertTrue(badFrag.message.orEmpty().endsWith(": https://h.example"), badFrag.message)
+
+        // Malformed URI string / URI object errors also name only the origin or [malformed url].
+        val malformed =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url("htp://u:S3CR3T@h.example/secret?token=S3CR3T")
+            }
+        assertNull(malformed.cause)
+        assertEquals("Invalid URL: htp://h.example", malformed.message)
+
+        // Valid encoded URI round-trips cleanly on all three overloads.
+        val encoded = "https://api.example:8443/path?q=a%20b"
+        assertEquals(encoded, Request.builder().get().url(encoded).build().url.toExternalForm())
+        assertEquals(encoded, Request.builder().get().url(URL(encoded)).build().url.toExternalForm())
+        assertEquals(encoded, Request.builder().get().url(java.net.URI(encoded)).build().url.toExternalForm())
     }
 }

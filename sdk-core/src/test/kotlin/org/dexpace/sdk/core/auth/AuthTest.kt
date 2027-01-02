@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -29,17 +30,14 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -62,11 +60,11 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -95,11 +93,6 @@ class AuthTest {
 
         /** `getTokenAsync` returning a stage another thread completes once the fetch waits on it. */
         GET_TOKEN_ASYNC_LATER,
-    }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
     }
 
     private fun runBothDrivers(block: (Driver) -> Unit) {
@@ -530,7 +523,8 @@ class AuthTest {
                     "?q=api_key" to "?q=api_key&api_key=new",
                 )
             for ((before, after) in stamped) {
-                execute(driver, pipeline, getRequest("https://api.example/items$before"), RequestOptions.EMPTY).close()
+                val req = Request.builder().get().rewrittenUrl(URL("https://api.example/items$before")).build()
+                execute(driver, pipeline, req, RequestOptions.EMPTY).close()
                 assertEquals("https://api.example/items$after", transport.requests.last().url.toExternalForm())
             }
         }
@@ -807,7 +801,7 @@ class AuthTest {
                 val pipeline =
                     HttpPipeline.builder(transport)
                         .onRequest(Position.ATTEMPT) { req, _ ->
-                            req.newBuilder().url(parsed).build()
+                            req.newBuilder().rewrittenUrl(parsed).build()
                         }
                         .install(
                             Auth.builder().addAuthenticator(
@@ -1183,7 +1177,14 @@ class AuthTest {
                     .install(auth)
                     .build()
 
-            val ex = assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            val ex =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                    execute(
+                        driver,
+                        pipeline,
+                        getRequest(),
+                    )
+                }
             assertEquals("no key", ex.message)
             assertEquals(1, transport.requests.size)
             assertEquals(1, body401.closeCount)
@@ -1418,7 +1419,14 @@ class AuthTest {
                     )
                     .build()
 
-            val ex = assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            val ex =
+                org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                    execute(
+                        driver,
+                        pipeline,
+                        getRequest(),
+                    )
+                }
             assertEquals("refresh failed", ex.message)
             assertEquals(1, body401.closeCount)
         }
@@ -1858,7 +1866,7 @@ class AuthTest {
                     .build()
 
             assertFailsWith<IllegalStateException> { execute(driver, pipeline, getRequest()) }
-            assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { execute(driver, pipeline, getRequest()) }
             execute(driver, pipeline, getRequest()).close()
             assertEquals(3, fetches.get())
             assertEquals("Bearer good-tok", transport.requests.single().headers.get(HttpHeaderName.AUTHORIZATION))
@@ -2104,7 +2112,7 @@ class AuthTest {
             }
 
             val starterErr = assertFailsWith<Throwable> { starterFuture.get(5, TimeUnit.SECONDS) }
-            assertTrue(Futures.unwrap(starterErr) is DeadlineExceededException, "got ${Futures.unwrap(starterErr)}")
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(Futures.unwrap(starterErr))
 
             releaseFetch.countDown()
             waiterFuture.get(5, TimeUnit.SECONDS).use { waiterResp ->
@@ -2212,7 +2220,7 @@ class AuthTest {
         val cred =
             asyncTokenCredential(AtomicInteger(0)) { sender ->
                 val tokenRequest = getRequest("https://api.example/token")
-                sender.sendAsync(tokenRequest, { resp -> BearerToken(resp.body!!.string(), null) })
+                sender.sendAsync(tokenRequest, { resp -> BearerToken(resp.body.string(), null) })
             }
         val transport =
             FakeHttpTransport(nonBlocking = true).enqueueHandler { _, call ->
@@ -2574,7 +2582,7 @@ class AuthTest {
 
     private fun assertSyncWaiterTimesOutEarly(pipeline: HttpPipeline) {
         val startNanos = System.nanoTime()
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             pipeline.send(getRequest(), RequestOptions.builder().timeout(Duration.ofMillis(200)).build())
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
@@ -3081,7 +3089,7 @@ class AuthTest {
 
         // Inside tok-2-fresh's refreshAhead (+150s): inline refresh hits caller's deadline -> propagates!
         clock.advance(Duration.ofSeconds(105))
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             pipeline.send(
                 getRequest(),
                 RequestOptions.builder().timeout(Duration.ofMillis(100)).build(),
@@ -3112,10 +3120,14 @@ class AuthTest {
                 )
                 .build()
 
-        assertFailsWith<DeadlineExceededException> { pipeline.send(getRequest()) }
+        // Unbounded call: a credential's own DeadlineExceededException / InterruptedIOException is a
+        // TransportException at the caller boundary (not CallTimeoutException / CallCancelledException).
+        val ex1 = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { pipeline.send(getRequest()) }
+        assertIs<DeadlineExceededException>(ex1.cause)
         assertEquals(1, fetches.get(), "Must not loop when unbounded inline getToken throws DeadlineExceededException")
 
-        assertFailsWith<InterruptedIOException> { pipeline.send(getRequest()) }
+        val ex2 = assertFailsWith<org.dexpace.sdk.core.errors.TransportException> { pipeline.send(getRequest()) }
+        assertIs<InterruptedIOException>(ex2.cause)
         assertEquals(2, fetches.get(), "Must not loop when unbounded inline getToken throws InterruptedIOException")
     }
 
@@ -3205,7 +3217,7 @@ class AuthTest {
             val fetches = AtomicInteger(0)
             val cred =
                 asyncTokenCredential(fetches) { sender ->
-                    sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                    sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body.string(), null) })
                 }
             val transport =
                 FakeHttpTransport(nonBlocking = nonBlocking)
@@ -3254,7 +3266,7 @@ class AuthTest {
                 try {
                     val cred =
                         asyncTokenCredential(AtomicInteger(0)) { sender ->
-                            sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                            sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body.string(), null) })
                         }
                     val transport =
                         FakeHttpTransport(nonBlocking = nonBlocking)

@@ -100,7 +100,7 @@ final class PipelineJavaCallerTest {
         assertNotNull(pipeline.describe());
 
         // Lambda Sender compiles cleanly against the single abstract send(Request, RequestOptions) method
-        Sender lambdaSender = (req, opts) -> transport.execute(req);
+        Sender lambdaSender = (req, opts) -> fromTransport.send(req, opts);
         try (Response r = lambdaSender.send(request)) {
             assertEquals(Status.OK, r.getStatus());
         }

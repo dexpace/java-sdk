@@ -8,30 +8,50 @@
 package org.dexpace.sdk.core.serde
 
 import org.dexpace.sdk.core.http.common.MediaType
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
- * Bundle of serialization / deserialization strategies for a single wire format (JSON, XML, etc.).
+ * Wire-format codec SPI for encoding values and decoding streams with full generic [TypeRef]
+ * fidelity.
  *
- * Acts as a single injection point: components that need to round-trip values pull a `Serde` rather
- * than separate serializer and deserializer references, which keeps the dependency surface flat and
- * makes it easy to swap formats at the edge of the SDK. Concrete implementations live outside
- * `sdk-core` since `sdk-core` deliberately ships no embedded serializer.
+ * Acts as a single injection point for a wire format (JSON, XML, etc.). Concrete implementations
+ * live outside `sdk-core` so core stays dependency-free.
+ *
+ * Codec-specific failures (unserializable graphs, malformed payloads, shape mismatches) are
+ * reported as [SerdeException] subtypes ([SerializationException] / [DeserializationException]),
+ * while stream read/write failures stay [IOException]. Neither method closes the caller-supplied
+ * stream.
  */
 public interface Serde {
-    /** Encoder used for writing values out as wire bytes / strings / streams. */
-    public val serializer: Serializer
-
-    /** Decoder used for reading values out of wire bytes / strings / streams. */
-    public val deserializer: Deserializer
+    /** The media type [encode] produces, and the default `Content-Type` of a body built with it. */
+    public val mediaType: MediaType
 
     /**
-     * The media type produced by this serde's serializer. Used as the default `Content-Type` when
-     * creating a [org.dexpace.sdk.core.http.request.RequestBody] via
-     * [org.dexpace.sdk.core.http.request.RequestBody.Companion.create].
+     * Writes [value] fully to [output] using its declared [type] and does not close [output].
      *
-     * Each implementation declares its own wire type (e.g. `application/json` for a JSON serde,
-     * `application/xml` for an XML serde). This is intentionally not defaulted: a format-agnostic
-     * default would let a non-JSON serde silently stamp the wrong `Content-Type` on every body.
+     * @throws SerializationException if [value] cannot be represented in this wire format.
+     * @throws IOException if writing to [output] fails.
      */
-    public fun contentType(): MediaType
+    @Throws(IOException::class)
+    public fun <T : Any> encode(
+        value: T,
+        type: TypeRef<T>,
+        output: OutputStream,
+    )
+
+    /**
+     * Reads one value of [type] from [input] and does not close [input]; never returns `null`.
+     * Bytes following the value may stay unread.
+     *
+     * @throws DeserializationException if the payload is malformed, does not match [type], or
+     *   decodes to `null`.
+     * @throws IOException if reading from [input] fails.
+     */
+    @Throws(IOException::class)
+    public fun <T : Any> decode(
+        input: InputStream,
+        type: TypeRef<T>,
+    ): T
 }

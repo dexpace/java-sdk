@@ -7,7 +7,11 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.errors.CallTimeoutException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
@@ -20,6 +24,8 @@ import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.internal.reportFatal
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,137 +37,80 @@ import java.util.function.Consumer
  * [Paginator].
  *
  * `AsyncPaginator` executes [initialRequest] through [sender]'s `sendAsync`, delegates each
- * response to [strategy], and drives the page-to-page walk through a chain of
- * [CompletableFuture]s. No thread blocks waiting on a page: each page is fetched, parsed,
- * drained to the caller's consumer, and the next page is re-armed inside the future's
- * completion graph. The same wire conventions ([PaginationStrategy], [Page]) back both the
- * sync and async paginators, so a strategy written for [Paginator] works here unchanged.
+ * response to [strategy], and drives the page-to-page walk through a trampolined chain of
+ * [CompletableFuture]s. No thread blocks waiting on a page: each page is fetched, parsed, closed,
+ * and delivered to the caller's consumer before the next page is requested. The same
+ * [PaginationStrategy] and [Page] types back both [Paginator] and `AsyncPaginator`.
  *
- * ## Trust anchor and cross-origin hygiene
+ * ## Options and trust anchor
  *
- * Every page is sent with [initialRequest]'s URL set as the call's internal trust anchor (SD-44,
- * TRUST-9, PAGE-37), so a cross-origin next page is untrusted by the pipeline: Auth skips it and
- * the secret check strips every registered secret. The paginator also strips built-in secret
- * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo itself before
- * dispatching a cross-origin or origin-less page (so even a non-pipeline `Sender` is protected),
- * keeps non-secret headers, and ends the stream on non-`http(s)` targets or targets refused by a
- * pipeline transport's `canSend` (PAGE-19, PAGE-23).
+ * Every page is sent with [initialRequest]'s [Request.options] layered underneath the page
+ * request's own options (including the starting request of [forEachPageFromAsync]), and with
+ * [initialRequest]'s URL set as the call's internal trust anchor (SD-44, TRUST-9, PAGE-37).
+ * Cross-origin pages have built-in secret headers (`Authorization`, `Proxy-Authorization`,
+ * `Cookie`) and URL userinfo stripped before dispatch, and non-`http(s)` targets or targets
+ * refused by a pipeline transport's `canSend` end the stream (or fail [forEachPageFromAsync]
+ * synchronously with [IllegalArgumentException]).
  *
- * ## Laziness and the fetch budget
+ * ## Laziness, termination, and non-advancing cursors
  *
- * Iteration is page-lazy in the same sense as [Paginator]: exactly one HTTP exchange happens
- * per page consumed. A new page is fetched only after the previous page has been drained to
- * the consumer and the strategy reports a non-null next request. Empty pages still count
- * toward the [maxPages] budget.
- *
- * ## Termination
- *
- * The walk completes when any of:
- *
- * - the strategy returns a `null` next request (end of stream), or
- * - [maxPages] pages have been fetched (the safety cap), or
- * - the consumer throws, or a send/parse failure occurs (the result future completes
- *   exceptionally).
- *
- * ## Safety cap
- *
- * [maxPages] defaults to `Long.MAX_VALUE` (effectively unbounded). A misbehaving server that
- * never advances its paging cursor would otherwise drive an unbounded fetch loop. **Production
- * callers should set a finite cap.** The cap counts pages fetched (HTTP exchanges), not items.
+ * Exactly one HTTP exchange happens per page consumed, and the next page is fetched only after the
+ * previous page has been delivered. The walk completes normally when [strategy] returns a page
+ * with `nextRequest == null`, when [maxPages] pages have been fetched, or when an empty page leads
+ * back to the request just sent, the walk's starting request, or [initialRequest]. If a non-empty
+ * page leads back to one of those requests, that page is delivered first and the next step fails
+ * the future with a [TransportException] naming the page number.
  *
  * ## Response lifecycle
  *
- * Each [Page] holds the live transport [Response]. The paginator closes that response exactly
- * once per page: after the page has been drained to the consumer (page- or item-level), or, if
- * the page is dropped undrained because the walk was settled externally, when it is discarded.
- * A page whose strategy `parse(...)` throws or returns `null` is never built — its response is
- * closed inline on that exceptional path before the result future completes exceptionally.
- * Strategies MUST read everything they need synchronously inside `parse(...)` and MUST NOT retain
- * the response or its body past the call. A page's raw [Response] is open only while that page is
- * being delivered (see [forEachPageAsync]) — its body is typically already drained by the strategy,
- * so only per-page metadata is reliably readable there; [Page.items] and the derived metadata
- * outlive close.
+ * Each [Page] is a plain value holding no connection. The walk closes every response immediately
+ * after [PaginationStrategy.parse] returns (or on any parse failure) before invoking the consumer,
+ * and closes any staged response discarded after external cancellation or executor rejection.
  *
- * ## Consumer threading and executor requirement
+ * ## Consumer threading, executor requirement, and fatal errors
  *
  * The walk and every consumer invocation run on the walk's executor: [executor] when supplied,
  * otherwise [Sender.executor] (PAGE-29, SD-84). If neither provides an executor, starting a walk
- * ([forEachAsync], [collectAllAsync], [forEachPageAsync]) fails synchronously with
- * [IllegalStateException] before any exchange is dispatched. For a single walk the consumer is
- * never invoked concurrently, items are delivered one at a time in server order, and the consumer
- * MUST NOT assume a particular thread of that executor. A consumer that throws aborts the walk and
- * surfaces through the result future. That holds for a virtual-machine error (out of memory, stack
- * overflow) too, and for one from the strategy's parse, a page's close or the send: the walk records
- * it in the result future and does not rethrow it on the executor's thread, as PIPE-57's rethrow
- * covers only the future `sendAsync` returns (#603). One the executor throws as the walk starts is
- * rethrown to the caller of the method that started it.
+ * fails synchronously with [IllegalStateException] before any exchange is dispatched. For a single
+ * walk the consumer is never invoked concurrently, items are delivered one at a time in server
+ * order, and the walk does not check the worker thread's interrupt flag (RETRY-47).
  *
- * The walk carries the context of the thread that started it to its page requests, the strategy and
- * the consumer: the MDC, and with an [HttpPipeline] as [sender] whatever the pipeline's registered
- * [ContextPropagator][org.dexpace.sdk.core.instrumentation.ContextPropagator]s capture. Pages are
- * sent from the executor, so a tracer sees the caller's current span as the parent of a page's call
- * span only when a propagator carries it.
+ * Any wire or stream [IOException] fails the returned future with an
+ * [org.dexpace.sdk.core.errors.SdkException]. A [VirtualMachineError] thrown by the strategy,
+ * response close, consumer, or `sendAsync` fails the returned future and is also rethrown out of
+ * the executor's task (or handed to the thread's uncaught-exception handler when raised inside a
+ * `CompletableFuture` completion callback that would otherwise swallow it).
  *
- * ## Cancellation
+ * The walk carries the context of the thread that started it to its page requests, the strategy,
+ * and the consumer: the MDC, and with an [HttpPipeline] as [sender] whatever the pipeline's
+ * registered [ContextPropagator][org.dexpace.sdk.core.instrumentation.ContextPropagator]s capture.
  *
- * Completing the future returned by [forEachAsync], [collectAllAsync], or [forEachPageAsync] from
- * the outside — `cancel(true)`, `cancel(false)`, `complete(...)`, `completeExceptionally(...)`,
- * `orTimeout(...)` — halts the walk: the driver fetches no further pages, and the page exchange
- * currently in flight is aborted by cancelling its `sendAsync` future (which aborts that call per
- * ASYNC-3 / SEAM-30). When the walk is cancelled while a page's call is in flight, a response that
- * call produces later never reaches the paginator — the call closes it (SEAM-30, PAGE-33).
- * Conversely, a page request already dispatched may still complete after the abort; if it completes
- * successfully the paginator closes and discards that response without invoking the strategy or
- * consumer.
+ * ## Cancellation and stack safety
  *
- * Cancellation takes effect at page granularity. If the result is settled while a page is
- * mid-drain, the items already being delivered from that page still reach the consumer — the
- * driver stops at the next page boundary rather than interrupting an in-progress drain. A page
- * that has been fetched but not yet drained when the result settles is dropped undrained and
- * closed.
- *
- * ## Stack safety
- *
- * The driver is trampolined: synchronously completed page futures (e.g. from an in-memory
- * fake sender, or a cache hit) are processed in a loop rather than via recursive
- * `thenCompose`, so a long run of already-complete pages does not overflow the stack.
- *
- * ## Thread-safety
- *
- * `AsyncPaginator` itself holds only immutable fields and is safe to share. Each call to
- * [forEachAsync] / [collectAllAsync] / [forEachPageAsync] starts an independent walk with its own
- * state.
- *
- * ## Java interop
- *
- * ```
- * AsyncPaginator<Item> paginator = new AsyncPaginator<>(sender, request, strategy);
- * paginator.forEachAsync(item -> handle(item))
- *          .thenRun(() -> done());
- * paginator.collectAllAsync().thenAccept(items -> ...);
- * // A sender with no executor of its own:
- * new AsyncPaginator<>(sender, request, strategy, executor).collectAllAsync();
- * ```
+ * Completing the returned future from outside (`cancel`, `complete`, `completeExceptionally`,
+ * `orTimeout`) halts the walk and cancels any in-flight page exchange. Cancellation takes effect
+ * at page granularity. Synchronously completed page futures are processed in a trampoline loop so
+ * long runs of already-complete pages do not overflow the stack.
  *
  * @param T Element type yielded by the paginator.
+ * @param P Concrete [Page] type yielded by [forEachPageAsync] and [forEachPageFromAsync].
  * @property sender Sender used to execute each page request via `sendAsync`.
- * @property initialRequest Request used to fetch the first page; also passed to the strategy
- *   as a template for building subsequent page requests and used as the trust anchor.
- * @property strategy Strategy that parses each response into a [PageResult].
- * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the walk will
- *   fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
- * @property options Per-call overrides applied to every page fetch (passed to
- *   `Sender.sendAsync(request, options, executor)`). Each page is its own call, so `timeout`
- *   bounds each page, not the walk. Defaults to [RequestOptions.EMPTY].
+ * @property initialRequest Seed request for page 1, template passed to [strategy], and origin
+ *   trust anchor. Must not carry a one-shot body.
+ * @property strategy Strategy that parses each response into [P].
+ * @property maxPages Safety cap on total pages fetched. Defaults to `Long.MAX_VALUE`. Must be
+ *   positive.
+ * @property options Per-call overrides applied to every page fetch (layered above request
+ *   options). Defaults to [RequestOptions.EMPTY].
  * @property executor Executor on which the walk and consumer run, or `null` to use
- *   [Sender.executor]. If both are `null`, starting a walk throws [IllegalStateException].
+ *   [Sender.executor].
  */
-public class AsyncPaginator<T>
+public class AsyncPaginator<T, P : Page<T>>
     @JvmOverloads
     constructor(
         private val sender: Sender,
         private val initialRequest: Request,
-        private val strategy: PaginationStrategy<T>,
+        private val strategy: PaginationStrategy<P>,
         private val maxPages: Long = Long.MAX_VALUE,
         private val options: RequestOptions = RequestOptions.EMPTY,
         private val executor: Executor? = null,
@@ -175,68 +124,64 @@ public class AsyncPaginator<T>
         public constructor(
             sender: Sender,
             initialRequest: Request,
-            strategy: PaginationStrategy<T>,
+            strategy: PaginationStrategy<P>,
             executor: Executor,
         ) : this(sender, initialRequest, strategy, Long.MAX_VALUE, RequestOptions.EMPTY, executor)
 
         init {
             requirePositiveMaxPages(maxPages)
+            requireReplayableBody(initialRequest)
         }
 
         /**
          * Walks every item across every page, invoking [consumer] for each item in server-defined
-         * order on the walk's executor. The returned future completes (with `null`) once the walk
-         * has terminated normally, or completes exceptionally if the send fails, a strategy
-         * `parse` throws, or [consumer] throws.
+         * order on the walk's executor.
          *
-         * Each call starts a fresh walk from [initialRequest]. Cancelling (or otherwise
-         * completing) the returned future halts the walk and aborts the in-flight page call.
-         *
-         * @param consumer Invoked once per item on the walk's executor.
-         * @return A future that completes when the walk finishes.
          * @throws IllegalStateException synchronously if neither this paginator nor [sender] has
          *   an executor configured, or if that executor is a rejected event-loop executor.
          */
         public fun forEachAsync(consumer: Consumer<in T>): CompletableFuture<Void> =
-            startWalk({ page -> page.items.forEach(consumer::accept) }) { it.complete(null) }
+            startWalk(initialRequest, { page -> page.items.forEach(consumer::accept) }) { it.complete(null) }
 
         /**
-         * Collects every item across every page into a single list, in server-defined order.
-         * The returned future completes with the accumulated list, or completes exceptionally
-         * on send/parse failure. Cancelling the returned future directly halts the walk and
-         * aborts any in-flight page exchange.
+         * Collects every item across every page into a single list in server-defined order.
          *
-         * Buffers all items in memory — prefer [forEachAsync] for large or unbounded result sets.
-         *
-         * @return A future that completes with all items.
          * @throws IllegalStateException synchronously if neither this paginator nor [sender] has
          *   an executor configured, or if that executor is a rejected event-loop executor.
          */
         public fun collectAllAsync(): CompletableFuture<List<T>> {
             val items = ArrayList<T>()
-            return startWalk({ page -> items.addAll(page.items) }) { it.complete(items) }
+            return startWalk(initialRequest, { page -> items.addAll(page.items) }) { it.complete(items) }
         }
 
         /**
-         * Walks every page, invoking [consumer] for each [Page] in server-defined order on the
-         * walk's executor. The page passed to [consumer] is **live**: its [Page.response] is still
-         * open for the duration of the callback, so per-page metadata (status, headers) is
-         * readable. The body, however, is single-use and every shipped strategy drains it inside
-         * `parse(...)` to materialize [Page.items], so it is typically already consumed — do not
-         * rely on re-reading it. The driver closes the response immediately after `accept` returns,
-         * so the consumer MUST NOT retain the page; [Page.items] and the derived metadata (status
-         * code, headers, request) survive close.
+         * Walks every page, invoking [consumer] for each materialized [Page] in server-defined
+         * order on the walk's executor. Each page's HTTP response is already closed before
+         * [consumer] runs, so pages may be retained safely.
          *
-         * Cancellation, executor, and ordering semantics are identical to [forEachAsync].
-         *
-         * @param consumer Invoked once per page on the walk's executor, with the page live for
-         *   the callback's duration.
-         * @return A future that completes when the walk finishes.
          * @throws IllegalStateException synchronously if neither this paginator nor [sender] has
          *   an executor configured, or if that executor is a rejected event-loop executor.
          */
-        public fun forEachPageAsync(consumer: Consumer<in Page<T>>): CompletableFuture<Void> =
-            startWalk({ page -> consumer.accept(page) }) { it.complete(null) }
+        public fun forEachPageAsync(consumer: Consumer<in P>): CompletableFuture<Void> =
+            startWalk(initialRequest, { page -> consumer.accept(page) }) { it.complete(null) }
+
+        /**
+         * Resumes an asynchronous page walk at a [Page.nextRequest] saved from an earlier walk of
+         * this paginator, anchored to [initialRequest]'s origin trust rules and carrying
+         * [initialRequest]'s [Request.options].
+         *
+         * @throws IllegalArgumentException synchronously if [request] carries a one-shot body or
+         *   targets a URL refused by the origin/scheme rules or the pipeline transport's `canSend`.
+         * @throws IllegalStateException synchronously if neither this paginator nor [sender] has
+         *   an executor configured, or if that executor is a rejected event-loop executor.
+         */
+        public fun forEachPageFromAsync(
+            request: Request,
+            consumer: Consumer<in P>,
+        ): CompletableFuture<Void> {
+            val start = prepareResumeRequest(request, initialRequest, sender)
+            return startWalk(start, { page -> consumer.accept(page) }) { it.complete(null) }
+        }
 
         private fun resolveExecutor(): Executor {
             val resolved =
@@ -250,7 +195,8 @@ public class AsyncPaginator<T>
         }
 
         private fun <R> startWalk(
-            pageSink: (Page<T>) -> Unit,
+            start: Request,
+            pageSink: (P) -> Unit,
             completeResult: (CompletableFuture<R>) -> Unit,
         ): CompletableFuture<R> {
             val walkExecutor = resolveExecutor()
@@ -260,10 +206,10 @@ public class AsyncPaginator<T>
                 } catch (vm: VirtualMachineError) {
                     throw vm
                 } catch (t: Throwable) {
-                    return Futures.failed(wrapForeignCancellation(t))
+                    return Futures.failed(toAsyncBoundaryFailure(wrapForeignCancellation(t), defaultReached = false))
                 }
             val result = CompletableFuture<R>()
-            Walk(pageSink, walkExecutor, captured, result, completeResult).start()
+            Walk(start, pageSink, walkExecutor, captured, result, completeResult).start()
             return result
         }
 
@@ -271,7 +217,7 @@ public class AsyncPaginator<T>
         private fun captureContext(): CapturedContext {
             val propagators =
                 (sender as? HttpPipeline)?.plan?.propagators
-                    ?: listOfNotNull(MdcPropagator.instance).toTypedArray()
+                    ?: arrayOf(MdcPropagator.instance)
             return CapturedContext.capture(propagators, bindCallSpan = false)
         }
 
@@ -279,14 +225,15 @@ public class AsyncPaginator<T>
          * Drives one independent walk. Single-call state; never reused across walk invocations.
          */
         private inner class Walk<R>(
-            private val pageSink: (Page<T>) -> Unit,
+            start: Request,
+            private val pageSink: (P) -> Unit,
             private val walkExecutor: Executor,
             private val captured: CapturedContext,
             private val result: CompletableFuture<R>,
             private val completeResult: (CompletableFuture<R>) -> Unit,
         ) {
-            private var nextRequest: Request? = initialRequest
-            private var pagesFetched: Long = 0L
+            private val state = PageWalk(initialRequest, strategy, maxPages, sender, start)
+            private var lastSent: Request = start
 
             // Guards against re-entrant driving: a page future that completes synchronously
             // would otherwise recurse into the loop that scheduled it. We trampoline instead —
@@ -295,10 +242,9 @@ public class AsyncPaginator<T>
             private val pendingResponse = AtomicReference<Response?>(null)
 
             // The sendAsync future for the page currently being fetched: null until the first
-            // fetch, thereafter the most recently dispatched exchange (it is never reset to null,
-            // so after a fetch settles it retains that now-completed future — cancelling it is a
-            // harmless no-op). Written by the loop owner (in [fetchPage]); read by the
-            // cancellation hook on a possibly different thread, hence @Volatile.
+            // fetch, thereafter the most recently dispatched exchange (cancelling a settled future
+            // is a harmless no-op). Written by the loop owner; read by the cancellation hook on a
+            // possibly different thread, hence @Volatile.
             @Volatile
             private var inFlight: CompletableFuture<Response>? = null
 
@@ -308,15 +254,11 @@ public class AsyncPaginator<T>
             }
 
             /**
-             * Dispatches the trampoline loop onto [walkExecutor]. An executor that throws, whether
-             * a rejection (shut down or saturated) or anything else, fails the walk with what it
-             * threw, unless the walk already ended (PAGE-30). The dispatch and its task claim the
-             * loop once between them: if the executor threw before the task began, the dispatch
-             * closes any staged response; if the task won, it finds the walk settled at its next
-             * step and closes it, so no page is closed twice or dropped. A virtual-machine error is
-             * also rethrown, which reaches a thread from the first dispatch only: a re-entry runs
-             * inside a page's completion callback, where `CompletableFuture` records what it
-             * throws (#602).
+             * Dispatches the trampoline loop onto [walkExecutor]. An executor that throws fails
+             * the walk and closes any staged response unless the task already claimed it (PAGE-30).
+             * A [VirtualMachineError] is also rethrown: on the first dispatch it propagates to the
+             * caller; on a re-dispatch inside [step]'s completion callback, the callback hands it
+             * to [reportFatal].
              */
             private fun resume() {
                 val claimed = AtomicBoolean(false)
@@ -328,7 +270,8 @@ public class AsyncPaginator<T>
                         } else {
                             null
                         }
-                    val reported = closeSuppressing(staged, wrapForeignCancellation(cause))
+                    val closed = closeSuppressing(staged, wrapForeignCancellation(cause))
+                    val reported = toAsyncBoundaryFailure(closed, defaultReached = staged != null)
                     result.completeExceptionally(reported)
                     if (reported is VirtualMachineError) {
                         throw reported
@@ -368,17 +311,19 @@ public class AsyncPaginator<T>
             private fun failWalkTask(cause: Throwable) {
                 val staged = pendingResponse.getAndSet(null)
                 driving.set(false)
-                val reported = closeSuppressing(staged, wrapForeignCancellation(cause))
-                // Record in result without rethrowing out of the walk task (#603).
+                val closed = closeSuppressing(staged, wrapForeignCancellation(cause))
+                val reported = toAsyncBoundaryFailure(closed)
                 result.completeExceptionally(reported)
+                if (reported is VirtualMachineError) {
+                    throw reported
+                }
             }
 
             /**
              * Trampoline loop running on [walkExecutor]. Each [step] advances the walk by one unit
-             * of synchronously available work and reports back via [Step]: keep looping
-             * ([Step.CONTINUE]), terminate ([Step.DONE]), or yield the loop to an async completion
-             * callback ([Step.SUSPEND]). On `SUSPEND` the `driving` flag is left set — the callback
-             * owns it and clears it before re-entering [drive] — so this frame must not clear it.
+             * of synchronously available work and reports [Step.CONTINUE], [Step.DONE], or
+             * [Step.SUSPEND]. On `SUSPEND` the `driving` flag stays set for the completion
+             * callback to clear before re-entering.
              */
             private fun drive() {
                 if (!driving.compareAndSet(false, true)) {
@@ -400,58 +345,85 @@ public class AsyncPaginator<T>
 
             /**
              * Performs one unit of synchronously available work on [walkExecutor]: parse and drain
-             * a staged response, finish the walk, or fetch the next page. A synchronously completed
-             * fetch yields [Step.CONTINUE]; a genuinely pending fetch arms a completion callback
-             * and yields [Step.SUSPEND].
+             * a staged response, finish or fail the walk, or fetch the next page.
              */
+            @Suppress("ReturnCount")
             private fun step(): Step {
                 val staged = pendingResponse.getAndSet(null)
                 if (staged != null) {
                     return drainStaged(staged)
                 }
-                val request = nextRequest
-                if (request == null || result.isDone || pagesFetched >= maxPages) {
+                if (result.isDone) {
                     completeResult(result)
                     return Step.DONE
                 }
-                nextRequest = null
-                val responseFuture = fetchPage(request)
+                val deferredFailure = state.failure
+                if (deferredFailure != null) {
+                    result.completeExceptionally(toAsyncBoundaryFailure(deferredFailure, defaultReached = false))
+                    return Step.DONE
+                }
+                val request = state.nextRequest
+                if (request == null) {
+                    completeResult(result)
+                    return Step.DONE
+                }
+                lastSent = request
+                val responseFuture = fetchPage(state.prepareOutgoing(request))
                 if (responseFuture.isDone) {
                     return if (stageResponse(responseFuture)) Step.CONTINUE else Step.DONE
                 }
                 responseFuture.whenComplete { _, _ ->
-                    if (stageResponse(responseFuture)) {
-                        driving.set(false)
-                        resume()
+                    try {
+                        if (stageResponse(responseFuture)) {
+                            driving.set(false)
+                            resume()
+                        } else {
+                            driving.set(false)
+                        }
+                    } catch (vm: VirtualMachineError) {
+                        reportFatal(vm)
                     }
                 }
                 return Step.SUSPEND
             }
 
             /**
-             * Handles the raw response staged in [pendingResponse] on [walkExecutor]: if the result
-             * was settled externally, drops and closes it without parsing; otherwise parses and
-             * prepares the next request via [parseAndPrepareOrClose] and drains the page, unless
-             * the result settled during the parse, which drops and closes the parsed page.
+             * Handles the raw response staged in [pendingResponse] on [walkExecutor]: drops and
+             * closes it if externally settled; otherwise parses and closes via [PageWalk.receive]
+             * and delivers the materialized page to [pageSink].
              */
+            @Suppress("ReturnCount")
             private fun drainStaged(staged: Response): Step {
                 if (result.isDone) {
                     closeQuietly(staged)
                     return Step.DONE
                 }
-                val prepared: PreparedPage<T> =
+                val page: P =
                     try {
-                        strategy.parseAndPrepareOrClose(staged, initialRequest, sender)
+                        state.receive(lastSent, staged)
                     } catch (t: Throwable) {
-                        result.completeExceptionally(t)
+                        val reported = toAsyncBoundaryFailure(t)
+                        result.completeExceptionally(reported)
+                        if (reported is VirtualMachineError) {
+                            throw reported
+                        }
                         return Step.DONE
                     }
                 if (result.isDone) {
-                    // Settled during parse: the page is still undrained (PAGE-26).
-                    closeQuietly(prepared.page)
+                    // Settled during parse: response was already closed by walk.receive (PAGE-26).
                     return Step.DONE
                 }
-                return if (drainPage(prepared)) Step.CONTINUE else Step.DONE
+                try {
+                    pageSink(page)
+                } catch (t: Throwable) {
+                    val reported = toAsyncBoundaryFailure(t)
+                    result.completeExceptionally(reported)
+                    if (reported is VirtualMachineError) {
+                        throw reported
+                    }
+                    return Step.DONE
+                }
+                return Step.CONTINUE
             }
 
             /**
@@ -464,7 +436,11 @@ public class AsyncPaginator<T>
                     try {
                         future.join()
                     } catch (t: Throwable) {
-                        result.completeExceptionally(Futures.unwrap(t))
+                        val reported = toAsyncBoundaryFailure(Futures.unwrap(t))
+                        result.completeExceptionally(reported)
+                        if (reported is VirtualMachineError) {
+                            throw reported
+                        }
                         return false
                     }
                 if (response == null) {
@@ -475,46 +451,17 @@ public class AsyncPaginator<T>
             }
 
             /**
-             * Delivers a parsed page to the page sink, schedules the next request, and closes the
-             * page's [Response] before completing [result] on any failure.
-             */
-            private fun drainPage(prepared: PreparedPage<T>): Boolean {
-                var failure: Throwable? = null
-                try {
-                    pageSink(prepared.page)
-                    nextRequest = prepared.nextRequest
-                } catch (t: Throwable) {
-                    failure = t
-                }
-                failure =
-                    if (failure != null) {
-                        closeSuppressing(prepared.page, failure)
-                    } else {
-                        try {
-                            prepared.page.close()
-                            null
-                        } catch (t: Throwable) {
-                            t
-                        }
-                    }
-                if (failure != null) {
-                    // Record in result without rethrowing out of the walk task (#603).
-                    result.completeExceptionally(failure)
-                    return false
-                }
-                return true
-            }
-
-            /**
              * Executes [request] through [sender]'s `sendAsync` and normalizes completion errors,
              * null responses, and late responses arriving after external settlement. Parsing runs
              * later inside [drive] on [walkExecutor] (PAGE-29).
              */
             private fun fetchPage(request: Request): CompletableFuture<Response?> {
-                pagesFetched++
                 val sendFuture: CompletableFuture<Response> =
                     try {
                         sender.sendAsync(request, pageOptions, walkExecutor)
+                    } catch (vm: VirtualMachineError) {
+                        result.completeExceptionally(vm)
+                        throw vm
                     } catch (t: Throwable) {
                         return Futures.failed(t)
                     }
@@ -539,6 +486,26 @@ public class AsyncPaginator<T>
             }
         }
     }
+
+/**
+ * Converts an SPI/stream [IOException] at the [AsyncPaginator] boundary into an
+ * [org.dexpace.sdk.core.errors.SdkException] without consulting the worker thread's interrupt flag
+ * (RETRY-47).
+ */
+private fun toAsyncBoundaryFailure(
+    error: Throwable,
+    defaultReached: Boolean = true,
+): Throwable {
+    if (error !is IOException) {
+        return error
+    }
+    val reached = (error as? NetworkException)?.mayHaveReachedServer ?: defaultReached
+    return if (error is DeadlineExceededException) {
+        CallTimeoutException(error.message, error, reached)
+    } else {
+        TransportException(error.message, error, reached)
+    }
+}
 
 /** Outcome of a single step of [AsyncPaginator]'s trampoline loop. */
 private enum class Step { CONTINUE, DONE, SUSPEND }

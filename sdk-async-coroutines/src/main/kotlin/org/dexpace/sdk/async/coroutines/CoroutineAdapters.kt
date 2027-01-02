@@ -22,14 +22,15 @@ import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.sse.EventStream
+import org.dexpace.sdk.core.http.sse.IncompleteEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
-import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.hasBufferedEvent
-import org.dexpace.sdk.core.internal.requireSseSuccess
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -65,27 +66,39 @@ public suspend fun Sender.sendAwait(
  *
  * Each collection issues a fresh call through [sendAwait], reads events one at a time, and an error
  * response's body, on the sender's [Executor] (defaulting to `Dispatchers.IO.asExecutor()`, never the
- * collector's thread),
- * honors downstream backpressure without eager read-ahead, and closes the underlying [Response] on
- * normal completion, failure, or cancellation (aborting any in-flight call or blocked read). A
- * non-2xx response fails the flow, a 4xx or 5xx with its `HttpException`, rather than read its
- * body as events.
+ * collector's thread), honors downstream backpressure without eager read-ahead, and closes the
+ * underlying [Response] on normal completion, failure, or cancellation (aborting any in-flight call
+ * or blocked read). A non-2xx response fails the flow with its
+ * [org.dexpace.sdk.core.errors.HttpException], and a 2xx response declaring an invalid or
+ * non-`text/event-stream` `Content-Type` header fails with
+ * [org.dexpace.sdk.core.serde.DeserializationException], closing the response either way.
+ *
+ * Keep-alive comments and bare `id:` lines are delivered with an empty [ServerSentEvent.data] list;
+ * skip events where `event.data.isEmpty()` before decoding [ServerSentEvent.joinedData]. A [Flow]
+ * tracks no `lastEventId` of its own — read [ServerSentEvent.id] directly when resuming.
  *
  * Each read is a task of its own on that executor: the flow holds no thread while the collector works, but
  * waits in the executor's queue before every read. When other calls keep that executor busy, collect from a
  * pipeline with one of its own (`pipeline.newBuilder().executor(streams).build()`).
+ *
+ * @param request The HTTP request to issue on each collection.
+ * @param options Per-call request options.
+ * @param incomplete How to handle a pending event without a trailing blank line at end of input;
+ *   defaults to [IncompleteEvent.DISPATCH].
  */
 public fun Sender.serverSentEvents(
     request: Request,
     options: RequestOptions = RequestOptions.EMPTY,
+    incomplete: IncompleteEvent = IncompleteEvent.DISPATCH,
 ): Flow<ServerSentEvent> =
     flow {
         val callExecutor = executor() ?: Dispatchers.IO.asExecutor()
         val response = sendAwait(request, options, callExecutor)
         if (!response.status.isSuccessful) {
-            failOnStatus(response, callExecutor)
+            failOnStatus(response, incomplete, callExecutor)
+            return@flow
         }
-        val stream = openSseStream(response) ?: return@flow
+        val stream = response.events(incomplete)
         stream.use { sse ->
             val iterator = sse.iterator()
             while (true) {
@@ -126,18 +139,20 @@ private suspend fun awaitResponse(future: CompletableFuture<Response>): Response
     }
 
 /**
- * Fails the flow of a [response] that is no 2xx, reading and closing it on [executor], where cancelling
- * the flow aborts the read. A flow cancelled before that began closes it here.
+ * Fails the flow of a [response] that is no 2xx, reading and closing it on [executor] via
+ * [events], where cancelling the flow aborts the read. A flow cancelled before that began closes
+ * it here.
  */
 private suspend fun failOnStatus(
     response: Response,
+    incomplete: IncompleteEvent,
     executor: Executor,
 ) {
     val isClaimed = AtomicBoolean(false)
     try {
         runBlockingOnExecutor(executor, onCancel = { abortExchange(response) }) {
             if (isClaimed.compareAndSet(false, true)) {
-                requireSseSuccess(response)
+                response.events(incomplete).close()
             }
         }
     } catch (t: Throwable) {
@@ -152,22 +167,9 @@ private suspend fun failOnStatus(
     }
 }
 
-private fun openSseStream(response: Response): SseStream? {
-    val body = response.body
-    if (body == null) {
-        response.close()
-        return null
-    }
-    return try {
-        SseStream.of(body.source(), response)
-    } catch (t: Throwable) {
-        throw closeSuppressing(response, t)
-    }
-}
-
 private suspend fun readNextEvent(
     iterator: Iterator<ServerSentEvent>,
-    stream: SseStream,
+    stream: EventStream<ServerSentEvent>,
     executor: Executor,
 ): ServerSentEvent? =
     runBlockingOnExecutor(executor, onCancel = { closeQuietly(stream) }) {

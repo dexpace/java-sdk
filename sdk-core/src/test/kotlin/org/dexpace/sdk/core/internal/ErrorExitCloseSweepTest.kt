@@ -10,6 +10,8 @@ package org.dexpace.sdk.core.internal
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -27,7 +29,7 @@ import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.buffer
 import org.dexpace.sdk.core.http.response.throwOnError
-import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.http.sse.events
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
@@ -37,7 +39,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.pagination.AsyncPaginator
-import org.dexpace.sdk.core.pagination.PageResult
+import org.dexpace.sdk.core.pagination.Page
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.ManualScheduler
@@ -45,7 +47,6 @@ import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.core.testing.StubAsyncSender
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.Closeable
 import java.io.IOException
@@ -66,7 +67,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -85,11 +85,6 @@ private const val PREVIEW_LIMIT_BYTES = 64
  * non-VM primary failures per PIPE-57 and SEAM-30) and that EOF auto-closes never swallow VM errors.
  */
 class ErrorExitCloseSweepTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `AsyncDriver runFirstSegment suppresses close IOException and promotes close VME`() {
         val scopeBoomIo = IllegalStateException("segment close boom (io)")
@@ -170,8 +165,9 @@ class ErrorExitCloseSweepTest {
         val handlerBoomIo = IOException("handler boom (io)")
         val closeIo = IOException("response close io")
         val (ioFutureErr, ioThreadErr) = runSenderHandlerExit(handlerBoomIo, closeIo)
-        assertSame(handlerBoomIo, ioFutureErr)
-        assertHasSuppressed(ioFutureErr, closeIo)
+        val wireErr = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ioFutureErr)
+        assertSame(handlerBoomIo, wireErr)
+        assertHasSuppressed(wireErr, closeIo)
         assertEquals(null, ioThreadErr)
 
         val handlerBoomVme = IOException("handler boom (vme)")
@@ -185,8 +181,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Engine sendDirectPassthrough suppresses close IOException and promotes close VME`() {
         val closeIo = IOException("fastpath1 close io")
-        val ioThrown = runFastPath1InterruptedClose(closeIo)
-        assertIs<InterruptedIOException>(ioThrown)
+        val ioThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runFastPath1InterruptedClose(closeIo),
+            )
         assertHasSuppressed(ioThrown, closeIo)
 
         val closeOom = OutOfMemoryError("fastpath1 close oom")
@@ -198,8 +196,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Engine commitCallResponse and invokeInterceptorAt suppress close IOException and promote close VME`() {
         val commitCloseIo = IOException("commit close io")
-        val commitIoThrown = runCommitCallResponseAbort(commitCloseIo)
-        assertIs<InterruptedIOException>(commitIoThrown)
+        val commitIoThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runCommitCallResponseAbort(commitCloseIo),
+            )
         assertHasSuppressed(commitIoThrown, commitCloseIo)
 
         val commitCloseOom = OutOfMemoryError("commit close oom")
@@ -208,8 +208,10 @@ class ErrorExitCloseSweepTest {
         assertTrue(commitVmeThrown.suppressed.any { it is InterruptedIOException })
 
         val interceptorCloseIo = IOException("interceptor close io")
-        val interceptorIoThrown = runInterceptorReturnAfterAbort(interceptorCloseIo)
-        assertIs<InterruptedIOException>(interceptorIoThrown)
+        val interceptorIoThrown =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runInterceptorReturnAfterAbort(interceptorCloseIo),
+            )
         assertHasSuppressed(interceptorIoThrown, interceptorCloseIo)
 
         val interceptorCloseOom = OutOfMemoryError("interceptor close oom")
@@ -221,8 +223,10 @@ class ErrorExitCloseSweepTest {
     @Test
     fun `Suspensions unwrapDoneFuture and StageLeaf deliverOutcome suppress close IOException and promote close VME`() {
         val doneCloseIo = IOException("unwrapDone close io")
-        val doneIo = runUnwrapDoneAborted(doneCloseIo)
-        assertIs<InterruptedIOException>(doneIo)
+        val doneIo =
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(
+                runUnwrapDoneAborted(doneCloseIo),
+            )
         assertHasSuppressed(doneIo, doneCloseIo)
 
         val doneCloseOom = OutOfMemoryError("unwrapDone close oom")
@@ -232,8 +236,8 @@ class ErrorExitCloseSweepTest {
 
         val deliverCloseIo = IOException("deliverOutcome close io")
         val (deliverIoFuture, deliverIoThread) = runStageLeafAbortedDelivery(deliverCloseIo)
-        assertIs<InterruptedIOException>(deliverIoFuture)
-        assertHasSuppressed(deliverIoFuture, deliverCloseIo)
+        val deliverIoWire = org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(deliverIoFuture)
+        assertHasSuppressed(deliverIoWire, deliverCloseIo)
         assertEquals(null, deliverIoThread)
 
         val deliverCloseOom = OutOfMemoryError("deliverOutcome close oom")
@@ -315,13 +319,13 @@ class ErrorExitCloseSweepTest {
 
         val errReadIo = IOException("error body read boom (io)")
         val errCloseIo = IOException("error body close io")
-        val errIo =
-            assertFailsWith<IOException> {
+        val errHttp =
+            assertFailsWith<org.dexpace.sdk.core.errors.InternalServerErrorException> {
                 responseWithBody(Status.INTERNAL_SERVER_ERROR, SseTestBodies.failingOnOpen(errReadIo, errCloseIo))
                     .throwOnError()
             }
-        assertSame(errReadIo, errIo)
-        assertHasSuppressed(errIo, errCloseIo)
+        assertHasSuppressed(errHttp, errReadIo)
+        assertHasSuppressed(errReadIo, errCloseIo)
 
         val errReadVme = IOException("error body read boom (vme)")
         val errCloseOom = OutOfMemoryError("error body close oom")
@@ -335,22 +339,21 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `SseResponses requireSseSuccess suppresses close IOException and promotes close VME on 3xx`() {
+    fun `Response events suppresses close IOException and promotes close VME on 3xx`() {
         val closeIo = IOException("302 close io")
-        val ioThrown =
-            assertFailsWith<IOException> {
-                requireSseSuccess(throwingCloseResponse(closeIo, status = Status.FOUND))
+        val httpThrown =
+            assertFailsWith<HttpException> {
+                throwingCloseResponse(closeIo, status = Status.FOUND).events()
             }
-        assertTrue(ioThrown.message.orEmpty().contains("302"))
-        assertHasSuppressed(ioThrown, closeIo)
+        assertEquals(302, httpThrown.status.code)
+        assertHasSuppressed(httpThrown, closeIo)
 
         val closeOom = OutOfMemoryError("302 close oom")
         val vmeThrown =
             assertFailsWith<OutOfMemoryError> {
-                requireSseSuccess(throwingCloseResponse(closeOom, status = Status.FOUND))
+                throwingCloseResponse(closeOom, status = Status.FOUND).events()
             }
         assertSame(closeOom, vmeThrown)
-        assertTrue(vmeThrown.suppressed.any { it is IOException && it.message.orEmpty().contains("302") })
     }
 
     @Test
@@ -366,21 +369,21 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `SseStream closeResourceQuietly suppresses close IOException and promotes close VME`() {
+    fun `EventStream closeResourceQuietly suppresses close IOException and promotes close VME`() {
         val readErrIo = IOException("sse read boom (io)")
         val closeIo = IOException("sse close io")
         val ioThrown =
-            assertFailsWith<IOException> {
-                SseStream.of(failingReadSource(readErrIo), throwingCloseable(closeIo)).toList()
+            assertFailsWith<TransportException> {
+                responseWithBody(Status.OK, failingReadAndCloseBody(readErrIo, closeIo)).events().toList()
             }
-        assertSame(readErrIo, ioThrown)
-        assertHasSuppressed(ioThrown, closeIo)
+        assertSame(readErrIo, ioThrown.cause)
+        assertHasSuppressed(readErrIo, closeIo)
 
         val readErrVme = IOException("sse read boom (vme)")
         val closeOom = OutOfMemoryError("sse close oom")
         val vmeThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.of(failingReadSource(readErrVme), throwingCloseable(closeOom)).toList()
+                responseWithBody(Status.OK, failingReadAndCloseBody(readErrVme, closeOom)).events().toList()
             }
         assertSame(closeOom, vmeThrown)
         assertHasSuppressed(closeOom, readErrVme)
@@ -388,10 +391,26 @@ class ErrorExitCloseSweepTest {
         val eofOom = OutOfMemoryError("sse eof close oom")
         val eofThrown =
             assertFailsWith<OutOfMemoryError> {
-                SseStream.of(Io.provider.source(ByteArray(0)), throwingCloseable(eofOom)).toList()
+                throwingCloseResponse(eofOom, status = Status.OK).events().toList()
             }
         assertSame(eofOom, eofThrown)
     }
+
+    private fun failingReadAndCloseBody(
+        readError: Throwable,
+        closeError: Throwable,
+    ): ResponseBody =
+        object : ResponseBody() {
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = failingReadSource(readError)
+
+            override fun close() {
+                throw closeError
+            }
+        }
 
     @Test
     fun `LoggingStage prepareResponseForLogging suppresses close IOException and promotes close VME`() {
@@ -472,8 +491,9 @@ class ErrorExitCloseSweepTest {
         val orphanIoCloses = AtomicInteger(0)
         val orphanIo = countingThrowingCloseable(orphanCloseIo, orphanIoCloses)
         val (ioFutureErr, ioThreadErr) = runHandlerReturning(respBodyIo) { orphanIo }
-        assertSame(respCloseIo, ioFutureErr)
-        assertHasSuppressed(ioFutureErr, orphanCloseIo)
+        val wireIo = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ioFutureErr)
+        assertSame(respCloseIo, wireIo)
+        assertHasSuppressed(wireIo, orphanCloseIo)
         assertEquals(null, ioThreadErr)
         assertEquals(1, respBodyIo.closeCount)
         assertEquals(1, orphanIoCloses.get())
@@ -495,8 +515,9 @@ class ErrorExitCloseSweepTest {
         val selfCloseIo = IOException("self response close io")
         val selfBody = countingThrowingBody("", selfCloseIo)
         val (selfFutureErr, selfThreadErr) = runHandlerReturning(selfBody) { it }
-        assertSame(selfCloseIo, selfFutureErr)
-        assertEquals(0, selfFutureErr.suppressed.size)
+        val selfWireErr = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(selfFutureErr)
+        assertSame(selfCloseIo, selfWireErr)
+        assertEquals(0, selfWireErr.suppressed.size)
         assertEquals(null, selfThreadErr)
         assertEquals(1, selfBody.closeCount)
     }
@@ -558,9 +579,19 @@ class ErrorExitCloseSweepTest {
         val rejVme = RejectedExecutionException("paginator re-dispatch rejected (vme)")
         val closeOom = OutOfMemoryError("staged page close oom")
         val vmeBody = countingThrowingBody("a", closeOom)
-        val vmeFuture = runPaginatorRedispatchRejection(rejVme, vmeBody)
+        val reportedFatal = AtomicReference<Throwable?>()
+        val priorHandler = Thread.currentThread().uncaughtExceptionHandler
+        Thread.currentThread().uncaughtExceptionHandler =
+            Thread.UncaughtExceptionHandler { _, e -> reportedFatal.set(e) }
+        val vmeFuture =
+            try {
+                runPaginatorRedispatchRejection(rejVme, vmeBody)
+            } finally {
+                Thread.currentThread().uncaughtExceptionHandler = priorHandler
+            }
         val vmeErr = awaitFailure(vmeFuture)
         assertSame(closeOom, vmeErr)
+        assertSame(closeOom, reportedFatal.get(), "VME inside step() completion must reach uncaughtExceptionHandler")
         assertHasSuppressed(closeOom, rejVme)
         assertEquals(1, vmeBody.closeCount)
 
@@ -578,34 +609,42 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `AsyncPaginator drainPage closes page before completing result and respects #603 on VME`() {
-        // Sink failure + close IOException: closes before result.isDone and suppresses close IOException
-        val sinkBoomIo = IllegalStateException("page sink boom (io)")
-        val closeIo = IOException("drainPage close io")
+    fun `AsyncPaginator receive and sink close page before completing result and rethrow VME`() {
+        // Parse failure + close IOException: closes before result.isDone and suppresses close IOException
+        val parseBoomIo = IllegalStateException("page parse boom (io)")
+        val closeIo = IOException("receive close io")
         val (ioFutureErr, ioThreadErr, ioDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = sinkBoomIo, closeError = closeIo)
-        assertSame(sinkBoomIo, ioFutureErr)
+            runPaginatorDrainPageExit(parseError = parseBoomIo, closeError = closeIo)
+        assertSame(parseBoomIo, ioFutureErr)
         assertHasSuppressed(ioFutureErr, closeIo)
         assertEquals(null, ioThreadErr)
         assertFalse(ioDoneDuringClose, "page must finish closing before result completes exceptionally")
 
-        // Sink failure + close VME: closes before result.isDone, promotes VME into result without rethrowing (#603)
-        val sinkBoomVme = IllegalStateException("page sink boom (vme)")
-        val closeOom = OutOfMemoryError("drainPage close oom")
+        // Parse failure + close VME: closes before result.isDone, promotes VME into result and rethrows out of task
+        val parseBoomVme = IllegalStateException("page parse boom (vme)")
+        val closeOom = OutOfMemoryError("receive close oom")
         val (vmeFutureErr, vmeThreadErr, vmeDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = sinkBoomVme, closeError = closeOom)
+            runPaginatorDrainPageExit(parseError = parseBoomVme, closeError = closeOom)
         assertSame(closeOom, vmeFutureErr)
-        assertHasSuppressed(closeOom, sinkBoomVme)
-        assertEquals(null, vmeThreadErr, "drainPage must not rethrow VME out of walk task (#603)")
+        assertHasSuppressed(closeOom, parseBoomVme)
+        assertSame(closeOom, vmeThreadErr, "walk task must rethrow promoted VME after failing future")
         assertFalse(vmeDoneDuringClose, "page must finish closing before result completes exceptionally")
 
-        // Clean sink + close VME: closes before result.isDone and records VME without rethrowing (#603)
-        val cleanCloseOom = OutOfMemoryError("drainPage clean close oom")
+        // Clean parse + close VME: closes before result.isDone, records VME and rethrows out of task
+        val cleanCloseOom = OutOfMemoryError("receive clean close oom")
         val (cleanVmeFutureErr, cleanVmeThreadErr, cleanDoneDuringClose) =
-            runPaginatorDrainPageExit(sinkError = null, closeError = cleanCloseOom)
+            runPaginatorDrainPageExit(parseError = null, closeError = cleanCloseOom)
         assertSame(cleanCloseOom, cleanVmeFutureErr)
-        assertEquals(null, cleanVmeThreadErr, "drainPage must not rethrow VME out of walk task (#603)")
+        assertSame(cleanCloseOom, cleanVmeThreadErr, "walk task must rethrow close VME after failing future")
         assertFalse(cleanDoneDuringClose, "page must finish closing before result completes exceptionally")
+
+        // Clean parse + sink VME: response already closed before sink, records VME and rethrows out of task
+        val sinkOom = OutOfMemoryError("page sink oom")
+        val (sinkVmeFutureErr, sinkVmeThreadErr, sinkDoneDuringClose) =
+            runPaginatorDrainPageExit(sinkError = sinkOom, closeError = null)
+        assertSame(sinkOom, sinkVmeFutureErr)
+        assertSame(sinkOom, sinkVmeThreadErr, "walk task must rethrow sink VME after failing future")
+        assertFalse(sinkDoneDuringClose, "page must finish closing before sink runs")
     }
 
     @Test
@@ -613,14 +652,14 @@ class ErrorExitCloseSweepTest {
         val stageFailure = IllegalStateException("done stage boom")
         val failedFuture = CompletableFuture<Request>().apply { completeExceptionally(stageFailure) }
         val (failedThrown, failedInterrupted, failedCancelled) = runUnwrapDoneInterruptedStage(failedFuture)
-        assertIs<InterruptedIOException>(failedThrown)
-        assertSame(stageFailure, failedThrown.cause)
+        val failedWire = org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(failedThrown)
+        assertSame(stageFailure, failedWire.cause)
         assertTrue(failedInterrupted, "interrupt flag must stay set")
         assertTrue(failedCancelled, "call must be cancelled on interrupted failed done future")
 
         val cancelledFuture = CompletableFuture<Request>().apply { cancel(false) }
         val (cancelThrown, cancelInterrupted, cancelCancelled) = runUnwrapDoneInterruptedStage(cancelledFuture)
-        assertIs<InterruptedIOException>(cancelThrown)
+        org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(cancelThrown)
         assertTrue(cancelInterrupted, "interrupt flag must stay set")
         assertTrue(cancelCancelled, "call must be cancelled on interrupted cancelled done future")
 
@@ -732,12 +771,22 @@ class ErrorExitCloseSweepTest {
             pool.shutdownNow()
         }
 
-        // (2) Direct executor: non-VM restore failure + close VME -> promotes close VME without hanging
+        // (2) Direct executor: non-VM restore failure + close VME -> promotes close VME and reports fatal
         val directRestoreErr = IllegalStateException("paginator restore boom (direct)")
         val directCloseOom = OutOfMemoryError("paginator staged close oom")
         val directBody = countingThrowingBody("a", directCloseOom)
-        val directErr = runPaginatorMdcRestoreFailure(Executor { it.run() }, directRestoreErr, directBody)
+        val reportedDirect = AtomicReference<Throwable?>()
+        val priorHandler = Thread.currentThread().uncaughtExceptionHandler
+        Thread.currentThread().uncaughtExceptionHandler =
+            Thread.UncaughtExceptionHandler { _, e -> reportedDirect.set(e) }
+        val directErr =
+            try {
+                runPaginatorMdcRestoreFailure(Executor { it.run() }, directRestoreErr, directBody)
+            } finally {
+                Thread.currentThread().uncaughtExceptionHandler = priorHandler
+            }
         assertSame(directCloseOom, directErr)
+        assertSame(directCloseOom, reportedDirect.get(), "VME promoted inside step() completion must reach handler")
         assertHasSuppressed(directCloseOom, directRestoreErr)
         assertEquals(1, directBody.closeCount)
 
@@ -785,8 +834,11 @@ class ErrorExitCloseSweepTest {
         withFailingCaptureMdc(foreignCancel) {
             entries.forEach { start ->
                 val future = start()
-                val err = assertIs<IOException>(awaitFailure(future))
-                assertSame(foreignCancel, err.cause)
+                val rawFailure = awaitFailure(future)
+                val sdkEx = assertIs<org.dexpace.sdk.core.errors.TransportException>(rawFailure)
+                assertFalse(sdkEx.mayHaveReachedServer, "pre-send capture failure must report reached=false")
+                val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(rawFailure)
+                assertSame(foreignCancel, wire.cause)
                 assertFalse(future.isCancelled)
             }
         }
@@ -970,11 +1022,8 @@ class ErrorExitCloseSweepTest {
                 }
             }
         tasks.removeFirst().run()
-        val threadThrown =
-            runCatching {
-                stage.deliver(throwingCloseResponse(closeError))
-            }.exceptionOrNull()
-        return awaitFailure(future) to threadThrown
+        val reported = captureUncaughtOnThread { stage.deliver(throwingCloseResponse(closeError)) }
+        return awaitFailure(future) to reported
     }
 
     private fun runResumeEnterSegmentFailure(
@@ -1151,8 +1200,23 @@ class ErrorExitCloseSweepTest {
             } else {
                 TestExecutors.okResponse(sampleRequest())
             }
-        val threadThrown = runCatching { stage.deliver(response) }.exceptionOrNull()
-        return awaitFailure(future) to threadThrown
+        val reported = captureUncaughtOnThread { stage.deliver(response) }
+        return awaitFailure(future) to reported
+    }
+
+    private fun captureUncaughtOnThread(block: () -> Unit): Throwable? {
+        val thread = Thread.currentThread()
+        val previous = thread.uncaughtExceptionHandler
+        val reported = AtomicReference<Throwable?>()
+        thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reported.set(e) }
+        val directThrown =
+            try {
+                runCatching(block).exceptionOrNull()
+            } finally {
+                thread.uncaughtExceptionHandler = previous
+            }
+        assertEquals(null, directThrown, "StageLeaf.accept must report fatal errors via uncaughtExceptionHandler")
+        return reported.get()
     }
 
     private fun runUnwrapDoneInterruptedStage(stage: CompletionStage<Request>): Triple<Throwable, Boolean, Boolean> {
@@ -1265,22 +1329,25 @@ class ErrorExitCloseSweepTest {
     }
 
     private fun runPaginatorDrainPageExit(
-        sinkError: Throwable?,
-        closeError: Throwable,
+        parseError: Throwable? = null,
+        sinkError: Throwable? = null,
+        closeError: Throwable? = null,
     ): Triple<Throwable, Throwable?, Boolean> {
         val resultRef = AtomicReference<CompletableFuture<Void>>()
         val doneDuringClose = AtomicBoolean(true)
         val body =
             CloseCountingResponseBody.ofText("a", type = null) {
                 doneDuringClose.set(checkNotNull(resultRef.get()).isDone)
-                throw closeError
+                if (closeError != null) {
+                    throw closeError
+                }
             }
         val tasks = ArrayDeque<Runnable>()
         val paginator =
             AsyncPaginator(
                 sender = StubAsyncSender { CompletableFuture.completedFuture(responseWithBody(Status.OK, body)) },
                 initialRequest = sampleRequest(),
-                strategy = singlePageStrategy(),
+                strategy = paginatorDrainStrategy(parseError),
                 executor = { tasks.add(it) },
             )
         val future =
@@ -1295,8 +1362,15 @@ class ErrorExitCloseSweepTest {
         return Triple(awaitFailure(future), threadThrown, doneDuringClose.get())
     }
 
-    private fun singlePageStrategy(): PaginationStrategy<String> =
-        PaginationStrategy { _, _ -> PageResult(items = listOf("item"), nextRequest = null) }
+    private fun paginatorDrainStrategy(parseError: Throwable?): PaginationStrategy<Page<String>> =
+        if (parseError != null) {
+            PaginationStrategy { _, _ -> throw parseError }
+        } else {
+            singlePageStrategy()
+        }
+
+    private fun singlePageStrategy(): PaginationStrategy<Page<String>> =
+        PaginationStrategy { resp, _ -> Page(resp, items = listOf("item"), nextRequest = null) }
 
     private fun rejectingScheduler(rejectError: Throwable): ScheduledExecutorService =
         object : ScheduledExecutorService by ManualScheduler() {

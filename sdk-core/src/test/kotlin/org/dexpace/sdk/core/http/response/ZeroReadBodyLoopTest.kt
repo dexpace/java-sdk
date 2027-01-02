@@ -7,25 +7,24 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.errors.InternalServerErrorException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.TeeSink
 import org.dexpace.sdk.core.testing.StubZeroReadBufferedSource
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -35,11 +34,6 @@ import kotlin.test.assertTrue
 @Timeout(value = 2, unit = TimeUnit.SECONDS)
 class ZeroReadBodyLoopTest {
     private val sampleRequest = Request.builder().method(Method.GET).url(URL("https://api.example/zero")).build()
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `Response buffer fails fast when source returns zero bytes`() {
@@ -60,11 +54,13 @@ class ZeroReadBodyLoopTest {
     }
 
     @Test
-    fun `Response throwOnError fails fast when error body returns zero bytes`() {
+    fun `Response throwOnError fails fast when error body returns zero bytes and preserves status`() {
         val closes = AtomicInteger(0)
         val resp = responseWithZeroReadBody(closes, Status.INTERNAL_SERVER_ERROR)
-        val ex = assertFailsWith<IOException> { resp.throwOnError() }
-        assertTrue(ex.message?.contains("Source.read") == true, "unexpected message: ${ex.message}")
+        val ex = assertFailsWith<InternalServerErrorException> { resp.throwOnError() }
+        assertTrue(ex.response.isBodyTruncated)
+        val suppressed = assertIs<IOException>(ex.suppressed.single())
+        assertTrue(suppressed.message?.contains("Source.read") == true, "unexpected message: ${suppressed.message}")
         assertEquals(1, closes.get(), "original body must be closed once")
     }
 
@@ -78,17 +74,8 @@ class ZeroReadBodyLoopTest {
     }
 
     @Test
-    fun `HttpException peekBody fails fast when peek source returns zero bytes`() {
-        val closes = AtomicInteger(0)
-        val resp = responseWithZeroReadBody(closes, Status.INTERNAL_SERVER_ERROR)
-        val exception = HttpExceptionFactory.fromResponse(resp)
-        val ex = assertFailsWith<IOException> { exception.peekBody() }
-        assertTrue(ex.message?.contains("Source.read") == true, "unexpected message: ${ex.message}")
-    }
-
-    @Test
     fun `TeeSink writeAll fails fast when source returns zero bytes`() {
-        val sink = TeeSink(Io.provider.buffer(), Io.provider.buffer(), Io.provider, tapLimit = 64L)
+        val sink = TeeSink(Io.provider.buffer(), Io.provider.buffer(), tapLimit = 64L)
         val ex = assertFailsWith<IOException> { sink.writeAll(StubZeroReadBufferedSource()) }
         assertTrue(ex.message?.contains("Source.read") == true, "unexpected message: ${ex.message}")
     }

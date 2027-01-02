@@ -8,19 +8,17 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSpan
 import org.dexpace.sdk.core.testing.RecordingTracer
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import reactor.core.scheduler.NonBlocking
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -52,7 +50,6 @@ class AsyncCallSpanTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         pool = Executors.newSingleThreadExecutor()
     }
 

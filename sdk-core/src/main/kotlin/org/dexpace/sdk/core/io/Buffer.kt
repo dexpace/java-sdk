@@ -16,7 +16,7 @@ import java.io.IOException
  * Buffers are the canonical staging area for body-logging snapshots and for adapter-internal
  * staging between transport streams and typed read/write calls.
  *
- * Instances are obtained from [IoProvider.buffer] — implementations live in adapter modules.
+ * Instances are obtained from [IoProvider.buffer].
  *
  * ## Thread-safety
  *
@@ -53,8 +53,6 @@ public interface Buffer : BufferedSource, BufferedSink {
         offset: Long = 0,
         byteCount: Long = size - offset,
     ): Buffer
-
-    override val buffer: Buffer get() = this
 
     public companion object {
         /**

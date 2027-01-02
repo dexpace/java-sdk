@@ -7,6 +7,7 @@
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -20,10 +21,10 @@ plugins {
 // alone governs bytecode format, not the API surface.
 
 dependencies {
-    implementation(project(":sdk-core"))
+    api(project(":sdk-core"))
     implementation(libs.okio)
     testImplementation(kotlin("test"))
-    testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(project(":sdk-plugin-testing"))
     testRuntimeOnly(libs.slf4j.nop)
 }
 

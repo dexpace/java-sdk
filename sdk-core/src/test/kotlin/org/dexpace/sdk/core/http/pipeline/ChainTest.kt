@@ -165,7 +165,7 @@ class ChainTest {
                     throw IOException("interceptor failed after proceed")
                 }
                 .build()
-        assertFailsWith<IOException> { p3.send(sampleReq) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { p3.send(sampleReq) }
         assertEquals(1, abnormalBody.closeCount, "abnormal exit must close held response once")
     }
 }

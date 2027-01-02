@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -43,8 +44,10 @@ import java.util.EnumSet
  *   `Location` without userinfo.
  * - **Schemes (`REDIR-31`):** Only `http` and `https` redirect targets are followed; all other
  *   schemes (`file`, `ftp`, `jar`, `mailto`, etc.) are logged redacted and returned unfollowed.
- * - **HTTPS downgrades (`REDIR-15`):** `https` to `http` transitions throw [IllegalStateException]
- *   by default (closing the 3xx response first); opt in via [Builder.allowSchemeDowngrade].
+ * - **HTTPS downgrades (`REDIR-15`):** `https` to `http` transitions fail with a non-retryable
+ *   [org.dexpace.sdk.core.client.NetworkException] wrapping [java.net.ProtocolException] (surfacing
+ *   to callers as a non-retryable [org.dexpace.sdk.core.errors.TransportException]) by default
+ *   (closing the 3xx response first); opt in via [Builder.allowSchemeDowngrade].
  *
  * ## Thread-safety
  * Instances are immutable and stateless after [Builder.build] and safe to share concurrently
@@ -63,7 +66,7 @@ public class Redirect private constructor(
     internal val allowSchemeDowngrade: Boolean,
     @get:JvmSynthetic
     internal val redirectPredicate: RedirectPredicate?,
-    private val logger: ClientLogger?,
+    private val logger: ClientLogger,
 ) : HttpPlugin {
     @get:JvmSynthetic
     internal val allowedMethods: Set<Method> = unmodifiableMethodCopy(allowedMethods)
@@ -71,7 +74,7 @@ public class Redirect private constructor(
     override val id: String = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureRedirectSlot(RedirectStage(this, logger))
+        builder.configureSlot(SlotKind.REDIRECT, RedirectStage(this, logger))
     }
 
     /** Returns a new [Builder] initialized with this instance's configuration. */
@@ -94,7 +97,7 @@ public class Redirect private constructor(
         private var followSeeOther: Boolean = false
         private var allowSchemeDowngrade: Boolean = false
         private var redirectPredicate: RedirectPredicate? = null
-        private var logger: ClientLogger? = defaultLogger
+        private var logger: ClientLogger = defaultLogger
 
         private constructor(source: Redirect) : this() {
             maxHops = source.maxHops
@@ -168,7 +171,7 @@ public class Redirect private constructor(
             }
 
         @JvmSynthetic
-        internal fun logger(value: ClientLogger?): Builder =
+        internal fun logger(value: ClientLogger): Builder =
             apply {
                 logger = value
             }
@@ -214,13 +217,7 @@ public class Redirect private constructor(
         private val defaultAllowedMethods: Set<Method> =
             Collections.unmodifiableSet(EnumSet.of(Method.GET, Method.HEAD))
 
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(Redirect::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(Redirect::class.java)
 
         /** Returns a fresh [Builder] initialized with default redirect settings. */
         @JvmStatic

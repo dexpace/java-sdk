@@ -7,32 +7,33 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.HttpSyntax
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.immutableList
 import java.util.Locale
 
 /**
- * Parses RFC 7235 `WWW-Authenticate` / `Proxy-Authenticate` header values.
+ * Parses RFC 9110 §11.2 `WWW-Authenticate` / `Proxy-Authenticate` header values.
  *
- * Grammar (simplified from RFC 7235 §2.1):
+ * Grammar (RFC 9110 §11.2):
  * ```
  * challenge   = auth-scheme [ 1*SP ( token68 / #auth-param ) ]
  * auth-param  = token BWS "=" BWS ( token / quoted-string )
  * token68     = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="
  * ```
  *
- * Multiple challenges may appear in one header separated by commas. Quoted-string
- * values may contain commas and `=` characters, which must NOT be treated as
- * delimiters. Escape sequences (`\"`, `\\`) inside quoted strings are unescaped on
- * read; surrounding quotes are stripped from the stored value.
+ * Multiple challenges may appear in one header separated by commas, and empty list elements are
+ * ignored both between challenges and within a challenge's `#auth-param` list. Quoted-string
+ * values may contain commas and `=` characters, which must NOT be treated as delimiters. Escape
+ * sequences (`\"`, `\\`) inside quoted strings are unescaped on read; surrounding quotes are
+ * stripped from the stored value.
  *
  * Malformed challenges are skipped — the parser does not throw on bad input.
  */
 public object AuthChallengeParser {
-    // Initial capacity for the per-challenge auth-param map. Auth challenges typically
-    // carry 1-3 params (realm, qop, nonce); 4 covers the common case without resize.
-    private const val PARAM_MAP_INITIAL_CAP = 4
-
     /**
-     * Parses [header] and returns the list of challenges it contains. Returns an
+     * Parses [header] and returns an unmodifiable list of challenges it contains. Returns an
      * empty list for blank input or input that contains no recognisable scheme.
      *
      * Both scheme and parameter names are normalised to lower case (US locale);
@@ -43,13 +44,12 @@ public object AuthChallengeParser {
         if (header.isBlank()) return emptyList()
         val cursor = Cursor(header)
         val out = ArrayList<AuthChallenge>(2)
-        while (cursor.hasMore()) {
+        while (true) {
             cursor.skipOwsAndCommas()
-            if (!cursor.hasMore()) break
+            if (!cursor.hasMore()) return immutableList(out)
             // A malformed challenge yields null after parseChallenge recovered past it; skip it.
             parseChallenge(cursor)?.let(out::add)
         }
-        return out
     }
 
     /**
@@ -58,10 +58,11 @@ public object AuthChallengeParser {
      * the next top-level comma on malformed input.
      *
      * Per-challenge parser: each guard branch (no scheme, bare-scheme challenge,
-     * malformed first param, malformed continuation param) is a distinct recovery
-     * path. Combining would force a sentinel result and obscure the per-mode logging.
+     * token68 challenge, malformed first param, malformed continuation param) is a
+     * distinct recovery path. Combining would force a sentinel result and obscure the
+     * per-mode recovery.
      */
-    @Suppress("ReturnCount", "LoopWithTooManyJumpStatements")
+    @Suppress("ReturnCount")
     private fun parseChallenge(cursor: Cursor): AuthChallenge? {
         val rawScheme =
             cursor.readToken() ?: run {
@@ -73,50 +74,59 @@ public object AuthChallengeParser {
         val scheme = rawScheme.lowercase(Locale.US)
         cursor.skipOws()
 
-        // After the scheme: zero or more auth-params (separated by commas), or a
-        // bare token68. If we see EOF or a comma immediately, the challenge has no
-        // params — still emit it (some Bearer challenges look like `Bearer`).
-        if (!cursor.hasMore() || cursor.peek() == ',') {
+        if (!cursor.hasMore()) {
             return AuthChallenge(scheme, emptyMap())
         }
 
-        val params = LinkedHashMap<String, String>(PARAM_MAP_INITIAL_CAP)
-        val (firstName, firstValue) =
-            parseAuthParamOrToken68(cursor) ?: run {
-                cursor.recoverToNextChallenge()
-                return null
+        val params = LinkedHashMap<String, String>()
+        if (cursor.peek() != ',') {
+            val first =
+                parseAuthParamOrToken68(cursor) ?: run {
+                    cursor.recoverToNextChallenge()
+                    return null
+                }
+            params[first.name] = first.value
+            if (first.isToken68) {
+                cursor.skipOws()
+                if (cursor.hasMore() && cursor.peek() != ',') {
+                    cursor.recoverToNextChallenge()
+                }
+                return AuthChallenge(scheme, params)
             }
-        params[firstName] = firstValue
+        }
 
-        // Subsequent params; stop when we hit something that doesn't look like a
-        // param (likely the next challenge's scheme).
+        parseContinuationParams(cursor, params)
+        return AuthChallenge(scheme, params)
+    }
+
+    /**
+     * Parses subsequent `auth-param` entries (or the first param after empty list elements such
+     * as `Digest , realm="x"`). Empty list elements inside `#auth-param` are skipped, and after a
+     * comma `token BWS "="` always belongs to the current challenge; any other token rewinds so
+     * the outer loop can parse the next challenge's scheme.
+     */
+    @Suppress("LoopWithTooManyJumpStatements")
+    private fun parseContinuationParams(
+        cursor: Cursor,
+        params: MutableMap<String, String>,
+    ) {
         while (true) {
             cursor.skipOws()
             if (!cursor.hasMore()) break
             if (cursor.peek() != ',') {
-                // After a valid auth-param the grammar only permits a comma
-                // (another param or the next challenge) or end-of-input. Anything
-                // else is a stray trailing token with no separating comma — e.g.
-                // `Bearer realm="x" garbage`. RFC 7235 §2.1 has no production for
-                // it, so the tail is malformed. Skip it to the next top-level
-                // comma so it is not silently misread as a phantom second
-                // challenge's scheme on the next outer iteration, then emit this
-                // challenge with the params parsed before the garbage — matching
-                // the parser's lenient "preserve prior params" recovery contract.
+                // After a valid auth-param the grammar only permits a comma (another param or the
+                // next challenge) or end-of-input. Skip any stray trailing token to the next
+                // top-level comma so it is not misread as a phantom second challenge's scheme,
+                // preserving the params already parsed.
                 cursor.recoverToNextChallenge()
                 break
             }
-            // Save position before consuming the comma — if what follows is the
-            // next scheme rather than a param of THIS challenge, we need to leave
-            // the comma in place for the outer loop.
             val saved = cursor.position
-            cursor.advance() // consume comma
-            cursor.skipOws()
+            cursor.skipOwsAndCommas()
             if (!cursor.hasMore()) break
 
             val nextToken = cursor.readToken()
             if (nextToken == null) {
-                // garbage after comma — break out
                 cursor.position = saved
                 break
             }
@@ -124,9 +134,7 @@ public object AuthChallengeParser {
             if (cursor.hasMore() && cursor.peek() == '=') {
                 cursor.advance()
                 cursor.skipOws()
-                val value =
-                    cursor.readTokenOrQuotedString()
-                        ?: return AuthChallenge(scheme, params) // malformed — bail
+                val value = cursor.readTokenOrQuotedString() ?: break
                 params[nextToken.lowercase(Locale.US)] = value
             } else {
                 // The token we just consumed is actually the next challenge's
@@ -135,56 +143,51 @@ public object AuthChallengeParser {
                 break
             }
         }
-        return AuthChallenge(scheme, params)
     }
 
     /**
-     * Parses either an `auth-param` (token "=" token-or-quoted-string) or, failing
-     * that, treats the input as a `token68` value and stores it under the synthetic
-     * key `"token68"`. Returns null on unrecoverable malformation.
-     *
-     * Five distinct token68/auth-param disambiguation branches each have their own
-     * rewind and `return "token68" to …` shape; folding to a single return would
-     * mean threading a sentinel value through deeply-nested if's at the cost of clarity.
+     * Parses either an `auth-param` (`token BWS "=" BWS (token / quoted-string)`) or, failing
+     * that, treats the input as a `token68` value stored under the synthetic key `"token68"`.
+     * Returns null on unrecoverable malformation.
      */
     @Suppress("ReturnCount")
-    private fun parseAuthParamOrToken68(cursor: Cursor): Pair<String, String>? {
+    private fun parseAuthParamOrToken68(cursor: Cursor): ParsedFirst? {
         val saved = cursor.position
 
-        fun rewindAsToken68(): Pair<String, String>? {
+        fun rewindAsToken68(): ParsedFirst? {
             cursor.position = saved
             val token68 = cursor.readToken68() ?: return null
-            return "token68" to token68
+            return ParsedFirst("token68", token68, isToken68 = true)
         }
 
-        val name = cursor.readToken() ?: return null
+        // A token68 may begin with `/`, which is not a `tchar`, so try token68 before giving up.
+        val name = cursor.readToken() ?: return rewindAsToken68()
         cursor.skipOws()
         if (!cursor.hasMore() || cursor.peek() != '=') {
-            // No `=` after the token — it's a token68.
             return rewindAsToken68()
         }
         cursor.advance() // consume the first `=`
 
-        // Token68 may carry one or more `=` pad chars (e.g. `cmVhbA==`). After
-        // consuming the first `=`, if the very next character is another `=`, we
-        // are clearly looking at token68 padding rather than the BWS-allowed gap
-        // before an auth-param value — rewind and reparse as token68 so the
-        // entire `cmVhbA==` is recovered. Without this branch a doubly-padded
-        // base64 token would be silently dropped.
+        // Token68 may carry one or more `=` pad chars (e.g. `cmVhbA==`). If the next character is
+        // another `=`, rewind and parse as token68 so doubly-padded base64 tokens are preserved.
         if (cursor.hasMore() && cursor.peek() == '=') {
             return rewindAsToken68()
         }
         cursor.skipOws()
 
-        // We've already consumed the `=`; check whether what follows is a value.
+        // Looked like `key=` with nothing after — try to treat the whole thing as token68.
         if (!cursor.hasMore() || cursor.peek() == ',') {
-            // looked like `key=` with nothing after — try to treat the whole
-            // thing as token68 (rewind and read it as such).
             return rewindAsToken68()
         }
         val value = cursor.readTokenOrQuotedString() ?: return null
-        return name.lowercase(Locale.US) to value
+        return ParsedFirst(name.lowercase(Locale.US), value, isToken68 = false)
     }
+
+    private class ParsedFirst(
+        val name: String,
+        val value: String,
+        val isToken68: Boolean,
+    )
 
     // ---- internal cursor ---------------------------------------------------------
 
@@ -194,9 +197,8 @@ public object AuthChallengeParser {
      */
     private class Cursor(private val src: String) {
         var position = 0
-        private val len = src.length
 
-        fun hasMore(): Boolean = position < len
+        fun hasMore(): Boolean = position < src.length
 
         fun peek(): Char = src[position]
 
@@ -205,20 +207,20 @@ public object AuthChallengeParser {
         }
 
         fun skipOws() {
-            while (position < len && isOws(src[position])) position++
+            while (position < src.length && isOws(src[position])) position++
         }
 
         fun skipOwsAndCommas() {
-            while (position < len && (isOws(src[position]) || src[position] == ',')) position++
+            while (position < src.length && (isOws(src[position]) || src[position] == ',')) position++
         }
 
         /**
-         * Reads a token per RFC 7230 §3.2.6. Returns null if no valid token char is
+         * Reads a token per RFC 9110 §5.6.2. Returns null if no valid token char is
          * present at the current position.
          */
         fun readToken(): String? {
             val start = position
-            while (position < len && isTokenChar(src[position])) position++
+            while (position < src.length && HttpSyntax.isTokenChar(src[position])) position++
             return if (position == start) null else src.substring(start, position)
         }
 
@@ -229,20 +231,18 @@ public object AuthChallengeParser {
         fun readTokenOrQuotedString(): String? = if (hasMore() && peek() == '"') readQuotedString() else readToken()
 
         /**
-         * Reads a quoted-string per RFC 7230 §3.2.6. Handles `\"`, `\\`, and any
-         * other escaped char by stripping the backslash. Returns null if the string
-         * is unterminated and advances the cursor to end-of-input in that case
-         * (caller will recover).
+         * Reads a quoted-string per RFC 9110 §5.6.4, assuming the cursor is positioned at the
+         * opening `"`. Handles `\"`, `\\`, and any other escaped char by stripping the backslash.
+         * Returns null if the string is unterminated and advances the cursor to end-of-input.
          */
         fun readQuotedString(): String? {
-            if (!hasMore() || peek() != '"') return null
             position++ // opening quote
             val sb = StringBuilder()
-            while (position < len) {
+            while (position < src.length) {
                 when (val c = src[position]) {
                     '\\' -> {
                         position++
-                        if (position >= len) return null // dangling escape
+                        if (position >= src.length) return null // dangling escape
                         sb.append(src[position])
                         position++
                     }
@@ -260,17 +260,25 @@ public object AuthChallengeParser {
             return null
         }
 
-        /** Reads a token68 (RFC 7235): 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"=". */
+        /**
+         * Reads a token68 (RFC 9110 §11.2):
+         * `1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`.
+         *
+         * Requires at least one non-`=` character before any trailing `=` padding, and rejects
+         * tokens immediately followed by non-delimiter characters.
+         */
         fun readToken68(): String? {
             val start = position
-            while (position < len && isToken68Char(src[position])) position++
-            while (position < len && src[position] == '=') position++
-            return if (position == start) null else src.substring(start, position)
+            while (position < src.length && isToken68Char(src[position])) position++
+            if (position == start) return null
+            while (position < src.length && src[position] == '=') position++
+            if (position < src.length && !isOws(src[position]) && src[position] != ',') return null
+            return src.substring(start, position)
         }
 
         /** Advances to the next top-level comma (skipping over quoted strings). */
         fun recoverToNextChallenge() {
-            while (position < len) {
+            while (position < src.length) {
                 when (src[position]) {
                     ',' -> return
                     // Reuse the escape-aware reader; on an unterminated string it
@@ -282,18 +290,48 @@ public object AuthChallengeParser {
         }
     }
 
-    private const val TOKEN_PUNCTUATION = "!#$%&'*+-.^_`|~"
-
     private const val TOKEN68_PUNCTUATION = "-._~+/"
 
-    /** RFC 7230 optional whitespace (OWS) char: SP or HTAB. */
+    /** RFC 9110 optional whitespace (OWS) char: SP or HTAB. */
     private fun isOws(c: Char): Boolean = c == ' ' || c == '\t'
 
-    /** RFC 7230 token char: ALPHA / DIGIT / one of the punctuation set. */
-    private fun isTokenChar(c: Char): Boolean =
-        (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c in TOKEN_PUNCTUATION
-
-    /** RFC 7235 token68 char (excluding the trailing "=" pad, handled separately). */
+    /** RFC 9110 token68 char (excluding the trailing "=" pad, handled separately). */
     private fun isToken68Char(c: Char): Boolean =
         (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c in TOKEN68_PUNCTUATION
+}
+
+/**
+ * Parses all `WWW-Authenticate` header lines on this response. Joins multiple field lines with
+ * `", "` so a challenge split across header lines parses as one; if the joined text ends inside an
+ * unterminated quoted string, parses each header line separately instead so one server's open quote
+ * cannot swallow a following line's challenge.
+ */
+@JvmSynthetic
+internal fun Response.challenges(): List<AuthChallenge> {
+    val lines = headers.values(HttpHeaderName.WWW_AUTHENTICATE)
+    if (lines.isEmpty()) return emptyList()
+    if (lines.size == 1) return AuthChallengeParser.parse(lines[0])
+    val joined = lines.joinToString(", ")
+    return if (endsInsideQuotedString(joined)) {
+        lines.flatMap(AuthChallengeParser::parse)
+    } else {
+        AuthChallengeParser.parse(joined)
+    }
+}
+
+private fun endsInsideQuotedString(value: String): Boolean {
+    var inQuotes = false
+    var i = 0
+    while (i < value.length) {
+        val c = value[i]
+        if (inQuotes && c == '\\') {
+            i += 2
+            continue
+        }
+        if (c == '"') {
+            inQuotes = !inQuotes
+        }
+        i++
+    }
+    return inQuotes
 }

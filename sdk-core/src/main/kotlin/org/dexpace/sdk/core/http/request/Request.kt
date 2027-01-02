@@ -15,16 +15,18 @@ import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.util.Objects
 
 /**
  * Immutable HTTP request the SDK hands to a transport.
  *
- * Constructed exclusively through [Builder] (the private constructor is enforced by
- * `@ConsistentCopyVisibility`, so even `data class` `copy` is gated through the builder).
- * Use [newBuilder] for non-destructive mutation — it returns a builder pre-filled with this
- * request's fields.
+ * Constructed exclusively through [Builder]. Use [newBuilder] for non-destructive mutation — it
+ * returns a builder pre-filled with this request's fields.
+ *
+ * [toString] redacts the URL via [UrlRedactor.redact] and renders [headers] through its redacted
+ * form so credentials never appear in diagnostic output.
  *
  * ## Thread-safety
  *
@@ -36,7 +38,9 @@ import java.util.Objects
  * [url] participates in equality by its external form ([URL.toExternalForm]) — a pure string
  * comparison that performs **no** network I/O. `java.net.URL.equals`/`hashCode` resolve the host
  * via DNS (blocking, and wrong for virtual hosts that share an address), so this type compares
- * URLs textually instead. The remaining fields ([method], [headers], [body]) compare by value.
+ * URLs textually instead. The remaining wire fields ([method], [headers], [body]) compare by
+ * value. [options] is operational metadata (not part of the wire request), so it is excluded from
+ * [equals], [hashCode], and [toString].
  *
  * @property method HTTP method on the wire.
  * @property url Fully-resolved target URL.
@@ -44,17 +48,27 @@ import java.util.Objects
  * @property body Request body, or `null` for methods without a payload. A non-`null` body is
  *   only valid on a method that permits one ([Method.permitsRequestBody]); building a `GET`,
  *   `HEAD`, `TRACE`, or `CONNECT` request with a body throws `IllegalArgumentException`.
+ * @property options Operational call options carried by this request ([RequestOptions.EMPTY]
+ *   unless set). Read once when a pipeline send starts — a hook that mutates them on a rebuilt
+ *   request changes nothing in that call. They win over any pipeline default (a derived pipeline's
+ *   included), while per-call options or `remove(Retry.ID)` overrule them. A decorator that fills
+ *   in a default should inspect [Request.options] first. A request sent through another pipeline
+ *   carries these options along (`security` included), so a backup whose `Auth` uses different
+ *   schemes needs `newBuilder().options(...)` or it fails with `"No security alternative"`. A
+ *   [org.dexpace.sdk.core.client.Sender] that is not a pipeline may ignore them. Excluded from
+ *   [equals], [hashCode], and [toString].
  */
-@ConsistentCopyVisibility
-public data class Request private constructor(
-    val method: Method,
-    val url: URL,
-    val headers: Headers,
-    val body: RequestBody?,
+public class Request private constructor(
+    public val method: Method,
+    public val url: URL,
+    public val headers: Headers,
+    public val body: RequestBody?,
+    public val options: RequestOptions,
 ) {
     /**
-     * Compares by value. [url] is compared by its external form (a pure string, no DNS lookup);
-     * [method], [headers], and [body] compare structurally as the generated equality would.
+     * Compares by value over the wire fields. [url] is compared by its external form (a pure
+     * string, no DNS lookup); [method], [headers], and [body] compare structurally; [options] is
+     * excluded.
      */
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -67,12 +81,47 @@ public data class Request private constructor(
 
     /**
      * Hash consistent with [equals]: [url] hashes by its external form (no DNS lookup), the rest
-     * by value.
+     * of the wire fields by value; [options] is excluded.
      */
     override fun hashCode(): Int = Objects.hash(method, url.toExternalForm(), headers, body)
 
-    /** Returns a new [Builder] initialized with this request's data. */
+    /**
+     * Renders a diagnostic summary with redacted URL and headers (e.g.
+     * `Request(GET https://h/x?token=***, headers={…}, body=application/json, 12 bytes)`).
+     * Does not print [options].
+     */
+    override fun toString(): String =
+        buildString {
+            append("Request(")
+            append(method.name).append(' ').append(UrlRedactor.redact(url))
+            append(", headers=").append(headers)
+            val reqBody = body
+            if (reqBody != null) {
+                append(", body=").append(reqBody.mediaType()?.toString() ?: "unknown").append(", ")
+                val len = reqBody.contentLength()
+                if (len >= 0L) {
+                    append(len).append(" bytes")
+                } else {
+                    append("unknown length")
+                }
+            }
+            append(')')
+        }
+
+    /** Returns a new [Builder] initialized with this request's data, including [options]. */
     public fun newBuilder(): Builder = Builder(this)
+
+    /**
+     * Returns this request unchanged when [options] is already identical, otherwise a shallow copy
+     * sharing [headers] and carrying [options] without allocating a builder.
+     */
+    @JvmSynthetic
+    internal fun withOptions(options: RequestOptions): Request =
+        if (options === this.options) {
+            this
+        } else {
+            Request(method, url, headers, body, options)
+        }
 
     /**
      * Mutable builder for [Request]. Implements the generic [SdkBuilder] contract so it can be
@@ -83,6 +132,7 @@ public data class Request private constructor(
         private var url: URL? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: RequestBody? = null
+        private var options: RequestOptions = RequestOptions.EMPTY
 
         /**
          * Creates a new builder.
@@ -90,7 +140,7 @@ public data class Request private constructor(
         public constructor()
 
         /**
-         * Creates a builder initialized with the data from [request].
+         * Creates a builder initialized with the data from [request], including its [Request.options].
          *
          * @param request The request to copy data from.
          */
@@ -99,7 +149,20 @@ public data class Request private constructor(
             url = request.url
             headersBuilder = request.headers.newBuilder()
             body = request.body
+            options = request.options
         }
+
+        /**
+         * Sets the operational [options] carried by the built [Request] (defaults to
+         * [RequestOptions.EMPTY]).
+         *
+         * These options are read once when a pipeline send starts (winning over pipeline defaults
+         * and overridden by per-call options) and are not part of wire equality or [toString].
+         */
+        public fun options(options: RequestOptions): Builder =
+            apply {
+                this.options = options
+            }
 
         /**
          * Sets the HTTP method.
@@ -128,49 +191,85 @@ public data class Request private constructor(
         /**
          * Sets the URL from a string.
          *
+         * Requires the parsed URL to round-trip through [URL.toURI] so unencoded spaces or other
+         * illegal URI characters fail fast at construction rather than diverging across transports.
+         *
          * @param url The URL as a string.
-         * @throws IllegalArgumentException If [url] is not a valid URL.
+         * @throws IllegalArgumentException If [url] is not a valid URL or fails [URL.toURI].
          */
         public fun url(url: String): Builder =
             apply {
-                try {
-                    this.url = URL(url)
-                } catch (_: MalformedURLException) {
-                    // No cause: its message quotes the URL unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(url)}")
-                }
+                val parsed =
+                    try {
+                        URL(url)
+                    } catch (_: MalformedURLException) {
+                        // No cause: its message quotes the URL unredacted (XCUT-19).
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(url)}")
+                    }
+                this.url = requireValidUri(parsed)
             }
 
         /**
-         * Sets the URL from a [URI]. Converts via [URI.toURL].
+         * Sets the URL from a [URI]. Converts via [URI.toURL] and verifies [URL.toURI].
          *
          * @param uri The URI to convert and set.
-         * @throws IllegalArgumentException If [uri] cannot be converted to a URL.
+         * @throws IllegalArgumentException If [uri] cannot be converted to a valid URL.
          */
         public fun url(uri: URI): Builder =
             apply {
-                try {
-                    this.url = uri.toURL()
-                } catch (_: MalformedURLException) {
-                    // A missing protocol handler surfaces as MalformedURLException...
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
-                } catch (_: IllegalArgumentException) {
-                    // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
-                    // are re-thrown with the same message and no cause, whose message may quote the
-                    // URI unredacted (XCUT-19).
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redact(uri.toString())}")
-                }
+                val converted =
+                    try {
+                        uri.toURL()
+                    } catch (_: MalformedURLException) {
+                        // A missing protocol handler surfaces as MalformedURLException...
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
+                    } catch (_: IllegalArgumentException) {
+                        // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
+                        // are re-thrown with only the origin and no cause (XCUT-19).
+                        throw IllegalArgumentException("Invalid URL: ${UrlRedactor.origin(uri.toString())}")
+                    }
+                this.url = requireValidUri(converted)
             }
 
         /**
          * Sets the URL.
          *
+         * Requires [url] to round-trip through [URL.toURI] so unencoded spaces or other illegal
+         * URI characters fail fast at construction rather than diverging across transports.
+         *
          * @param url The URL as a [URL] object.
+         * @throws IllegalArgumentException If [url] fails [URL.toURI].
          */
         public fun url(url: URL): Builder =
             apply {
+                this.url = requireValidUri(url)
+            }
+
+        /**
+         * Internal URL setter for pipeline stages (`OutboundSecretFilter`,
+         * [org.dexpace.sdk.core.auth.ApiKeyAuthenticator], and `RedirectStage`) rewriting a URL
+         * that was already on a built [Request] or already validated through
+         * `UrlResolver.resolveHttpTarget`, bypassing [URL.toURI] so secret stripping never throws
+         * on crafted inputs and redirect hops avoid a redundant URI parse.
+         */
+        @JvmSynthetic
+        internal fun rewrittenUrl(url: URL): Builder =
+            apply {
                 this.url = url
             }
+
+        private fun requireValidUri(url: URL): URL {
+            try {
+                url.toURI()
+            } catch (e: URISyntaxException) {
+                // No cause: URISyntaxException.getMessage() quotes the raw URL unredacted (XCUT-19).
+                val indexPart = if (e.index >= 0) " at index ${e.index}" else ""
+                throw IllegalArgumentException(
+                    "Invalid URL (${e.reason}$indexPart): ${UrlRedactor.origin(url)}",
+                )
+            }
+            return url
+        }
 
         /** Adds a header with the specified name and value. */
         public fun addHeader(
@@ -259,9 +358,17 @@ public data class Request private constructor(
                 headersBuilder.set(name, values)
             }
 
-        /** Sets a complete Headers instance, replacing all other headers. */
+        /**
+         * Sets a complete [Headers] instance, replacing all other headers.
+         *
+         * Re-checks every header value against the strict outbound ASCII rule so inbound obs-text
+         * values added via [Headers.Builder.addInbound] cannot be placed on a request.
+         *
+         * @throws IllegalArgumentException if any header value violates the outbound header grammar.
+         */
         public fun headers(headers: Headers): Builder =
             apply {
+                headers.requireOutboundValues()
                 headersBuilder = headers.newBuilder()
             }
 
@@ -365,6 +472,7 @@ public data class Request private constructor(
                 url = resolvedUrl,
                 headers = headersBuilder.build(),
                 body = body,
+                options = options,
             )
         }
     }

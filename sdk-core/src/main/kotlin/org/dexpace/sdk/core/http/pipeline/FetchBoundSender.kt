@@ -9,6 +9,8 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.toSdkException
+import org.dexpace.sdk.core.errors.CallCancelledException
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -49,17 +51,20 @@ internal class FetchBoundSender private constructor(
     private val activeCalls: MutableList<Call> = ArrayList(2)
     private val activeFutures: MutableList<CompletableFuture<Response>> = ArrayList(2)
 
-    @Throws(IOException::class)
     override fun send(
         request: Request,
         options: RequestOptions,
     ): Response {
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
-        val call = createSideCall(effectivePlan, merged, request, captured = null, callExecutor = null)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        val call = createSideCall(effectivePlan, merged, effectiveRequest, captured = null, callExecutor = null)
         registerCallOrThrow(call)
         return try {
             SyncDriver(call).runCall()
+        } catch (io: IOException) {
+            throw io.toSdkException(call)
         } finally {
             unregisterCall(call)
         }
@@ -72,15 +77,18 @@ internal class FetchBoundSender private constructor(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
-        val merged = effectivePlan.mergedDefaults.merge(options)
-        return AsyncDriver.capturing(effectivePlan) { captured ->
-            val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
+        val callLayer = request.options.merge(options)
+        val merged = effectivePlan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        return AsyncDriver.capturing(effectivePlan, forCaller = true) { captured ->
+            val call =
+                createSideCall(effectivePlan, merged, effectiveRequest, captured = captured, callExecutor = executor)
             if (!registerCallIfActive(call)) {
-                return Futures.failed(InterruptedIOException("Token fetch cancelled"))
+                return Futures.failed(tokenFetchCancelled())
             }
             var started: CompletableFuture<Response>? = null
             try {
-                val future = AsyncDriver.start(call, executor)
+                val future = AsyncDriver.start(call, executor, forCaller = true)
                 started = future
                 registerFutureOrCancel(future)
                 future.whenComplete { _, _ ->
@@ -104,6 +112,7 @@ internal class FetchBoundSender private constructor(
     override fun executor(): Executor = directExecutor
 
     /** Cancels all in-flight side calls and refuses any new sends on this sender. */
+    @JvmSynthetic
     internal fun cancelAll() {
         val callsToCancel: List<Call>
         val futuresToCancel: List<CompletableFuture<Response>>
@@ -145,14 +154,18 @@ internal class FetchBoundSender private constructor(
             callExecutor = callExecutor ?: boundCall?.callExecutor ?: starterExecutor,
         )
 
-    @Throws(IOException::class)
     private fun registerCallOrThrow(call: Call) {
         lock.withLockYielding {
             if (cancelled) {
-                throw InterruptedIOException("Token fetch cancelled")
+                throw tokenFetchCancelled()
             }
             activeCalls.add(call)
         }
+    }
+
+    private fun tokenFetchCancelled(): CallCancelledException {
+        val io = InterruptedIOException("Token fetch cancelled")
+        return CallCancelledException(io.message, io, mayHaveReachedServer = false)
     }
 
     private fun registerCallIfActive(call: Call): Boolean =
@@ -193,6 +206,7 @@ internal class FetchBoundSender private constructor(
     }
 
     internal companion object {
+        @JvmSynthetic
         internal fun create(
             starterCall: Call,
             boundCall: Call?,

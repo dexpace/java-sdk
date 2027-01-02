@@ -13,6 +13,10 @@ import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.auth.ClientCredentialsGrant
+import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
+import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
@@ -21,6 +25,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Decompression
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
@@ -32,12 +37,12 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.parseWith
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
-import org.dexpace.sdk.serde.jackson.jsonHandler
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.net.URL
 import java.time.Duration
@@ -48,10 +53,11 @@ import java.time.Duration
  * Wires the toolkit together over an embedded HTTPS MockWebServer so `./gradlew :sdk-example:run`
  * executes deterministically with zero external network access:
  *
- *   - OkioIoProvider installed into the Io seam,
+ *   - OkioIoProvider optionally installed into the Io seam (overriding sdk-core's built-in provider),
  *   - OkHttpTransport as the terminal HttpTransport,
- *   - HttpPipeline.builder(transport) with default Redirect and Retry plus Auth (API key),
- *     Idempotency, UserAgent, Logging, Monitor, and an inline request hook reading an AttributeKey,
+ *   - HttpPipeline.builder(transport) with default Redirect and Retry plus Auth (API key, Basic,
+ *     Digest, and OAuth 2.0 client credentials), Decompression, Idempotency, UserAgent, Logging,
+ *     Monitor, and an inline request hook reading an AttributeKey,
  *   - a derived pipeline created via pipeline.newBuilder() with overridden defaults and Retry removed,
  *   - per-call RequestOptions (timeout, attemptTimeout, operationName, Logging.LEVEL, AttributeKey),
  *   - and JacksonSerde for typed JSON request/response bodies.
@@ -86,8 +92,9 @@ public data class User(
 )
 
 /**
- * Installs the Okio-backed [Io] provider. Install is idempotent for the same provider, so calling
- * this from both [main] and the smoke test is safe.
+ * Optionally installs the Okio-backed [Io] provider in place of `sdk-core`'s built-in provider.
+ * Install is idempotent for the same provider, so calling this from both [main] and the smoke
+ * test is safe.
  */
 public fun installIoProvider() {
     Io.installProvider(OkioIoProvider)
@@ -144,8 +151,9 @@ public class TlsServer internal constructor(
  * Builds an [HttpPipeline] over [transport].
  *
  * [HttpPipeline.builder] installs [org.dexpace.sdk.core.http.pipeline.plugins.Redirect] and
- * [Retry] by default; this function adds [Auth] (API key), [Idempotency], [UserAgent], [Logging],
- * an optional [Monitor], default timeouts, and a `CALL` hook reading [REQUEST_TAG].
+ * [Retry] by default; this function adds [Auth] (API key), [Decompression], [Idempotency],
+ * [UserAgent], [Logging], an optional [Monitor], default timeouts, and a `CALL` hook reading
+ * [REQUEST_TAG].
  */
 @JvmOverloads
 public fun buildPipeline(
@@ -166,6 +174,7 @@ public fun buildPipeline(
         HttpPipeline.builder(transport)
             .defaults(defaults)
             .install(auth)
+            .install(Decompression.INSTANCE)
             .install(Idempotency.builder().build())
             .install(UserAgent.builder().addToken("dexpace-example/1.0").build())
             .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
@@ -224,15 +233,12 @@ public fun createUser(
         .send(
             Request.builder()
                 .url(endpoint)
-                .post(RequestBody.create(request, serde))
+                .post(RequestBody.encoded(serde, request, TypeRef.of(CreateUserRequest::class.java)))
                 .addHeader(HttpHeaderName.ACCEPT, CommonMediaTypes.APPLICATION_JSON)
                 .build(),
             options,
         )
-        .use { response ->
-            response.throwOnError()
-            response.parseWith(jsonHandler(serde, User::class.java)).value()
-        }
+        .decode(serde, TypeRef.of(User::class.java))
 
 /** Issues a GET health probe through [pipeline] and returns its HTTP [Status]. */
 public fun checkHealth(
@@ -246,6 +252,75 @@ public fun checkHealth(
             response.status
         }
 
+/** Demonstrates HTTP Basic authentication via [HttpBasicAuthenticator]. */
+@JvmOverloads
+public fun callWithBasicAuth(
+    transport: HttpTransport,
+    endpoint: URL,
+    username: String = "example-user",
+    password: String = "example-basic-password",
+): String {
+    val auth =
+        Auth.builder()
+            .addAuthenticator(HttpBasicAuthenticator("basicAuth", username, password))
+            .defaultSecurity(SecurityRequirement.of("basicAuth"))
+            .build()
+    val pipeline = HttpPipeline.builder(transport).install(auth).build()
+    return pipeline.send(Request.get(endpoint.toExternalForm())).use { response ->
+        response.throwOnError()
+        response.body.string()
+    }
+}
+
+/** Demonstrates RFC 7616 HTTP Digest challenge-response authentication via [HttpDigestAuthenticator]. */
+@JvmOverloads
+public fun callWithDigestAuth(
+    transport: HttpTransport,
+    endpoint: URL,
+    username: String = "example-digest-user",
+    password: String = "example-digest-password",
+): String {
+    val auth =
+        Auth.builder()
+            .addAuthenticator(HttpDigestAuthenticator("digestAuth", username, password))
+            .defaultSecurity(SecurityRequirement.of("digestAuth"))
+            .build()
+    val pipeline = HttpPipeline.builder(transport).install(auth).build()
+    return pipeline.send(Request.get(endpoint.toExternalForm())).use { response ->
+        response.throwOnError()
+        response.body.string()
+    }
+}
+
+/**
+ * Demonstrates OAuth 2.0 Client Credentials authentication via [ClientCredentialsGrant] wrapped
+ * in [HttpBearerAuthenticator].
+ */
+public fun callWithClientCredentials(
+    transport: HttpTransport,
+    serde: JacksonSerde,
+    tokenUrl: String,
+    endpoint: URL,
+): String {
+    val grant =
+        ClientCredentialsGrant.builder()
+            .tokenUrl(tokenUrl)
+            .clientId("example-client")
+            .clientSecret("example-secret")
+            .serde(serde)
+            .build()
+    val auth =
+        Auth.builder()
+            .addAuthenticator(HttpBearerAuthenticator("oauth", grant))
+            .defaultSecurity(SecurityRequirement.of("oauth"))
+            .build()
+    val pipeline = HttpPipeline.builder(transport).install(auth).build()
+    return pipeline.send(Request.get(endpoint.toExternalForm())).use { response ->
+        response.throwOnError()
+        response.body.string()
+    }
+}
+
 private fun enqueueSampleResponses(server: MockWebServer) {
     server.enqueue(
         MockResponse.Builder()
@@ -257,16 +332,36 @@ private fun enqueueSampleResponses(server: MockWebServer) {
             .body("""{"id":1,"name":"Ada Lovelace","email":"ada@example.org"}""")
             .build(),
     )
+    server.enqueue(MockResponse.Builder().code(Status.OK.code).body("ok").build())
+    // Basic auth response.
+    server.enqueue(MockResponse.Builder().code(Status.OK.code).body("basic-ok").build())
+    // Digest auth challenge (401) followed by authenticated replay (200).
+    server.enqueue(
+        MockResponse.Builder()
+            .code(Status.UNAUTHORIZED.code)
+            .addHeader(
+                HttpHeaderName.WWW_AUTHENTICATE.rawName,
+                "Digest realm=\"example\", nonce=\"example-nonce-1\", qop=\"auth\", algorithm=SHA-256",
+            )
+            .build(),
+    )
+    server.enqueue(MockResponse.Builder().code(Status.OK.code).body("digest-ok").build())
+    // OAuth 2.0 token response followed by protected API response.
     server.enqueue(
         MockResponse.Builder()
             .code(Status.OK.code)
-            .body("ok")
+            .addHeader(
+                HttpHeaderName.CONTENT_TYPE.toString(),
+                CommonMediaTypes.APPLICATION_JSON.toString(),
+            )
+            .body("""{"access_token":"example-access-token","token_type":"Bearer","expires_in":3600}""")
             .build(),
     )
+    server.enqueue(MockResponse.Builder().code(Status.OK.code).body("oauth-ok").build())
 }
 
 /**
- * Runs the sample against an embedded HTTPS [MockWebServer] and prints both round-trips plus the
+ * Runs the sample against an embedded HTTPS [MockWebServer] and prints each round-trip plus the
  * events observed via [Monitor].
  */
 public fun main() {
@@ -298,6 +393,21 @@ public fun main() {
                 val health = checkHealth(quietPipeline, healthEndpoint)
                 println("GET $healthEndpoint -> ${health.code} ${health.name.orEmpty()}.")
                 println("Observed calls: ${observed.joinToString(", ")}")
+
+                val basicBody = callWithBasicAuth(transport, server.url("/v1/basic").toUrl())
+                println("Basic auth -> $basicBody")
+
+                val digestBody = callWithDigestAuth(transport, server.url("/v1/digest").toUrl())
+                println("Digest auth -> $digestBody")
+
+                val oauthBody =
+                    callWithClientCredentials(
+                        transport = transport,
+                        serde = serde,
+                        tokenUrl = server.url("/oauth/token").toString(),
+                        endpoint = server.url("/v1/protected").toUrl(),
+                    )
+                println("OAuth 2.0 client credentials -> $oauthBody")
             }
         }
     }

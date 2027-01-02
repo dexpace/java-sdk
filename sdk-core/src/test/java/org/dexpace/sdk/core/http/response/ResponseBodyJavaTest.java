@@ -13,8 +13,6 @@ import org.dexpace.sdk.core.http.request.Method;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.io.BufferedSource;
 import org.dexpace.sdk.core.io.Io;
-import org.dexpace.sdk.io.okio.OkioIoProvider;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,11 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * so this test class produces coverage for the stubs that Kotlin tests would otherwise miss.
  */
 final class ResponseBodyJavaTest {
-
-    @BeforeAll
-    static void installProvider() {
-        Io.INSTANCE.installProvider(OkioIoProvider.INSTANCE);
-    }
 
     @Test
     void responseBuilderViaJavaStatic() throws Exception {

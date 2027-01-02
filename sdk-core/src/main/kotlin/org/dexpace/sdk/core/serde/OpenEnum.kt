@@ -21,8 +21,8 @@ import java.util.function.Function
  *  - [K], the closed **Known** enum: exactly the variants this build understands, each with a wire
  *    spelling.
  *  - [V], the **Value** enum: mirrors every Known constant by name and adds exactly one unknown
- *    sentinel, nothing else. Use a lint-clean name such as `UNKNOWN`, not an underscore-prefixed
- *    marker.
+ *    sentinel, nothing else. Use a lint-clean name such as `UNKNOWN` (or `UNRECOGNIZED` when the
+ *    API itself defines an `unknown` variant), not an underscore-prefixed marker.
  *
  * Both are plain enums, so a Kotlin `when` and a Java 14+ `switch` expression over them are checked
  * for exhaustiveness. A sealed hierarchy would also compile to Java 8 bytecode, but it would still

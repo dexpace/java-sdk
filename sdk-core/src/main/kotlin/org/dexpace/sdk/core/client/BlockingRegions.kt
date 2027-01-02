@@ -189,10 +189,11 @@ internal object BlockingRegions {
     /**
      * Enters a blocking region of [call] on the current thread.
      *
-     * Throws [InterruptedIOException] or [org.dexpace.sdk.core.http.response.exception.DeadlineExceededException]
+     * Throws [InterruptedIOException] or [DeadlineExceededException]
      * without entering if [call] is already aborted.
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun enter(call: Call): Int {
         if (call === Call.NONE) {
             return TOKEN_NOOP
@@ -237,6 +238,7 @@ internal object BlockingRegions {
      * cancellation rather than a normal response or mapped error. Asynchronous calls ignore the
      * executing thread's ambient interrupt flag because that thread is not the caller's.
      */
+    @JvmSynthetic
     internal fun exit(
         call: Call,
         token: Int,
@@ -261,6 +263,7 @@ internal object BlockingRegions {
      * still inside the region, before leaving the outermost one clears that interrupt, to tell an
      * interrupt a blocking wait has consumed from the caller's own, which must be restored.
      */
+    @JvmSynthetic
     internal fun isInterruptDeliveredByCancel(call: Call): Boolean {
         val table = call.regionState as? RegionTable ?: return false
         val current = Thread.currentThread()
@@ -271,6 +274,7 @@ internal object BlockingRegions {
      * Runs [block] inside a blocking region of [call], guaranteeing [exit] runs in `finally`.
      */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal inline fun <R> run(
         call: Call,
         checkSyncInterrupt: Boolean = true,
@@ -292,6 +296,7 @@ internal object BlockingRegions {
      * Ensures [call] has an escalated [RegionTable], creating and installing one via compare-and-set
      * if needed, and returns it.
      */
+    @JvmSynthetic
     internal fun ensureTable(call: Call): RegionTable {
         while (true) {
             when (val state = call.regionState) {

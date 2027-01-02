@@ -31,11 +31,11 @@ and the concurrency decisions behind them.
 
 The SDK's HTTP bodies are built on its own Okio-inspired I/O abstraction rather than directly
 on `java.io`. `sdk-core` defines the interfaces — `Source`/`Sink`, `BufferedSource`/`BufferedSink`,
-`Buffer`, `TeeSink` — and carries zero runtime dependencies; a concrete implementation plugs in
-through a single `IoProvider` seam. The reference provider is `OkioIoProvider` in `sdk-io-okio3`,
-backed by Okio 3.x. Because `sdk-core` codes against the abstraction, the body layer keeps the
-**JDK 8+** target while staying safe to use from platform threads, virtual threads (Project
-Loom), Kotlin coroutines, and reactive streams.
+`Buffer`, `TeeSink` — and ships a built-in JDK `IoProvider` so callers need no extra I/O module
+by default; alternative providers (such as `OkioIoProvider` in `sdk-io-okio3`, backed by Okio 3.x)
+plug in explicitly through `Io.installProvider(...)`. Because `sdk-core` codes against the
+abstraction, the body layer keeps the **JDK 8+** target while staying safe to use from platform
+threads, virtual threads (Project Loom), Kotlin coroutines, and reactive streams.
 
 The `Logging` plugin (`org.dexpace.sdk.core.http.pipeline.plugins.Logging`) captures bounded
 body previews for diagnostics under `HttpLogLevel.BODY_AND_HEADERS` without consuming the
@@ -54,7 +54,7 @@ underlying stream or blocking callers on eager drains.
 | `LoggingStage.kt`           | `http.pipeline.plugins`| internal   | `Logging` plugin slot stage (`http.request`, `http.response`, `http.response.body`) |
 | `BoundedPreviewBuffer.kt`   | `internal`             | internal   | Growable, cap-bounded `ByteArray` preview accumulator (`BODY-17`, `BODY-38`) |
 | `TeeSink.kt`                | `io`                   | internal   | `BufferedSink` that mirrors writes up to `tapLimit` into a `Buffer` or `TeeSink.Tap` |
-| `io/*.kt`                   | `io`                   | public     | Buffer-centric memory stream interfaces (see [I/O Module](io.md))       |
+| `io/*.kt`                   | `io`                   | public     | Buffer-centric memory stream interfaces + built-in JDK provider (see [I/O Module](io.md)) |
 
 ---
 
@@ -78,22 +78,21 @@ output once, at the boundary.
 
 Factory methods cover the common body shapes:
 
-| Factory                                 | Replayable  | Backing                                                                                                      |
-|-----------------------------------------|-------------|--------------------------------------------------------------------------------------------------------------|
-| `create(source: BufferedSource, …)`     | No (single-use) | `BufferedSource` drained and closed by `writeTo`                                                         |
-| `create(buffer: Buffer, …)`             | Yes         | In-memory `Buffer`, read via non-consuming `peek()`                                                          |
-| `create(bytes: ByteArray, …)`           | Yes         | `ByteArray` written directly                                                                                 |
-| `create(content: String, …)`            | Yes         | Encoded to a `ByteArray` at construction                                                                     |
-| `create(input: InputStream, length, …)` | Conditional | Replayable when the stream supports `mark/reset` and `length` fits in a mark `readLimit`; otherwise single-use |
-| `create(file: Path, …)`                 | Yes         | `FileRequestBody`; transports stream directly from disk without buffering the whole payload in memory        |
-| `create(value: Any, serde: Serde, …)`   | Yes         | Serialized eagerly to a `ByteArray` through `serde.serializer`                                               |
-| `create(formData: Map, …)`              | Yes         | URL-encoded once, delegates to the `ByteArray` shape                                                         |
+| Factory                                          | Replayable      | Backing                                                                                         |
+|--------------------------------------------------|-----------------|-------------------------------------------------------------------------------------------------|
+| `RequestBody.create(bytes: ByteArray, …)`        | Yes             | `ByteArray` written directly                                                                    |
+| `RequestBody.create(content: String, …)`         | Yes             | Strictly encoded to a `ByteArray` using `mediaType`'s charset (UTF-8 default) at construction   |
+| `RequestBody.create(input: InputStream, contentLength, …)` | No (single-use) | Always single-use (ignores `markSupported()`); caller keeps ownership of `input`          |
+| `RequestBody.create(file: Path, …)`              | Yes             | `FileRequestBody`; transports stream from disk in chunks without buffering the whole payload    |
+| `RequestBody.encoded(serde, value, type, …)`     | Yes             | Encoded eagerly to a `ByteArray` through `serde` with its declared `TypeRef`                    |
+| `RequestBody.form(fields: QueryParams)`          | Yes             | URL-encoded once in insertion order, delegates to the `ByteArray` shape                         |
 
-Single-use bodies (`BufferedSource`-backed, non-resettable `InputStream`-backed) guard against
-a second `writeTo` with an `AtomicBoolean` and throw `IllegalStateException` rather than silently
-emitting zero bytes. `isReplayable()` reports whether `writeTo` is safe to call again, and
-`toReplayable(provider)` drains a single-use body once into an in-memory `Buffer` and returns a
-buffer-backed replayable equivalent — call it **before** `writeTo` when retries may be needed.
+Single-use bodies (`InputStream`-backed) guard against a second `writeTo` with an `AtomicBoolean`
+and throw `IllegalStateException` rather than silently emitting zero bytes. `isReplayable()`
+reports whether `writeTo` is safe to call again, and the final method `toReplayable(maxBytes)`
+drains a single-use body once into an in-memory byte-array copy bounded by `maxBytes` (throwing
+`BodyTooLargeException` if the declared length or streamed bytes exceed `maxBytes`) — call it
+**before** `writeTo` when retries may be needed.
 
 ### ResponseBody
 
@@ -109,7 +108,7 @@ The response body exposes a `BufferedSource` for efficient reads. A `BufferedSou
 adapted to a `java.io.InputStream` (`source().inputStream()`) when a caller needs the JDK type,
 so nothing is lost by speaking the SDK's I/O abstraction at the contract.
 
-**Single-use contract**: `source()` returns the same source instance, and once consumed the
+**Single-use contract**: `source()` returns the same `BufferedSource` instance, and once consumed the
 bytes are gone. The body **must be closed** after use to release the underlying connection —
 prefer `use {}`. When you need a repeatable in-memory copy, call `response.buffer(maxBytes)`;
 when you only need a bounded prefix ahead of reading the live tail, call `response.peek(maxBytes)`.
@@ -117,12 +116,11 @@ when you only need a bounded prefix ahead of reading the live tail, call `respon
 ### The I/O Seam
 
 Both bodies are written against `sdk-core`'s I/O interfaces, never a concrete implementation.
-`Io.provider` resolves the single `IoProvider` seam: an explicit `Io.installProvider(provider)`
-always wins; otherwise `ServiceLoader` auto-discovers a single provider on the classpath (such as
-`OkioIoProvider` from `sdk-io-okio3`). Zero or multiple discoverable providers with no explicit
-install throw `IllegalStateException` with an actionable message. Tests use the test-fixtures
-helper `org.dexpace.sdk.core.testing.withIoProvider` for scoped overrides. See the
-[I/O Module](io.md) document for the segment model behind `Buffer`.
+`Io.provider` returns an explicitly installed provider (`Io.installProvider(provider)`) or falls
+back to `sdk-core`'s built-in JDK `IoProvider` (so `Io.provider` never throws and needs no
+bootstrap call). Consumers wanting Okio install `OkioIoProvider` from `sdk-io-okio3` explicitly.
+Tests use `org.dexpace.sdk.core.testing.withIoProvider` from `sdk-plugin-testing` for scoped
+overrides. See the [I/O Module](io.md) document for the segment model behind `Buffer`.
 
 ---
 
@@ -182,9 +180,9 @@ delegate.writeTo(...)
 
 Each `writeTo` clears the tap and resets `totalBytesWritten`, so retries do not accumulate bytes
 from earlier attempts. If the delegate's `writeTo` throws partway, `snapshot(maxBytes)` returns
-the bytes mirrored up to the failure point. If a transport calls `toReplayable()` on a wrapped
-single-use body before writing, the returned `ObservedRequestBody` shares the same internal
-`CaptureState` so the original wrapper still reports the captured preview and total byte count.
+the bytes mirrored up to the failure point. If code calls `toReplayable(maxBytes)` on a wrapped
+single-use body before writing, `ObservedRequestBody` drains through its `TeeSink` so the wrapper
+still records the captured preview and total byte count.
 
 Request body fields (`request.body.size`, `request.body.preview`, `request.body.truncated`) are
 attached to the `http.response` event (or failure `http.response` event) once the exchange
@@ -252,7 +250,7 @@ the original response if reading the prefix fails.
 Under `HttpLogLevel.BODY_AND_HEADERS`, `LoggingStage` logs two events for a normal response:
 
 - `http.response` — emitted when response headers arrive; carries `response.content.length`
-  (`response.body?.contentLength() ?: -1L`) and any captured request body fields.
+  (`response.body.contentLength()`) and any captured request body fields.
 - `http.response.body` — emitted once when the response body reaches EOF, fails, or closes (or
   immediately after `http.response` when opt-in read-ahead ran).
 
@@ -264,7 +262,7 @@ key-value fields:
 | `response.body.size`      | `observation.totalBytes`                  | Total bytes read from the response body (or peeked under read-ahead)         |
 | `response.body.preview`   | `observation.preview`, formatted for logs | Bounded preview text/representation, capped at `bodyPreviewMaxBytes` (8 KiB) |
 | `response.body.truncated` | `observation.truncated`                   | `true` when more bytes were read than fit in `response.body.preview`         |
-| `response.content.length` | `response.body?.contentLength() ?: -1L`   | Declared `Content-Length` from the origin, or `-1` for unknown/streaming     |
+| `response.content.length` | `response.body.contentLength()`           | Declared `Content-Length` from the origin, or `-1` for unknown/streaming     |
 
 Read `response.content.length` when you need the origin's declared wire length,
 `response.body.size` for how many bytes were actually observed, and `response.body.truncated` to
@@ -277,8 +275,8 @@ a prefix before passing the response onward, use the public helpers in `Response
 
 - **`response.buffer(maxBytes: Long): Response`** — reads the entire body into memory up to
   `maxBytes`, closes the original response body, and returns a copy backed by an untracked,
-  replayable in-memory `ResponseBody`. Fails with `IOException` if the body exceeds `maxBytes`
-  (never silently truncates).
+  replayable in-memory `ResponseBody`. Fails with `BodyTooLargeException` (an `IOException`
+  subclass) if the body exceeds `maxBytes` (never silently truncates).
 - **`response.peek(maxBytes: Long): PeekedResponse`** — reads up to `maxBytes` ahead into a
   `ByteArray` (`preview()`), leaving the remainder unread. `PeekedResponse.response` exposes a
   single-use body that replays the prefix and continues from the live delegate tail.
@@ -307,10 +305,8 @@ into a tap while forwarding the full payload to a primary sink (`IO-25`..`IO-29`
   `ObservedRequestBody` to copy up to `tapLimit` bytes into a `ReentrantLock`-guarded
   `BoundedPreviewBuffer` and then count remaining bytes lock-free with `AtomicLong`.
 
-`TeeSink.close()`, `flush()`, and `emit()` forward to the primary sink only (`IO-29`), leaving
-the tap intact for later snapshotting. Direct buffer access (`tee.buffer`) is unsupported and
-throws (`IO-28`) — writing into the backing buffer would bypass mirroring or the primary sink
-and silently corrupt the wire body.
+`TeeSink.close()` and `flush()` forward to the primary sink only (`IO-29`), leaving the tap
+intact for later snapshotting.
 
 `TeeSink` accepts a `tapLimit` (default `Long.MAX_VALUE`). Once reached, mirroring stops while
 the **full** payload continues to the primary sink — the wire body is never truncated (`IO-26`).
@@ -394,15 +390,14 @@ import org.dexpace.sdk.async.coroutines.sendAwait
 
 val response = pipeline.sendAwait(request)
 val bodyText = withContext(Dispatchers.IO) {
-    response.use { it.body?.source()?.readUtf8() }
+    response.use { it.body.string() }
 }
 ```
 
 #### Reactive streams (`sdk-async-reactor`)
 
-Use `Sender.sendMono(request, options, executor)` (and `Sender.serverSentEvents(...)` or
-`ServerSentEventReader.toFlux()` for SSE with backpressure). Move blocking body reads onto a
-blocking-compatible scheduler:
+Use `Sender.sendMono(request, options, executor)` (and `Sender.serverSentEvents(...)` for SSE
+with backpressure). Move blocking body reads onto a blocking-compatible scheduler:
 
 ```kotlin
 import org.dexpace.sdk.async.reactor.sendMono
@@ -411,7 +406,7 @@ import reactor.core.scheduler.Schedulers
 
 pipeline.sendMono(request)
     .flatMap { response ->
-        Mono.fromCallable { response.use { it.body?.source()?.readByteArray() } }
+        Mono.fromCallable { response.use { it.body.bytes() } }
             .subscribeOn(Schedulers.boundedElastic())
     }
     .subscribe { bytes -> /* process */ }
@@ -426,16 +421,16 @@ synchronously with `IllegalStateException` so blocking work can never starve an 
 
 ### Why Not Coroutine Mutex or Reactive Operators
 
-`sdk-core` intentionally has zero runtime dependencies beyond the Kotlin standard library and
-compile-only SLF4J API:
+`sdk-core` intentionally declares no runtime dependencies beyond the Kotlin standard library and
+`org.slf4j:slf4j-api` (2.0+):
 
 1. Adding `kotlinx-coroutines` or Reactor to `sdk-core` would force them on every consumer,
    including pure Java projects.
 2. `suspend` functions on `ResponseBody` would break Java callers and the shared `Closeable`
    contract.
 
-The core stays blocking-friendly and zero-dependency; coroutine, Reactor, and Netty ergonomics
-live in `sdk-async-coroutines`, `sdk-async-reactor`, and `sdk-async-netty`.
+The core stays blocking-friendly and lean; coroutine, Reactor, and Netty ergonomics live in
+`sdk-async-coroutines`, `sdk-async-reactor`, and `sdk-async-netty`.
 
 ---
 
@@ -451,7 +446,7 @@ live in `sdk-async-coroutines`, `sdk-async-reactor`, and `sdk-async-netty`.
 | Double `close()`                         | Idempotent — `closed` atomic guard ensures delegate closes at most once                |
 | Opt-in read-ahead on large or SSE body   | Skipped silently; falls back to record-as-read `ObservedResponseBody`                  |
 | `RequestBody` is `FileRequestBody`       | Previewed via bounded `FileChannel.read`; sent unwrapped so transports see `FileRequestBody` |
-| `writeTo()` on single-use `RequestBody`  | Source is consumed and closed; a second call throws `IllegalStateException`            |
+| `writeTo()` on single-use `RequestBody`  | Stream is consumed; a second call throws `IllegalStateException`                       |
 | `writeTo()` on replayable `RequestBody`  | Sent unwrapped; safe to retry multiple times                                           |
 
 ---
@@ -472,7 +467,7 @@ val pipeline = HttpPipeline.builder(transport)
 
 pipeline.send(request).use { response ->
     // `http.response.body` is emitted when EOF is reached or `response` closes.
-    val text = response.body?.source()?.readUtf8()
+    val text = response.body.string()
 }
 ```
 
@@ -489,15 +484,15 @@ val logging = Logging.builder()
 ### Repeatable read or prefix peek in application code
 
 ```kotlin
-// Repeatable in-memory copy (fails with IOException if body exceeds maxBytes)
+// Repeatable in-memory copy (fails with BodyTooLargeException if body exceeds maxBytes)
 val buffered = response.buffer(maxBytes = 1024 * 1024)
-val first = buffered.body?.source()?.readUtf8()
-val second = buffered.body?.source()?.readUtf8()
+val first = buffered.body.source().readUtf8()
+val second = buffered.body.source().readUtf8()
 
 // Prefix peek without buffering the whole body
 val peeked = response.peek(maxBytes = 4 * 1024)
 val prefix = peeked.preview()
 peeked.response.use { live ->
-    val full = live.body?.source()?.readByteArray()   // replays prefix, then live tail
+    val full = live.body.bytes()   // replays prefix, then live tail
 }
 ```

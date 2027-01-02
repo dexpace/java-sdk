@@ -9,10 +9,7 @@ package org.dexpace.sdk.transport.okhttp
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -24,11 +21,6 @@ import kotlin.test.assertTrue
  * so this transport keeps them.
  */
 class OkHttpUrlFailureRedactionTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `a scheme other than http or https is refused without quoting a secret`() {
         assertRejectedWithoutSecrets("ftp://u:S3CR3T@localhost/p?api_key=planted")

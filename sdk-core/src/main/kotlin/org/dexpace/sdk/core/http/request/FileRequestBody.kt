@@ -50,6 +50,7 @@ import java.nio.file.StandardOpenOption
  */
 public class FileRequestBody
     @JvmOverloads
+    @Throws(IOException::class)
     constructor(
         public val file: Path,
         private val mediaType: MediaType? = null,
@@ -77,8 +78,8 @@ public class FileRequestBody
                 "offset $offset exceeds file size $fileSize for $file"
             }
             this.length = if (length >= 0) length else fileSize - offset
-            require(offset + this.length <= fileSize) {
-                "offset + length (${offset + this.length}) exceeds file size $fileSize for $file"
+            require(this.length <= fileSize - offset) {
+                "offset $offset + length ${this.length} exceeds file size $fileSize for $file"
             }
         }
 

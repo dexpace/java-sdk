@@ -16,6 +16,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.UncheckedIOException
 import java.net.http.HttpResponse
+import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -34,6 +35,7 @@ import org.dexpace.sdk.core.http.response.Response as SdkResponse
  *  3. **No leaked body** — any response arriving after the returned future has already settled
  *     (cancelled or completed) is closed immediately so its connection returns to the pool.
  */
+@JvmSynthetic
 internal fun bridgeAsyncResponse(
     inFlight: CompletableFuture<HttpResponse<InputStream>>,
     call: Call,
@@ -43,10 +45,15 @@ internal fun bridgeAsyncResponse(
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         when {
-            error != null ->
-                result.completeExceptionally(
-                    TransportFailures.classifyAsync(normalizeTransportFailure(error), call),
-                )
+            error != null -> {
+                val bodyFailure = findBodyWriteFailure(error)?.original
+                if (bodyFailure != null && bodyFailure !is IOException) {
+                    result.completeExceptionally(bodyFailure)
+                } else {
+                    val normalized = bodyFailure ?: normalizeJdkFailure(error)
+                    result.completeExceptionally(TransportFailures.classifyAsync(normalized, call))
+                }
+            }
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             result.isDone -> closeQuietly(jdkResponse.body())
@@ -82,14 +89,21 @@ internal fun bridgeAsyncResponse(
 
 /**
  * Classifies [error], what a JDK `sendAsync` future failed with, on the thread that called `execute` and
- * awaited it. The JDK delivers it as it does to an async caller, but an interrupt of this thread is the
- * caller's own and ends the call whatever the failure's type (TRANSPORT-32).
+ * awaited it. When a [BodyWriteFailure] carries a non-[IOException] thrown by the request body itself
+ * (including [UncheckedIOException] or `CompletionException`), returns it unchanged without passing it
+ * through [TransportFailures] or [Futures.unwrap] (TRANSPORT-18). Otherwise, an interrupt of this thread
+ * is the caller's own and ends the call (TRANSPORT-32).
  */
+@JvmSynthetic
 internal fun classifyExecutionFailure(
     error: ExecutionException,
     call: Call,
 ): Throwable {
-    val cause = normalizeTransportFailure(error)
+    val bodyFailure = findBodyWriteFailure(error)?.original
+    if (bodyFailure != null && bodyFailure !is IOException) {
+        return bodyFailure
+    }
+    val cause = bodyFailure ?: normalizeJdkFailure(error)
     val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
     return if (io != null && Thread.currentThread().isInterrupted) {
         TransportFailures.classify(io, call)
@@ -99,13 +113,25 @@ internal fun classifyExecutionFailure(
 }
 
 /**
- * What [error] wraps, with an [InternalError] as an [IOException] (TRANSPORT-20). The JDK client raises that error
- * itself when an HTTP/2 upload takes window for its next bytes just after the server's early answer closed its
- * stream. The answer is lost; a retry gets another.
+ * Unwraps [error] and turns the JDK client's own [InternalError] (raised when an HTTP/2 upload
+ * takes window just after the server's early answer closed its stream) into an [IOException]
+ * (TRANSPORT-20).
  */
-private fun normalizeTransportFailure(error: Throwable): Throwable {
+private fun normalizeJdkFailure(error: Throwable): Throwable {
     val cause = Futures.unwrap(error)
     return if (cause is InternalError) IOException(cause.message, cause) else cause
+}
+
+private fun findBodyWriteFailure(error: Throwable): BodyWriteFailure? {
+    var cur: Throwable? = error
+    val seen = IdentityHashMap<Throwable, Boolean>()
+    while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
+        if (cur is BodyWriteFailure) {
+            return cur
+        }
+        cur = cur.cause
+    }
+    return null
 }
 
 internal const val NATIVE_CANCEL_MIN_JDK: Int = 16

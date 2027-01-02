@@ -108,7 +108,7 @@ public class ApiKeyAuthenticator private constructor(
                 val separator = if (others.isEmpty() || others.endsWith('&')) "" else "&"
                 URL("$base?$others$separator$pair$fragment")
             }
-        return request.newBuilder().url(updatedUrl).build()
+        return request.newBuilder().rewrittenUrl(updatedUrl).build()
     }
 
     /**

@@ -22,11 +22,8 @@ import org.dexpace.sdk.core.http.request.Method;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 import org.dexpace.sdk.core.http.response.Status;
-import org.dexpace.sdk.core.io.Io;
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody;
 import org.dexpace.sdk.core.testing.FakeHttpTransport;
-import org.dexpace.sdk.io.okio.OkioIoProvider;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,10 +31,6 @@ import org.junit.jupiter.api.Test;
  * RedirectContext}, and {@link RedirectPredicate} (PLUG-14, SD-59, SD-75).
  */
 class RedirectJavaTest {
-    @BeforeEach
-    void installIo() {
-        Io.installProvider(OkioIoProvider.INSTANCE);
-    }
 
     @Test
     void javaCallerBuildsConfiguresAndInvokesRedirectWithLambdaPredicate() throws IOException {

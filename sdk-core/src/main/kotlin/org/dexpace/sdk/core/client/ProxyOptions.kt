@@ -8,11 +8,12 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.SdkBuilder
-import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.PercentEncoding.decodeComponent
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.checkRequired
+import org.dexpace.sdk.core.internal.immutableList
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -20,19 +21,21 @@ import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.net.URISyntaxException
-import java.util.Collections
 import java.util.regex.Pattern
 
 /**
  * Runtime carrier for HTTP proxy configuration.
  *
- * Holds the proxy [Type] and [address], an optional list of [nonProxyHosts] glob patterns,
- * inline [username] / [password] credentials, and a [challengeHandler] slot. [nonProxyHosts]
- * are compiled once at construction so per-request [bypassesProxy] lookups don't re-compile.
+ * Holds the HTTP proxy [address], an optional list of [nonProxyHosts] glob patterns, and inline
+ * [username] / [password] credentials. [nonProxyHosts] are compiled once at construction so
+ * per-request [bypassesProxy] lookups don't re-compile.
  *
  * Instances are immutable. Construct via [builder] (or [newBuilder] to derive a modified copy),
  * or use [fromConfiguration] to pull settings from JVM system properties and standard environment
  * variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`).
+ *
+ * For SOCKS proxies or custom non-Basic proxy authentication, configure a native client directly
+ * and pass it to the transport's `create(...)` entry point.
  *
  * ## Proxy authentication
  *
@@ -56,24 +59,9 @@ import java.util.regex.Pattern
  * its proxy authentication. Each client also asks that authenticator about challenges that are
  * not the proxy's (OkHttp about a `407` the origin returns inside a tunnel, `java.net.http` about
  * an origin's `401`), so it should decline those: the KDoc of each transport's `create` shows how.
- *
- * [challengeHandler] is **currently not honoured by any shipped transport** — it is reserved for
- * a future pluggable proxy-auth mechanism. Setting it has no effect today (the transports ignore
- * it and log a warning), so supply [username] / [password] for Basic proxy authentication.
- *
- * ## Bypass-all semantics (breaking change from pre-v2 API)
- *
- * The previous API used a `listOf("*")` sentinel value in [nonProxyHosts] to signal
- * "bypass the proxy for every host". That sentinel has been replaced by the explicit
- * [isBypassAllHosts] flag. Callers that previously checked `nonProxyHosts == listOf("*")`
- * must now check `isBypassAllHosts == true` instead. The [nonProxyHosts] list is now a
- * real host-pattern allow-list and `"*"` in it is treated as a glob matching any host,
- * not as the bypass-all sentinel.
  */
 public class ProxyOptions private constructor(
-    /** Proxy protocol ([Type.HTTP], [Type.SOCKS4], or [Type.SOCKS5]). */
-    public val type: Type,
-    /** Socket address (`host:port`) of the proxy server. */
+    /** Socket address (`host:port`) of the HTTP proxy server. */
     public val address: InetSocketAddress,
     nonProxyHosts: List<String>,
     /** Optional Basic proxy-authentication username, or `null` when unauthenticated. */
@@ -81,29 +69,13 @@ public class ProxyOptions private constructor(
     /** Optional Basic proxy-authentication password, or `null` when unset. */
     public val password: String?,
     /**
-     * Optional [ChallengeHandler] reserved for a future pluggable proxy-authentication mechanism,
-     * or `null` when unset. Currently ignored by shipped transports (see class KDoc).
-     */
-    public val challengeHandler: ChallengeHandler?,
-    /**
      * When `true`, the proxy is bypassed for every host regardless of [nonProxyHosts].
      * Corresponds to `NO_PROXY=*` or `http.nonProxyHosts=*` in the environment.
-     *
-     * **Breaking change:** the previous sentinel `listOf("*")` in [nonProxyHosts] has
-     * been replaced by this flag. [fromConfiguration] sets this when the configuration
-     * specifies a bare `"*"` wildcard, and returns `null` so the caller routes directly
-     * without a proxy. When constructing [ProxyOptions] directly, set this flag rather
-     * than placing `"*"` in [nonProxyHosts].
      */
     public val isBypassAllHosts: Boolean,
 ) {
     /** Unmodifiable copy of the configured non-proxy host glob patterns. */
-    public val nonProxyHosts: List<String> =
-        if (nonProxyHosts.isEmpty()) {
-            emptyList()
-        } else {
-            Collections.unmodifiableList(ArrayList(nonProxyHosts))
-        }
+    public val nonProxyHosts: List<String> = immutableList(nonProxyHosts)
 
     // Pre-compiled at construction so per-request matches don't re-compile.
     private val nonProxyPatterns: List<Pattern> = this.nonProxyHosts.map { compileGlob(it) }
@@ -118,18 +90,11 @@ public class ProxyOptions private constructor(
         isBypassAllHosts || nonProxyPatterns.any { it.matcher(host).matches() }
 
     /**
-     * Returns a [ProxySelector] that routes through this proxy for non-bypassed hosts and returns
-     * [Proxy.NO_PROXY] when [URI.getHost] is absent or [bypassesProxy] matches it.
-     *
-     * Maps [Type.HTTP] to [Proxy.Type.HTTP] and [Type.SOCKS4]/[Type.SOCKS5] to [Proxy.Type.SOCKS].
+     * Returns a [ProxySelector] that routes through this HTTP proxy for non-bypassed hosts and
+     * returns [Proxy.NO_PROXY] when [URI.getHost] is absent or [bypassesProxy] matches it.
      */
     public fun toProxySelector(): ProxySelector {
-        val javaType =
-            when (type) {
-                Type.HTTP -> Proxy.Type.HTTP
-                Type.SOCKS4, Type.SOCKS5 -> Proxy.Type.SOCKS
-            }
-        val proxy = Proxy(javaType, address)
+        val proxy = Proxy(Proxy.Type.HTTP, address)
         return object : ProxySelector() {
             override fun select(uri: URI?): List<Proxy> {
                 val host = uri?.host
@@ -153,46 +118,29 @@ public class ProxyOptions private constructor(
      * Renders the proxy configuration without leaking credentials. [username] and [password]
      * are masked to `***` when present so accidental log captures (and the JDK's default
      * `Object.toString()` exposure) do not surface secrets.
-     *
-     * If a custom [challengeHandler] holds credentials, override its `toString()` to mask
-     * them — this method does not redact nested handlers.
      */
     override fun toString(): String =
-        "ProxyOptions(type=$type, address=$address, nonProxyHosts=$nonProxyHosts, " +
+        "ProxyOptions(address=$address, nonProxyHosts=$nonProxyHosts, " +
             "username=${if (username != null) "***" else null}, " +
             "password=${if (password != null) "***" else null})"
 
     /**
-     * Proxy protocol. [HTTP] is a CONNECT-tunneling or forward HTTP proxy; [SOCKS4] / [SOCKS5] are
-     * the corresponding SOCKS variants. Transport adapters dispatch on this value to pick the right
-     * `java.net.Proxy.Type`.
-     */
-    public enum class Type { HTTP, SOCKS4, SOCKS5 }
-
-    /**
-     * Mutable builder for [ProxyOptions]. Requires both [type] and [address] before [build].
+     * Mutable builder for [ProxyOptions]. Requires [address] before [build].
      */
     public class Builder private constructor() : SdkBuilder<ProxyOptions> {
-        private var type: Type? = null
         private var address: InetSocketAddress? = null
         private var nonProxyHosts: List<String> = emptyList()
         private var username: String? = null
         private var password: String? = null
-        private var challengeHandler: ChallengeHandler? = null
         private var isBypassAllHosts: Boolean = false
 
         private constructor(source: ProxyOptions) : this() {
-            type = source.type
             address = source.address
             nonProxyHosts = source.nonProxyHosts
             username = source.username
             password = source.password
-            challengeHandler = source.challengeHandler
             isBypassAllHosts = source.isBypassAllHosts
         }
-
-        /** Sets the proxy protocol [Type]. Required before [build]. */
-        public fun type(value: Type): Builder = apply { type = value }
 
         /** Sets the proxy socket [address]. Required before [build]. */
         public fun address(value: InetSocketAddress): Builder = apply { address = value }
@@ -206,31 +154,25 @@ public class ProxyOptions private constructor(
         /** Sets the optional Basic proxy password, or `null` to clear it. */
         public fun password(value: String?): Builder = apply { password = value }
 
-        /** Sets the optional [ChallengeHandler] slot, or `null` to clear it. */
-        public fun challengeHandler(value: ChallengeHandler?): Builder = apply { challengeHandler = value }
-
         /** Sets whether to bypass the proxy for every host regardless of [nonProxyHosts]. */
         public fun bypassAllHosts(value: Boolean): Builder = apply { isBypassAllHosts = value }
 
         /**
          * Materializes the immutable [ProxyOptions].
          *
-         * @throws IllegalStateException if [type] or [address] has not been set.
-         * @throws IllegalArgumentException if [type] is [Type.HTTP] and [username] contains `:`, which
-         *   RFC 7617 section 2 makes invalid in the Basic credential the transports send an HTTP proxy
-         *   (AUTH-14). A SOCKS username may hold one (RFC 1929 section 2).
+         * @throws IllegalStateException if [address] has not been set.
+         * @throws IllegalArgumentException if [username] contains `:`, which RFC 7617 section 2
+         *   makes invalid in the Basic credential the transports send an HTTP proxy (AUTH-14).
          */
         override fun build(): ProxyOptions {
-            require(type != Type.HTTP || username?.contains(':') != true) {
+            require(username?.contains(':') != true) {
                 "username must not contain ':' (RFC 7617 section 2)"
             }
             return ProxyOptions(
-                type = checkRequired("type", type),
                 address = checkRequired("address", address),
                 nonProxyHosts = nonProxyHosts,
                 username = username,
                 password = password,
-                challengeHandler = challengeHandler,
                 isBypassAllHosts = isBypassAllHosts,
             )
         }
@@ -266,10 +208,6 @@ public class ProxyOptions private constructor(
         // proxy port configuration before constructing an InetSocketAddress.
         private const val MAX_PORT = 65535
 
-        // Extra slack for the StringBuilder used by `compileGlob` so common glob expansions
-        // (`*` → `.*`, `.` → `\\.`) don't reallocate. Tuned, not load-bearing.
-        private const val GLOB_BUILDER_SLACK = 8
-
         /**
          * Reads proxy settings from [config] (which exposes system properties + env vars).
          * Returns null when no proxy is configured or when configuration is invalid. System
@@ -280,8 +218,9 @@ public class ProxyOptions private constructor(
          *   `https.proxyPassword` (preferred).
          * - System property `http.proxyHost` / `http.proxyPort` (fallback).
          * - System property `http.nonProxyHosts` (pipe-separated, backslash-escapable).
-         * - Env var `HTTPS_PROXY` / `HTTP_PROXY` — full URL form
-         *   `http://user:pass@proxy:8080`.
+         * - Env var `HTTPS_PROXY` / `HTTP_PROXY` — full `http://` or `https://` URL form
+         *   (`http://user:pass@proxy:8080`). Any other scheme (such as `socks5://`) is ignored
+         *   with a warning and requests go direct.
          * - Env var `NO_PROXY` — comma-separated, supports `*` wildcard or `"*"` to bypass
          *   the proxy for everything (returns null).
          *
@@ -339,14 +278,16 @@ public class ProxyOptions private constructor(
         public fun fromEnvironment(): ProxyOptions? = fromConfiguration(Configuration.builder().build())
 
         /**
-         * Parses a full proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].
+         * Parses a full HTTP proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].
          * Returns null on any parse/validation failure (proxies are optional — never throw).
          *
-         * The warnings here and in [buildOptions] hold no part of [url], nor the [URISyntaxException] that
-         * quotes it, as any part may be a credential (XCUT-19): `http://user:12345678`, a value without its
-         * host, parses as the host `user` and a port. Nor do they pass it through `UrlRedactor`, which masks
-         * userinfo only where it finds an authority and so keeps the password of a value such as `user:pass`.
+         * The warnings here and in [buildOptions] hold no part of [url] (not even its scheme), nor
+         * the [URISyntaxException] that quotes it, as any part may be a credential (XCUT-19):
+         * `http://user:12345678` parses as the host `user` and a port, and `user:pass` parses with
+         * scheme `user`. Nor do they pass it through `UrlRedactor`, which masks userinfo only where
+         * it finds an authority and so keeps the password of a value such as `user:pass`.
          */
+        @Suppress("ReturnCount")
         private fun parseProxyUrl(
             url: String,
             nonProxyHosts: List<String>,
@@ -361,6 +302,13 @@ public class ProxyOptions private constructor(
                         .log("Could not parse proxy URL; ignoring")
                     return null
                 }
+
+            if (!UrlSyntax.isHttpScheme(uri.scheme)) {
+                logger.atWarn()
+                    .event("proxy.config.invalid")
+                    .log("Proxy URL scheme is not http or https; ignoring proxy configuration, requests will go direct")
+                return null
+            }
 
             val host = uri.host
             if (host.isNullOrEmpty()) {
@@ -418,7 +366,6 @@ public class ProxyOptions private constructor(
         ): ProxyOptions? =
             try {
                 builder()
-                    .type(Type.HTTP)
                     .address(InetSocketAddress(host, port))
                     .nonProxyHosts(nonProxyHosts)
                     .username(user)
@@ -496,7 +443,7 @@ public class ProxyOptions private constructor(
         @JvmSynthetic
         internal fun compileGlob(pattern: String): Pattern {
             val regex =
-                buildString(pattern.length + GLOB_BUILDER_SLACK) {
+                buildString {
                     for (c in pattern) {
                         when (c) {
                             '*' -> append(".*")
@@ -510,8 +457,5 @@ public class ProxyOptions private constructor(
             // `*.example.com` matches `API.EXAMPLE.COM` (host names are case-insensitive).
             return Pattern.compile(regex, Pattern.CASE_INSENSITIVE)
         }
-
-        // Note: the previous BYPASS_ALL sentinel (listOf("*")) has been replaced by the
-        // explicit isBypassAllHosts: Boolean field on ProxyOptions. See the class-level KDoc.
     }
 }

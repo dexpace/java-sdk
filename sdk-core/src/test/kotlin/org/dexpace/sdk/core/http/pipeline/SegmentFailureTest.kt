@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
@@ -20,7 +21,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot
@@ -28,12 +28,10 @@ import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
@@ -71,7 +69,6 @@ class SegmentFailureTest {
 
     @BeforeTest
     fun setUp() {
-        Io.installProvider(OkioIoProvider)
         pool = Executors.newSingleThreadExecutor()
     }
 
@@ -178,7 +175,13 @@ class SegmentFailureTest {
         val restoring = propagating(respondingTransport(), restoreFailingAt(1, foreign))
         for (pipeline in listOf(capturing, restoring)) {
             val future = pipeline.sendAsync(sampleReq)
-            assertSame(foreign, failureOf(future).cause)
+            val failure = failureOf(future)
+            assertFalse(
+                assertIs<org.dexpace.sdk.core.errors.TransportException>(failure).mayHaveReachedServer,
+                "pre-send propagator capture/restore failure must report reached=false",
+            )
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
+            assertSame(foreign, wire.cause)
             assertFalse(future.isCancelled)
         }
     }
@@ -199,9 +202,8 @@ class SegmentFailureTest {
                 propagating(resumed, closeFailingAt(2, foreign)).sendAsync(sampleReq),
             )
         for ((index, future) in futures.withIndex()) {
-            val failure = failureOf(future)
-            assertIs<IOException>(failure, "case $index")
-            assertSame<Throwable?>(foreign, failure.cause, "case $index")
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future), "case $index")
+            assertSame<Throwable?>(foreign, wire.cause, "case $index")
             assertFalse(future.isCancelled, "case $index")
         }
     }
@@ -218,7 +220,7 @@ class SegmentFailureTest {
                 .build()
         val futures = listOf(onFirstTask.sendAsync(sampleReq), onResumption.sendAsync(sampleReq))
         stage.complete(TestExecutors.okResponse(sampleReq, body))
-        futures.forEach { assertForeignCancellation(foreign, it) }
+        futures.forEach { assertForeignCancellation(foreign, it, expectWireWrapper = true) }
     }
 
     @Test
@@ -231,7 +233,7 @@ class SegmentFailureTest {
                 .executor { if (tasks.incrementAndGet() == 1) it.run() else throw foreign }
                 .build()
                 .sendAsync(sampleReq, ResponseHandler { it.status.code })
-        assertForeignCancellation(foreign, handled)
+        assertForeignCancellation(foreign, handled, expectWireWrapper = true)
         assertEquals(1, body.closeCount)
 
         var fork: CompletableFuture<String>? = null
@@ -243,16 +245,22 @@ class SegmentFailureTest {
                     chain.proceed(req)
                 }.build()
         forking.send(sampleReq).close()
-        assertForeignCancellation(foreign, checkNotNull(fork))
+        assertForeignCancellation(foreign, checkNotNull(fork), expectWireWrapper = false)
     }
 
     private fun assertForeignCancellation(
         foreign: CancellationException,
         future: CompletableFuture<*>,
+        expectWireWrapper: Boolean,
     ) {
         val failure = failureOf(future)
-        assertIs<IOException>(failure)
-        assertSame<Throwable?>(foreign, failure.cause)
+        val wire =
+            if (expectWireWrapper) {
+                org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
+            } else {
+                assertIs<IOException>(failure)
+            }
+        assertSame<Throwable?>(foreign, wire.cause)
         assertFalse(future.isCancelled)
     }
 
@@ -310,11 +318,14 @@ class SegmentFailureTest {
             val pipeline =
                 HttpPipeline.builder(respondingTransport())
                     .apply { if (isPending) install(TestExecutors.authAwaiting { CompletableFuture() }) }
-                    .configureCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
                     .build()
-            val failure = failureOf(pool.submit<Response> { pipeline.send(sampleReq) })
-            assertIs<IOException>(failure, "pending=$isPending")
-            assertSame<Throwable?>(foreign, failure.cause, "pending=$isPending")
+            val wire =
+                org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(
+                    failureOf(pool.submit<Response> { pipeline.send(sampleReq) }),
+                    "pending=$isPending",
+                )
+            assertSame<Throwable?>(foreign, wire.cause, "pending=$isPending")
         }
     }
 
@@ -345,9 +356,8 @@ class SegmentFailureTest {
                         } else {
                             pool.submit<Response> { pipeline.send(sampleReq) }
                         }
-                    val failure = failureOf(future)
-                    assertIs<IOException>(failure, label)
-                    assertSame<Throwable?>(foreign, failure.cause, label)
+                    val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failureOf(future), label)
+                    assertSame<Throwable?>(foreign, wire.cause, label)
                 }
             }
         }
@@ -414,7 +424,7 @@ class SegmentFailureTest {
             val boom = IllegalStateException("scope")
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) })
-                    .configureCallSpan(spanLifecycle(onScopeClose = { throw boom }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { throw boom }))
                     .build()
             assertSame(boom, assertFailsWith<IllegalStateException>(driver) { send(pipeline, sampleReq) })
             assertEquals(1, held.closeCount, driver)
@@ -433,7 +443,7 @@ class SegmentFailureTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(TestExecutors.authAwaiting { stage })
-                    .configureCallSpan(
+                    .withCallSpan(
                         spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == failingClose) throw boom }),
                     ).build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
@@ -456,14 +466,19 @@ class SegmentFailureTest {
                 HttpPipeline.builder(FakeHttpTransport().respond { _, _ -> throw refused })
                     .install(TestExecutors.authAwaiting { stage })
                     .defaults(RequestOptions.builder().maxRetries(0).build())
-                    .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 2) throw boom }))
+                    .withCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 2) throw boom }))
                     .build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
             awaitDependent(stage)
             stage.complete(sampleReq)
             val surfaced = failureOf(sent)
-            val attached = surfaced.suppressed.single()
-            val (callFailure, scopeFailure) = if (boom is Error) attached to surfaced else surfaced to attached
+            val (callFailure, scopeFailure) =
+                if (boom is Error) {
+                    surfaced.suppressed.single() to surfaced
+                } else {
+                    val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(surfaced)
+                    wire to wire.suppressed.single()
+                }
             assertSame<Throwable?>(refused, callFailure.cause, "$boom")
             assertSame<Throwable>(boom, scopeFailure)
         }
@@ -482,10 +497,13 @@ class SegmentFailureTest {
             val sent = sending(pipeline, isAsyncDriver)
             awaitDependent(stage)
             stage.complete(sampleReq)
-            val surfaced = failureOf(sent)
-            assertIs<NetworkException>(surfaced, "async=$isAsyncDriver")
-            assertSame<Throwable?>(refused, surfaced.cause)
-            assertSame<Throwable>(boom, surfaced.suppressed.single())
+            val wire =
+                org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(
+                    failureOf(sent),
+                    "async=$isAsyncDriver",
+                )
+            assertSame<Throwable?>(refused, wire.cause)
+            assertSame<Throwable>(boom, wire.suppressed.single())
             assertFalse(calls.get().isCancelled, "nothing cancelled the call")
         }
     }
@@ -527,7 +545,7 @@ class SegmentFailureTest {
         return HttpPipeline.builder(transport)
             .install(TestExecutors.authAwaiting { stage })
             .defaults(RequestOptions.builder().maxRetries(0).build())
-            .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
+            .withCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
             .intercept(Position.CALL) { _, chain -> interceptor(chain) }
             .executor(pool)
             .build()
@@ -547,7 +565,7 @@ class SegmentFailureTest {
         val pipeline =
             HttpPipeline.builder(respondingTransport())
                 .install(TestExecutors.authAwaiting { CompletableFuture() })
-                .configureCallSpan(
+                .withCallSpan(
                     spanLifecycle(onScopeClose = { throw if (closes.incrementAndGet() == 1) first else fatal }),
                 ).build()
         val sent = pool.submit<Response> { pipeline.send(sampleReq) }
@@ -614,7 +632,7 @@ class SegmentFailureTest {
             val finished = CopyOnWriteArrayList<Any>()
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) })
-                    .configureCallSpan(spanLifecycle(endFailure = boom, ends = ends))
+                    .withCallSpan(spanLifecycle(endFailure = boom, ends = ends))
                     .addEventSink(finishedSink(finished))
                     .build()
             assertSame(boom, assertFailsWith<IllegalStateException>(driver) { send(pipeline, sampleReq) })

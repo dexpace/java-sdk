@@ -7,14 +7,18 @@
 
 package org.dexpace.sdk.core.http.common
 
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.internal.immutableList
+import org.dexpace.sdk.core.internal.immutableSet
+import java.util.AbstractMap.SimpleImmutableEntry
+
 // Public API surface — not every accessor/mutator on this class is referenced within this module; SDK consumers may use any.
 
 /**
- * Immutable, insertion-ordered, multi-valued model of a URL query string.
+ * Immutable, ordered, multi-valued model of a URL query string (or URL-encoded form fields).
  *
- * Where [Headers] models HTTP header fields, [QueryParams] models the `?name=value&...`
- * portion of a URL. The two share their shape deliberately — private constructor, mutable
- * [Builder], multi-value semantics — but differ in three respects:
+ * Stored as an ordered list of `(name, value)` pairs so interleaved repeated names such as
+ * `a=1&b=2&a=3` preserve their exact wire order through [parse], [entries], and [encode]:
  *
  * 1. **Names are case-sensitive.** Unlike header field names, query-parameter names are
  *    opaque to HTTP and case-sensitive by convention (`?page=1` and `?Page=1` are distinct
@@ -23,9 +27,10 @@ package org.dexpace.sdk.core.http.common
  *    name with an empty value) both occur in the wild; the former is modelled as an empty
  *    string value.
  * 3. **Equality is order-sensitive.** Two [QueryParams] are equal only if they carry the
- *    same names *and* values in the same order — i.e. equality agrees with [encode]. (This
- *    is the one place the shape diverges from [Headers], whose case-folded names make
- *    name order non-semantic; here order is a rendered property, so it counts.)
+ *    same `(name, value)` pairs in the same order — i.e. equality agrees with [encode].
+ *
+ * [toString] redacts every value whose name is not allow-listed by [UrlRedactor] (printing
+ * `***` instead) so credentials or form secrets such as `client_secret` never leak into logs.
  *
  * ## Role: building queries, not editing URLs
  *
@@ -52,7 +57,7 @@ package org.dexpace.sdk.core.http.common
  */
 @Suppress("unused", "TooManyFunctions")
 public class QueryParams private constructor(
-    private val paramsMap: Map<String, List<String>>,
+    private val params: List<Map.Entry<String, String>>,
 ) {
     /**
      * Returns the first value for the given parameter name, or `null` if the name is absent.
@@ -60,72 +65,74 @@ public class QueryParams private constructor(
      * A value-less parameter (`?flag`) reports `""` here, which is distinct from `null`
      * (absent). Use [contains] to disambiguate "present but empty" from "absent".
      */
-    public fun get(name: String): String? = paramsMap[name]?.firstOrNull()
+    public fun get(name: String): String? = params.firstOrNull { it.key == name }?.value
 
     /**
-     * Returns all values for the given parameter name in insertion order, or an empty list
-     * if the name is absent. The returned list is a point-in-time snapshot exposed through
-     * Kotlin's read-only [List] type.
+     * Returns an unmodifiable list of all values for the given parameter name in appearance order,
+     * or an empty list if the name is absent.
      */
-    public fun values(name: String): List<String> = paramsMap[name].orEmpty()
+    public fun values(name: String): List<String> {
+        var matched: MutableList<String>? = null
+        for (entry in params) {
+            if (entry.key == name) {
+                val list = matched ?: ArrayList<String>().also { matched = it }
+                list.add(entry.value)
+            }
+        }
+        return if (matched == null) emptyList() else immutableList(matched)
+    }
 
     /**
      * Returns `true` if any value is present for the given parameter name.
      */
-    public fun contains(name: String): Boolean = paramsMap.containsKey(name)
+    public fun contains(name: String): Boolean = params.any { it.key == name }
 
     /**
-     * Returns a defensive snapshot of all parameter names at the time of the call, in
-     * insertion order, exposed through Kotlin's read-only [Set] type.
+     * Returns an unmodifiable set of all distinct parameter names in first-seen order.
      */
-    public fun names(): Set<String> = LinkedHashSet(paramsMap.keys)
-
-    /**
-     * Returns a defensive snapshot of all parameter entries at the time of the call.
-     *
-     * The snapshot is isolated from this [QueryParams] instance: mutating the builder it
-     * came from cannot reach these entries. Each entry's value list and the entry set are
-     * exposed through Kotlin's read-only [List] / [Set] types.
-     */
-    public fun entries(): Set<Map.Entry<String, List<String>>> {
-        val snapshot = LinkedHashMap<String, List<String>>(paramsMap.size)
-        paramsMap.forEach { (key, value) ->
-            snapshot[key] = value
+    public fun names(): Set<String> {
+        if (params.isEmpty()) return emptySet()
+        val seen = LinkedHashSet<String>(params.size)
+        for (entry in params) {
+            seen.add(entry.key)
         }
-        return snapshot.entries
+        return immutableSet(seen)
     }
+
+    /**
+     * Returns an unmodifiable ordered list of all `(name, value)` pairs; both the list and every
+     * [Map.Entry] refuse mutation.
+     */
+    public fun entries(): List<Map.Entry<String, String>> = params
 
     /**
      * Returns `true` if no parameters are present.
      */
-    public fun isEmpty(): Boolean = paramsMap.isEmpty()
+    public fun isEmpty(): Boolean = params.isEmpty()
 
     /**
-     * Returns the total number of values across all names (not the number of names).
+     * Returns the total number of `(name, value)` pairs (not the number of distinct names).
      *
-     * `?a=1&a=2&b=3` reports `3`. Size is derived from the backing map rather than tracked,
-     * so it always agrees with [entries].
+     * `?a=1&b=2&a=3` reports `3`.
      */
-    public fun size(): Int = paramsMap.values.sumOf { it.size }
+    public fun size(): Int = params.size
 
     /**
      * Renders this query string with RFC 3986 percent-encoding (space → `%20`, literal `+`
-     * → `%2B`), via [PercentEncoding]. Insertion order is preserved; repeated names are emitted
-     * once per value (`a=1&a=2`). Returns an empty string when there are no parameters.
+     * → `%2B`), via [PercentEncoding]. Exact pair order is preserved, including interleaved
+     * repeated names (`a=1&b=2&a=3`). Returns an empty string when there are no parameters.
      *
      * The leading `?` is **not** included — callers splice it in when assembling a URL.
      */
     public fun encode(): String {
-        if (paramsMap.isEmpty()) return ""
+        if (params.isEmpty()) return ""
         return buildString {
-            paramsMap.forEach { (name, valueList) ->
-                val encodedName = PercentEncoding.encodeComponent(name)
-                valueList.forEach { value ->
-                    if (isNotEmpty()) {
-                        append('&')
-                    }
-                    append(encodedName).append('=').append(PercentEncoding.encodeComponent(value))
-                }
+            for (i in params.indices) {
+                if (i > 0) append('&')
+                val entry = params[i]
+                append(PercentEncoding.encodeComponent(entry.key))
+                    .append('=')
+                    .append(PercentEncoding.encodeComponent(entry.value))
             }
         }
     }
@@ -135,19 +142,30 @@ public class QueryParams private constructor(
      */
     public fun newBuilder(): Builder = Builder(this)
 
-    override fun toString(): String = paramsMap.toString()
-
     /**
-     * Value equality over names and values **in order** (see the class note). Two instances
-     * are equal iff they would [encode] identically.
+     * Renders parameters with values shown only for names allow-listed by [UrlRedactor] (and
+     * carrying no `;`); every other value prints `***` (e.g. `{page=***, api-version=2}`).
      */
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is QueryParams) return false
-        return paramsMap.entries.toList() == other.paramsMap.entries.toList()
+    override fun toString(): String {
+        if (params.isEmpty()) return "{}"
+        return buildString {
+            append('{')
+            for (i in params.indices) {
+                if (i > 0) append(", ")
+                val entry = params[i]
+                append(entry.key).append('=').append(UrlRedactor.redactQueryValue(entry.key, entry.value))
+            }
+            append('}')
+        }
     }
 
-    override fun hashCode(): Int = paramsMap.entries.toList().hashCode()
+    /**
+     * Value equality over `(name, value)` pairs **in order**. Two instances are equal iff they
+     * carry the same pairs in the same order (and therefore [encode] identically).
+     */
+    override fun equals(other: Any?): Boolean = this === other || (other is QueryParams && params == other.params)
+
+    override fun hashCode(): Int = params.hashCode()
 
     /**
      * Builder for constructing [QueryParams] instances. Mutators return `this` so calls can
@@ -155,39 +173,43 @@ public class QueryParams private constructor(
      */
     @Suppress("TooManyFunctions")
     public class Builder {
-        private val paramsMap: MutableMap<String, MutableList<String>> = LinkedHashMap()
+        private val params: MutableList<Map.Entry<String, String>> = ArrayList()
 
         /** Creates an empty builder. */
         public constructor()
 
         /** Creates a builder pre-filled with the parameters from [params]. */
         public constructor(params: QueryParams) : this() {
-            params.paramsMap.forEach { (key, values) ->
-                paramsMap[key] = values.toMutableList()
-            }
+            this.params.addAll(params.params)
         }
 
         /**
-         * Appends a single value under [name]. Repeated calls accumulate, producing a
-         * multi-valued parameter (`?a=1&a=2`). A `null` [value] is stored as the empty
+         * Appends a single `(name, value)` pair. Repeated calls accumulate in order, preserving
+         * interleaving with other names (`?a=1&b=2&a=3`). A `null` [value] is stored as the empty
          * string, modelling a value-less parameter (`?flag`).
          */
         public fun add(
             name: String,
             value: String?,
-        ): Builder = apply { paramsMap.getOrPut(name) { mutableListOf() }.add(value ?: "") }
+        ): Builder = apply { params.add(SimpleImmutableEntry(name, value ?: "")) }
 
         /**
-         * Appends all [values] under [name] in order. Existing values for [name] are kept.
+         * Appends all [values] under [name] in order. Existing entries are kept.
          */
         public fun add(
             name: String,
             values: List<String>,
-        ): Builder = apply { paramsMap.getOrPut(name) { mutableListOf() }.addAll(values) }
+        ): Builder =
+            apply {
+                for (value in values) {
+                    params.add(SimpleImmutableEntry(name, value))
+                }
+            }
 
         /**
-         * Replaces all values for [name] with the single [value]. A `null` [value] removes
-         * the parameter entirely (matching [Headers.Builder.set]).
+         * Replaces [name] at its first occurrence with the single [value] and drops any later
+         * occurrences (or appends at the end if absent). A `null` [value] removes all occurrences
+         * of [name] (matching [Headers.Builder.set]).
          */
         public fun set(
             name: String,
@@ -197,54 +219,51 @@ public class QueryParams private constructor(
                 if (value == null) {
                     remove(name)
                 } else {
-                    paramsMap[name] = mutableListOf(value)
+                    set(name, listOf(value))
                 }
             }
 
         /**
-         * Replaces all values for [name] with [values]. An empty [values] list drops the
-         * parameter on [build] (a name with no values renders nothing), so it never leaves a
-         * phantom entry; pass `null` to [set] to remove a parameter explicitly.
+         * Replaces [name] at its first occurrence with [values] and drops any later occurrences
+         * (or appends at the end if absent). An empty [values] list removes all occurrences of
+         * [name].
          */
         public fun set(
             name: String,
             values: List<String>,
-        ): Builder = apply { paramsMap[name] = values.toMutableList() }
-
-        /**
-         * Removes all values for [name]. A no-op if the name is absent.
-         */
-        public fun remove(name: String): Builder = apply { paramsMap.remove(name) }
-
-        /**
-         * Merges every entry from [params] into this builder, appending values for names
-         * that already exist.
-         */
-        public fun addAll(params: QueryParams): Builder =
+        ): Builder =
             apply {
-                params.paramsMap.forEach { (key, values) ->
-                    paramsMap.getOrPut(key) { mutableListOf() }.addAll(values)
+                val firstIndex = params.indexOfFirst { it.key == name }
+                if (values.isEmpty()) {
+                    if (firstIndex >= 0) {
+                        params.removeAll { it.key == name }
+                    }
+                } else if (firstIndex < 0) {
+                    for (value in values) {
+                        params.add(SimpleImmutableEntry(name, value))
+                    }
+                } else {
+                    params.removeAll { it.key == name }
+                    val replacements = ArrayList<Map.Entry<String, String>>(values.size)
+                    for (value in values) {
+                        replacements.add(SimpleImmutableEntry(name, value))
+                    }
+                    params.addAll(firstIndex, replacements)
                 }
             }
+
+        /**
+         * Removes all occurrences of [name]. A no-op if the name is absent.
+         */
+        public fun remove(name: String): Builder = apply { params.removeAll { it.key == name } }
+
+        /**
+         * Appends every `(name, value)` pair from [params] into this builder in order.
+         */
+        public fun addAll(params: QueryParams): Builder = apply { this.params.addAll(params.params) }
 
         /** Builds an immutable [QueryParams] from the builder's current state. */
-        public fun build(): QueryParams {
-            // Deep, defensive copy so later builder mutations cannot reach into the built
-            // instance; the per-name value lists are isolated copies.
-            //
-            // A name whose value list is empty (e.g. `add(name, emptyList())`) contributes
-            // nothing to encode(), so it is dropped here: keeping it would leave a phantom
-            // entry that is contains()==true yet invisible to encode(), breaking the
-            // "equal iff encode() identical" invariant. A value-less param keeps a single
-            // empty-string value (`[""]`), which is not an empty list and is retained.
-            val snapshot = LinkedHashMap<String, List<String>>(paramsMap.size)
-            paramsMap.forEach { (key, values) ->
-                if (values.isNotEmpty()) {
-                    snapshot[key] = ArrayList(values)
-                }
-            }
-            return QueryParams(snapshot)
-        }
+        public fun build(): QueryParams = if (params.isEmpty()) EMPTY else QueryParams(immutableList(params))
     }
 
     public companion object {
@@ -256,7 +275,7 @@ public class QueryParams private constructor(
 
         /** Empty [QueryParams] singleton. */
         @JvmField
-        public val EMPTY: QueryParams = QueryParams(emptyMap())
+        public val EMPTY: QueryParams = QueryParams(emptyList())
 
         /**
          * Parses a raw query string (the part after `?`, without the leading `?`) into a
@@ -265,16 +284,15 @@ public class QueryParams private constructor(
          *
          * - A `null` or blank input yields [EMPTY].
          * - A leading `?` is tolerated and stripped.
-         * - `a=1&a=2` becomes a multi-valued `a`; `flag` (no `=`) becomes `flag` → `""`;
-         *   `flag=` becomes `flag` → `""`.
+         * - Exact pair order is preserved, including interleaved repeated names (`a=1&b=2&a=3`).
+         * - `flag` (no `=`) becomes `flag` → `""`; `flag=` becomes `flag` → `""`.
          * - Empty segments (a stray `&`) are skipped.
          * - Malformed percent-encoding falls back to the raw text rather than throwing.
          */
         @JvmStatic
         public fun parse(query: String?): QueryParams {
-            if (query.isNullOrEmpty()) return EMPTY
-            val raw = query.removePrefix("?")
-            if (raw.isEmpty()) return EMPTY
+            val raw = query?.removePrefix("?") ?: return EMPTY
+            if (raw.isBlank()) return EMPTY
             val builder = Builder()
             for (segment in raw.split('&')) {
                 if (segment.isEmpty()) continue

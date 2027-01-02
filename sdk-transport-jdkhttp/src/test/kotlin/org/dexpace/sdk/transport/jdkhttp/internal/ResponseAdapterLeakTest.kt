@@ -13,7 +13,6 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withIoProvider
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -27,7 +26,6 @@ import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSession
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -43,11 +41,6 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  */
 class ResponseAdapterLeakTest {
     private val logger = ClientLogger("test.ResponseAdapterLeakTest")
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     @Test
     fun `adapt closes the response body when adaptation throws`() {
@@ -74,10 +67,11 @@ class ResponseAdapterLeakTest {
         // close, leaving its bookkeeping (such as the opt-in leak tracker) unsettled. A source that
         // counts its own close tells the two apart: only the body's close reaches it.
         val sourceCloses = AtomicInteger()
+        val base = Io.provider
         val countingSourceCloses =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun source(input: InputStream): BufferedSource {
-                    val delegate = OkioIoProvider.source(input)
+                    val delegate = base.source(input)
                     return object : BufferedSource by delegate {
                         override fun close() {
                             sourceCloses.incrementAndGet()
@@ -105,10 +99,11 @@ class ResponseAdapterLeakTest {
         // close in its `finally` can release the stream.
         val closeFailure = IOException("close failed")
         val sourceCloses = AtomicInteger()
+        val base = Io.provider
         val failingSourceClose =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun source(input: InputStream): BufferedSource {
-                    val delegate = OkioIoProvider.source(input)
+                    val delegate = base.source(input)
                     return object : BufferedSource by delegate {
                         override fun close() {
                             sourceCloses.incrementAndGet()
@@ -139,10 +134,11 @@ class ResponseAdapterLeakTest {
         // The SDK body's close succeeds without reaching the stream, so the stream's failing close
         // can only come from the adapter's own native close.
         val sourceCloses = AtomicInteger()
+        val base = Io.provider
         val sourceLeavesStreamOpen =
-            object : IoProvider by OkioIoProvider {
+            object : IoProvider by base {
                 override fun source(input: InputStream): BufferedSource {
-                    val delegate = OkioIoProvider.source(input)
+                    val delegate = base.source(input)
                     return object : BufferedSource by delegate {
                         override fun close() {
                             sourceCloses.incrementAndGet()

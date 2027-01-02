@@ -25,6 +25,7 @@ import java.io.IOException
  * a silent EOF — mirroring `TeeSink.writeAll`. Only a `read` of `-1` terminates the loop.
  */
 @Throws(IOException::class)
+@JvmSynthetic
 internal fun writeAllFrom(
     sink: okio.BufferedSink,
     source: Source,

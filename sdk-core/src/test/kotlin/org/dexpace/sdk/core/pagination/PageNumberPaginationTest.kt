@@ -10,16 +10,10 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PageNumberPaginationTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/things")
@@ -57,7 +51,7 @@ class PageNumberPaginationTest {
                 }
             }
         val paginator = Paginator(client, initialRequest(), PageNumberPaginationStrategy(javaStyle))
-        assertEquals(listOf("a", "b", "c", "d"), paginator.items().toList())
+        assertEquals(listOf("a", "b", "c", "d"), paginator.toList())
         assertEquals(3, client.callCount)
     }
 
@@ -80,7 +74,7 @@ class PageNumberPaginationTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val collected: List<String> = paginator.items().toList()
+        val collected: List<String> = paginator.toList()
 
         assertEquals(listOf("a", "b", "c", "d", "e", "f", "g", "h", "i"), collected)
         assertEquals(4, client.callCount)
@@ -117,7 +111,7 @@ class PageNumberPaginationTest {
                 startPage = 0,
             )
         val paginator = Paginator(client, initialRequest(), strategy)
-        assertEquals(listOf("x", "y"), paginator.items().toList())
+        assertEquals(listOf("x", "y"), paginator.toList())
         assertEquals(3, client.callCount)
     }
 
@@ -138,7 +132,7 @@ class PageNumberPaginationTest {
 
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initial, strategy)
-        assertEquals(listOf("p", "q", "r"), paginator.items().toList())
+        assertEquals(listOf("p", "q", "r"), paginator.toList())
         assertEquals(2, client.callCount)
     }
 }

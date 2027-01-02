@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.errors.TransportException
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.wrapForeignCancellation
@@ -22,6 +23,7 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUndeliveredResult
+import org.dexpace.sdk.core.internal.reportFatal
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -44,7 +46,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Forwarding contract (SD-44)
  * A decorator or forwarding `Sender` implementation MUST pass [RequestOptions] through unchanged or
  * derive from it via [RequestOptions.newBuilder] so internal trust-anchor metadata (such as a
- * paginator's seed-origin anchor) is preserved.
+ * paginator's seed-origin anchor) is preserved. When filling in a default option, inspect
+ * [Request.options] before supplying a fallback so options carried on the request are not
+ * overwritten. Note that an [HttpPipeline] merges [Request.options] above its defaults and below
+ * per-call [RequestOptions], whereas a custom `Sender` that is not a pipeline may ignore
+ * [Request.options].
  */
 public fun interface Sender {
     /**
@@ -52,9 +58,9 @@ public fun interface Sender {
      *
      * The caller owns the returned [Response] and MUST close it.
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     public fun send(
         request: Request,
         options: RequestOptions,
@@ -63,9 +69,9 @@ public fun interface Sender {
     /**
      * Executes [request] synchronously with [RequestOptions.EMPTY].
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     public fun send(request: Request): Response = send(request, RequestOptions.EMPTY)
 
     /**
@@ -82,6 +88,11 @@ public fun interface Sender {
      * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
      * with [IllegalStateException] (SD-53).
      *
+     * A fatal [VirtualMachineError] thrown inside an asynchronous completion callback or scheduled
+     * timer is delivered to that thread's uncaught-exception handler (which prints the error on the
+     * standard JVM and terminates the process on Android) in addition to failing the future when
+     * not already settled (`PIPE-57`).
+     *
      * @throws IllegalStateException synchronously if [executor] is a rejected event-loop executor.
      */
     public fun sendAsync(
@@ -92,13 +103,14 @@ public fun interface Sender {
         EventLoopCheck.checkExecutor(executor)
         return capturingMdc { mdcRestorer ->
             ClaimableFutureTask.submit(
-                executor,
-                {
+                executor = executor,
+                task = {
                     withRestoredMdc(mdcRestorer) {
                         EventLoopCheck.checkCurrentThread()
                         send(request, options)
                     }
                 },
+                forCaller = true,
             )
         }
     }
@@ -125,10 +137,13 @@ public fun interface Sender {
      * Executes [request] asynchronously on [executor], applies [handler] to the response, closes
      * the response on every exit (normal return, handler failure, or arrival after cancellation),
      * and completes with the handler's result. The handler runs as a task on [executor] with the
-     * caller's SLF4J MDC (when SLF4J is on the classpath) restored around it, so never inside this
-     * call on the calling thread unless [executor] runs its tasks there.
+     * caller's SLF4J MDC restored around it, so never inside this call on the calling thread unless
+     * [executor] runs its tasks there.
      *
-     * External completion of the returned future cancels the underlying call directly.
+     * External completion of the returned future cancels the underlying call directly. A fatal
+     * [VirtualMachineError] thrown during asynchronous hand-off after `sendAsync` has returned or
+     * on another thread is delivered to that thread's uncaught-exception handler (terminating the
+     * process on Android) (`PIPE-57`).
      */
     public fun <T> sendAsync(
         request: Request,
@@ -185,25 +200,29 @@ private fun Sender.requireExecutor(): Executor =
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
 
-private inline fun <R> capturingMdc(block: (ContextSnapshot?) -> CompletableFuture<R>): CompletableFuture<R> {
+private inline fun <R> capturingMdc(block: (ContextSnapshot) -> CompletableFuture<R>): CompletableFuture<R> {
     val mdcRestorer =
         try {
-            MdcPropagator.instance?.capture()
+            MdcPropagator.instance.capture()
         } catch (vm: VirtualMachineError) {
             throw vm
         } catch (t: Throwable) {
-            return Futures.failed(wrapForeignCancellation(t))
+            val wrapped = wrapForeignCancellation(t)
+            val reported =
+                if (wrapped is IOException) {
+                    wrapped.toSdkException(null, defaultReached = false)
+                } else {
+                    wrapped
+                }
+            return Futures.failed(reported)
         }
     return block(mdcRestorer)
 }
 
 private inline fun <R> withRestoredMdc(
-    restorer: ContextSnapshot?,
+    restorer: ContextSnapshot,
     block: () -> R,
 ): R {
-    if (restorer == null) {
-        return block()
-    }
     val scope = restorer.restore()
     var result: R? = null
     var failure: Throwable? = null
@@ -233,9 +252,9 @@ private inline fun <R> withRestoredMdc(
  * send that failed or gave no response runs no handler, so it completes the future in place.
  *
  * A virtual-machine error caught once `sendAsync` has returned, or on another thread, from an
- * executor or from a handler it runs in place, is thrown inside the completion, as the engine's own
- * dispatch does, and the future records it unless the handler already completed it: no code of the
- * SDK runs there to rethrow it (#602).
+ * executor or from a handler it runs in place, is delivered to that thread's uncaught-exception
+ * handler via [reportFatal], since `CompletableFuture.whenComplete` would otherwise swallow a
+ * rethrow (PIPE-57).
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
@@ -245,25 +264,30 @@ private fun <T> sendAsyncWithHandler(
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
+    var attaching = true
     var callerError: VirtualMachineError? = null
     var callerResponse: Response? = null
-    inner.whenComplete { response, error ->
-        if (response == null) {
-            completeWithoutHandler(outer, error)
-        } else {
-            try {
-                handOff(outer, handler, response, executor, mdcRestorer)
-            } catch (vm: VirtualMachineError) {
-                if (Thread.currentThread() === caller) {
-                    // On the caller's thread this runs inside the `whenComplete` call, which records
-                    // what it throws, and the caller rethrows it once that call returns; or after
-                    // `sendAsync` returned, when nothing reads it (#602).
-                    callerError = vm
-                    callerResponse = response
+    try {
+        inner.whenComplete { response, error ->
+            if (response == null) {
+                completeWithoutHandler(outer, error)
+            } else {
+                try {
+                    handOff(outer, handler, response, executor, mdcRestorer)
+                } catch (vm: VirtualMachineError) {
+                    if (Thread.currentThread() === caller && attaching) {
+                        // On the caller's thread while attaching, capture and rethrow once
+                        // `whenComplete` returns without also reporting to the uncaught handler.
+                        callerError = vm
+                        callerResponse = response
+                    } else {
+                        reportFatal(vm)
+                    }
                 }
-                throw vm
             }
         }
+    } finally {
+        attaching = false
     }
     callerError?.let {
         // sendAsync throws in place of returning outer, so nobody receives it: fail it, so a handler
@@ -290,7 +314,7 @@ private fun completeWithoutHandler(
 
 /**
  * Runs [handler] on [response] as a task on [executor]. An executor that throws fails [outer] with
- * what it threw, a cancellation as an I/O error since no caller cancelled, and closes [response],
+ * what it threw, a cancellation as a [TransportException] since no caller cancelled, and closes [response],
  * unless the task already began; the task does nothing if that happened first, so the response is
  * closed at most once however the executor misbehaves (ASYNC-5), and not at all by one that drops the
  * task unrun. A virtual-machine error is rethrown, also one the task threw when [executor] ran it in
@@ -307,7 +331,7 @@ private fun <T> handOff(
 
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
-            failHandlerAndCloseResponse(outer, response, wrapForeignCancellation(cause))
+            failHandlerAndCloseResponse(outer, response, cause)
         }
     }
     try {
@@ -338,7 +362,7 @@ private fun <T> runHandlerWithMdc(
         try {
             mdcRestorer.restore()
         } catch (t: Throwable) {
-            failHandlerAndCloseResponse(outer, response, normalizeHandlerError(t))
+            failHandlerAndCloseResponse(outer, response, t)
             return
         }
     var thrown: Throwable? = null
@@ -358,7 +382,8 @@ private fun failHandlerAndCloseResponse(
     response: Response,
     primary: Throwable,
 ) {
-    val reported = closeSuppressing(response, primary)
+    val closed = closeSuppressing(response, wrapForeignCancellation(primary))
+    val reported = if (closed is VirtualMachineError) closed else normalizeHandlerError(closed)
     outer.finishExceptionally(reported)
     if (reported is VirtualMachineError) {
         throw reported
@@ -403,10 +428,10 @@ private fun <T> invokeHandlerAndClose(
                 outer.stopHandling()
             }
         } catch (t: Throwable) {
-            throw closeSuppressing(response, normalizeHandlerError(t))
+            throw closeSuppressing(response, wrapForeignCancellation(t))
         }
     try {
-        response.close()
+        response.closeBody()
     } catch (t: Throwable) {
         val orphan = if (value is AutoCloseable && value !== response) value else null
         throw closeSuppressing(orphan, t)
@@ -415,10 +440,13 @@ private fun <T> invokeHandlerAndClose(
 }
 
 private fun normalizeHandlerError(error: Throwable): Throwable =
-    if (error is CancellationException) {
-        IOException("Response handler or call failed with cancellation", error)
-    } else {
-        error
+    when (error) {
+        is CancellationException -> {
+            val io = IOException("Response handler or call failed with cancellation", error)
+            TransportException(io.message, io)
+        }
+        is IOException -> error.toSdkException()
+        else -> error
     }
 
 private class HandlerFuture<T>(

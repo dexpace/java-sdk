@@ -27,6 +27,7 @@ import java.util.concurrent.ThreadLocalRandom
  * Single 365-day ceiling shared by [RetryAfter] (its single-exit clamp) and [RetryStage] (its
  * chosen-delay clamp before `maxWait` and deadline comparisons) (SD-55, RETRY-13, RETRY-18, #412).
  */
+@get:JvmSynthetic
 internal val maxPacingDelay: Duration = Duration.ofDays(365)
 
 /**
@@ -40,6 +41,7 @@ internal object RetryAfter {
     private const val KEY_X_RATELIMIT_RESET: String = "x-ratelimit-reset"
     private const val RATE_LIMIT_RESET_JITTER_MIN: Double = 1.0
     private const val RATE_LIMIT_RESET_JITTER_MAX: Double = 1.2
+    private const val RATE_LIMIT_RESET_EPOCH_THRESHOLD: Long = 1_000_000_000L
     private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
     private const val CENTURY_YEARS: Int = 100
     private const val RFC850_FUTURE_CUTOFF_YEARS: Int = 50
@@ -119,6 +121,7 @@ internal object RetryAfter {
      * Walks [headerNames] in order and returns the first parseable pacing delay from [headers],
      * reading [clock] lazily only when an HTTP-date or `X-RateLimit-Reset` branch needs an instant.
      */
+    @JvmSynthetic
     internal fun parse(
         headers: Headers,
         headerNames: List<HttpHeaderName>,
@@ -161,6 +164,7 @@ internal object RetryAfter {
     }
 
     /** Clamps [duration] into `[Duration.ZERO, maxPacingDelay]`. */
+    @JvmSynthetic
     internal fun clampPacingDelay(duration: Duration): Duration =
         when {
             duration.isNegative -> Duration.ZERO
@@ -172,6 +176,7 @@ internal object RetryAfter {
      * Parses an RFC 9110 §5.6.7 HTTP-date (IMF-fixdate, RFC 850 with the 50-year two-digit-year
      * rule relative to [now], or ANSI C `asctime()`) into an [Instant], or `null` if malformed.
      */
+    @JvmSynthetic
     internal fun parseHttpDateInstant(
         value: String,
         now: Instant,
@@ -216,26 +221,44 @@ internal object RetryAfter {
         if (seconds < 0L) {
             return null
         }
-        val now = nowProvider()
-        val nowSec = now.epochSecond
-        if (seconds <= nowSec) {
+        val baseNanos =
+            when {
+                seconds == 0L -> 0L
+                seconds < RATE_LIMIT_RESET_EPOCH_THRESHOLD ->
+                    if (seconds > maxPacingDelay.seconds) {
+                        maxPacingDelay.toNanos()
+                    } else {
+                        Duration.ofSeconds(seconds).toNanos()
+                    }
+                else -> epochResetBaseNanos(seconds, nowProvider())
+            }
+        if (baseNanos <= 0L) {
             return Duration.ZERO
         }
-        val deltaSeconds =
-            if (nowSec < 0L && seconds > Long.MAX_VALUE + nowSec) {
-                maxPacingDelay.seconds + 1L
-            } else {
-                seconds - nowSec
-            }
-        val baseNanos =
-            if (deltaSeconds > maxPacingDelay.seconds) {
-                maxPacingDelay.toNanos()
-            } else {
-                Duration.ofSeconds(deltaSeconds, -now.nano.toLong()).toNanos().coerceAtLeast(0L)
-            }
         val factor = ThreadLocalRandom.current().nextDouble(RATE_LIMIT_RESET_JITTER_MIN, RATE_LIMIT_RESET_JITTER_MAX)
         val jitteredNanos = (baseNanos.toDouble() * factor).toLong().coerceAtLeast(0L)
         return Duration.ofNanos(jitteredNanos)
+    }
+
+    private fun epochResetBaseNanos(
+        epochSeconds: Long,
+        now: Instant,
+    ): Long {
+        val nowSec = now.epochSecond
+        if (epochSeconds <= nowSec) {
+            return 0L
+        }
+        val deltaSeconds =
+            if (nowSec < 0L && epochSeconds > Long.MAX_VALUE + nowSec) {
+                maxPacingDelay.seconds + 1L
+            } else {
+                epochSeconds - nowSec
+            }
+        return if (deltaSeconds > maxPacingDelay.seconds) {
+            maxPacingDelay.toNanos()
+        } else {
+            Duration.ofSeconds(deltaSeconds, -now.nano.toLong()).toNanos().coerceAtLeast(0L)
+        }
     }
 
     private fun parseImfFixdateInstant(value: String): Instant? {

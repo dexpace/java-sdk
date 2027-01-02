@@ -299,6 +299,39 @@ class RetryAfterTest {
     }
 
     @Test
+    fun `X-RateLimit-Reset values below one billion are delta seconds and one billion or more are Unix epochs`() {
+        val header = HttpHeaderName.of("X-RateLimit-Reset")
+        val unusedClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun now(): Instant = error("delta-seconds must not read clock.now()")
+
+                override fun nanoTime(): Long = 0L
+
+                override fun sleep(duration: Duration) = Unit
+            }
+        // 0 -> Duration.ZERO without reading clock
+        assertEquals(Duration.ZERO, RetryAfter.parse(headers("X-RateLimit-Reset" to "0"), listOf(header), unusedClock))
+
+        // 30 -> 30s..36s jittered delta without reading clock
+        val min30 = Duration.ofSeconds(30).toNanos()
+        val max30 = (min30.toDouble() * 1.2).toLong()
+        repeat(50) {
+            val d = RetryAfter.parse(headers("X-RateLimit-Reset" to "30"), listOf(header), unusedClock)
+            assertNotNull(d)
+            assertTrue(d.toNanos() in min30..max30, "expected 30s..36s, got $d")
+        }
+
+        // 999_999_999 (just below 1e9) -> delta seconds clamped to 365 days without reading clock
+        assertEquals(
+            maxPacingDelay,
+            RetryAfter.parse(headers("X-RateLimit-Reset" to "999999999"), listOf(header), unusedClock),
+        )
+
+        // 1_000_000_000 (2001-09-09) -> Unix epoch in the past relative to 2024 -> Duration.ZERO
+        assertEquals(Duration.ZERO, parseValue(header, "1000000000", now))
+    }
+
+    @Test
     fun `X-RateLimit-Reset far-future and Long MAX_VALUE over 2 clamp strictly to 365 days at the single exit`() {
         val header = HttpHeaderName.of("X-RateLimit-Reset")
         val extremeInputs =

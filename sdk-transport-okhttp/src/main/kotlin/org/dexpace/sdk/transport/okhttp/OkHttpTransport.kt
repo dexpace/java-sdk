@@ -27,6 +27,7 @@ import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.toPositiveMillis
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
+import org.dexpace.sdk.transport.okhttp.internal.RetryAfterMask
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.EOFException
 import java.io.IOException
@@ -49,12 +50,18 @@ import okhttp3.Call as OkCall
  * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
  * timeout.
  *
- * **Interrupt behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore `Thread.interrupt()`
- * once connected, so a synchronous caller's interrupt aborts the exchange when `execute()` returns
- * (where the pipeline's check closes the response) or when a timeout or cross-thread `onAbort`
- * cancels the call. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
+ * **Interrupt and close behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore
+ * `Thread.interrupt()` once connected, so a synchronous caller's interrupt aborts the exchange
+ * when `execute()` returns (where the pipeline's check closes the response) or when a timeout or
+ * cross-thread `onAbort` cancels the call. Similarly, closing a plain `ResponseBody` from another
+ * thread while a reader is blocked in OkHttp throws on the closing side and leaves the reader
+ * waiting until OkHttp's read timeout expires; cancel the call or close an `EventStream` to wake
+ * the reader immediately. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
  * [InterruptedException] with the interrupt flag cleared; this transport catches it and throws
  * [TransportFailures.classifyInterrupted], restoring the flag.
+ *
+ * **URL normalization.** OkHttp's `HttpUrl` resolves path dot-segments and percent-encodes `'` in
+ * query strings as `%27` on outbound requests.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [OkHttpClient]. [close] is a no-op because the
@@ -74,7 +81,7 @@ public class OkHttpTransport private constructor(
     private val owned: Boolean,
     droppedHeaderLogging: DroppedHeaderLogging,
 ) : HttpTransport {
-    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging)
+    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging, sendIdentityAcceptEncoding = owned)
     private val responseAdapter = ResponseAdapter(log)
 
     /**
@@ -293,7 +300,8 @@ public class OkHttpTransport private constructor(
          *
          * Interceptors installed on [client] run beneath the SDK's secret check on every request
          * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`
-         * (#274) is not controlled by any client setting and remains OkHttp's native behaviour.
+         * is suppressed while leaving caller interceptors and the SDK response observing the real
+         * `Retry-After` header.
          *
          * **Proxy authentication stays the caller's.** OkHttp hands the client's
          * `proxyAuthenticator` every 407 a call receives on a route through an HTTP proxy, a 407
@@ -343,15 +351,20 @@ public class OkHttpTransport private constructor(
         public fun builder(): Builder = Builder.create()
 
         /**
-         * Turns off OkHttp's own redirect following, connection-failure retries and origin
-         * authentication, so the SDK pipeline's Redirect, Retry and Auth slots and its secret check
-         * see every hop (TRANSPORT-1, TRANSPORT-2, TRANSPORT-35).
+         * Turns off OkHttp's own redirect following, connection-failure retries, origin
+         * authentication, and `503` + `Retry-After: 0` follow-ups so the SDK pipeline's Redirect,
+         * Retry and Auth slots and its secret check see every hop (TRANSPORT-1, TRANSPORT-2,
+         * TRANSPORT-35).
          */
         private fun OkHttpClient.Builder.disableNativeFollowUps(): OkHttpClient.Builder =
-            followRedirects(false)
-                .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
-                .authenticator(Authenticator.NONE)
+            apply {
+                followRedirects(false)
+                followSslRedirects(false)
+                retryOnConnectionFailure(false)
+                authenticator(Authenticator.NONE)
+                networkInterceptors().add(0, RetryAfterMask.maskInterceptor)
+                interceptors().add(RetryAfterMask.restoreInterceptor)
+            }
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after
@@ -377,8 +390,9 @@ public class OkHttpTransport private constructor(
     /**
      * Builder for [OkHttpTransport]. The knobs exposed here are the subset of OkHttp's own
      * configuration that the SDK pipeline understands; for anything else (custom
-     * interceptors, dispatcher tuning, TLS configuration, connection pool sizing) construct
-     * an [OkHttpClient] directly and pass it to [OkHttpTransport.create].
+     * interceptors, dispatcher tuning, TLS configuration, connection pool sizing, cookie
+     * storage, response caching) construct an [OkHttpClient] directly and pass it to
+     * [OkHttpTransport.create].
      *
      * Native redirect following, connection-failure retries, and origin authentication are always
      * disabled so the SDK pipeline owns Redirect, Retry, and Auth (TRANSPORT-1, TRANSPORT-2).
@@ -457,39 +471,20 @@ public class OkHttpTransport private constructor(
         }
 
         /**
-         * Wires the SDK's [ProxyOptions] into OkHttp's builder. Three concerns:
-         *  1. The proxy type maps onto [java.net.Proxy.Type] (HTTP / SOCKS).
-         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] that returns
-         *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
-         *  3. Credentials (when present) are wired through [Authenticator] —
+         * Wires the SDK's HTTP [ProxyOptions] into OkHttp's builder:
+         *  1. Non-proxy hosts are honoured via a [java.net.ProxySelector] that returns
+         *     `Proxy.NO_PROXY` for matching hosts and the configured HTTP proxy otherwise.
+         *  2. Credentials (when present) are wired through [Authenticator] —
          *     a `Proxy-Authorization: Basic …` is added on a proxy's 407 challenge (to the
          *     tunnel's `CONNECT`, or on a non-tunnelling proxy route), never on an origin's.
          *
-         * This transport does **not** honour [ProxyOptions.challengeHandler]: a custom proxy
-         * challenge handler (e.g. Digest) is not wired into OkHttp's `proxyAuthenticator`, which
-         * only ever emits Basic auth from [ProxyOptions.username] / [ProxyOptions.password]. A
-         * caller who configured a `challengeHandler` gets a loud WARNING here so the limitation is
-         * discoverable rather than surfacing as unexplained `407 Proxy Authentication Required`
-         * responses.
-         *
-         * Credentials are deliberately never logged; only the proxy host/port appears in
-         * the DEBUG log.
+         * For SOCKS proxies or custom non-Basic proxy authentication, pass a pre-configured
+         * `OkHttpClient` to [create]. Credentials are deliberately never logged.
          */
         private fun applyProxy(
             okBuilder: OkHttpClient.Builder,
             options: ProxyOptions,
         ) {
-            if (options.challengeHandler != null) {
-                log.atWarn()
-                    .event("proxy.auth.challenge_handler.unsupported")
-                    .log(
-                        "The OkHttp transport does not honour ProxyOptions.challengeHandler; it is " +
-                            "ignored. Proxy authentication falls back to Basic auth derived from " +
-                            "ProxyOptions.username / ProxyOptions.password. Supply those credentials, " +
-                            "or for Digest proxy auth pass a pre-configured OkHttpClient with your own " +
-                            "proxyAuthenticator to create().",
-                    )
-            }
             okBuilder.proxySelector(options.toProxySelector())
             val user = options.username
             val pass = options.password

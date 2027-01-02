@@ -11,9 +11,13 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ClaimableFutureTask
+import org.dexpace.sdk.core.client.DeadlineExceededException
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.callUserCode
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.wireFailure
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
@@ -22,11 +26,9 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.reportFatal
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.EOFException
 import java.io.IOException
@@ -67,7 +69,9 @@ import javax.net.ssl.SSLPeerUnverifiedException
  *   held across user code, network I/O, or future completion.
  */
 internal class BearerTokenCache(
+    @get:JvmSynthetic
     internal val scheme: String,
+    @get:JvmSynthetic
     internal val credential: TokenCredential,
     private val refreshAhead: Duration,
 ) {
@@ -81,6 +85,7 @@ internal class BearerTokenCache(
 
     /** Blocking authentication entry point (AUTH-37, AUTH-45). */
     @Throws(IOException::class)
+    @JvmSynthetic
     internal fun authenticateBlocking(
         request: Request,
         call: Call,
@@ -100,6 +105,7 @@ internal class BearerTokenCache(
     }
 
     /** Non-blocking authentication entry point (AUTH-37, AUTH-45). Never blocks the caller. */
+    @JvmSynthetic
     internal fun authenticateAsync(
         request: Request,
         call: Call,
@@ -174,6 +180,7 @@ internal class BearerTokenCache(
     }
 
     /** Evicts the cached token for [scopes] iff its stamped header matches [rejectedHeader]. */
+    @JvmSynthetic
     internal fun evictIfMatches(
         scopes: List<String>,
         rejectedHeader: String,
@@ -376,6 +383,7 @@ internal class BearerTokenCache(
         return BearerWaiterFuture(state)
     }
 
+    @JvmSynthetic
     internal fun acquireOrJoinFetch(
         key: TokenRequest,
         call: Call,
@@ -467,6 +475,7 @@ internal class BearerTokenCache(
         }
     }
 
+    @JvmSynthetic
     internal fun commitFetchSuccess(
         fetch: InFlightFetch,
         cachedToken: CachedToken,
@@ -487,6 +496,7 @@ internal class BearerTokenCache(
             }
         }
 
+    @JvmSynthetic
     internal fun emitCredentialRefreshed(
         fetch: InFlightFetch,
         eventCall: Call,
@@ -500,6 +510,7 @@ internal class BearerTokenCache(
         }
     }
 
+    @JvmSynthetic
     internal fun onFetchFailure(
         fetch: InFlightFetch,
         error: Throwable,
@@ -518,12 +529,13 @@ internal class BearerTokenCache(
                     true
                 }
             }
-        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+        if (won && shouldLogAheadFailure) {
             BearerCacheLogger.logProactiveRefreshFailure(scheme, error)
         }
         return won
     }
 
+    @JvmSynthetic
     internal fun onFetchSubmissionFailure(
         fetch: InFlightFetch,
         error: Throwable,
@@ -541,7 +553,7 @@ internal class BearerTokenCache(
                     true
                 }
             }
-        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+        if (won && shouldLogAheadFailure) {
             BearerCacheLogger.logProactiveRefreshFailure(scheme, error)
         }
         return won
@@ -568,6 +580,7 @@ internal class BearerTokenCache(
         }
     }
 
+    @JvmSynthetic
     internal fun forceClearOnError(fetch: InFlightFetch): Boolean =
         cacheLock.withLockYielding {
             val won = fetch.markDoneLocked()
@@ -577,6 +590,7 @@ internal class BearerTokenCache(
             won
         }
 
+    @JvmSynthetic
     internal fun clearInFlightIfSame(fetch: InFlightFetch) {
         cacheLock.withLockYielding {
             if (fetch.entry.inFlight === fetch) {
@@ -585,6 +599,7 @@ internal class BearerTokenCache(
         }
     }
 
+    @JvmSynthetic
     internal fun resolveExecutor(call: Call): Executor? = call.callExecutor ?: call.plan?.executor
 
     internal class CachedToken(
@@ -632,6 +647,8 @@ internal class BearerTokenCache(
         private var runnerThread: Thread? = null
         private var deliveredInterrupt: Boolean = false
         private var fetchSender: FetchBoundSender? = null
+
+        @get:JvmSynthetic
         internal val sharedOutcome: CompletableFuture<FetchOutcome> = CompletableFuture()
 
         override fun run() {
@@ -649,6 +666,7 @@ internal class BearerTokenCache(
             starterCall.context.restore().use { executeFetch(sender, runnerCall = null) }
         }
 
+        @JvmSynthetic
         internal fun tryClaimAndRunInline(runnerCall: Call): Boolean {
             val sender =
                 lock.withLockYielding {
@@ -664,8 +682,10 @@ internal class BearerTokenCache(
             return true
         }
 
+        @JvmSynthetic
         internal fun waiterCount(): Int = lock.withLockYielding { activeWaiters }
 
+        @JvmSynthetic
         internal fun tryAddWaiter(): Boolean =
             lock.withLockYielding {
                 if (state == STATE_CANCELLED || state == STATE_DONE) {
@@ -682,6 +702,7 @@ internal class BearerTokenCache(
          * that never answers does not keep later calls joining it. A refresh ahead of expiry that no
          * call has joined has no waiter to leave it.
          */
+        @JvmSynthetic
         internal fun removeWaiter() {
             var senderToCancel: FetchBoundSender? = null
             var shouldCompleteCancelled = false
@@ -725,11 +746,13 @@ internal class BearerTokenCache(
          * token endpoint is down. A credential that throws one instance from fetch after fetch still
          * collects them on it, which [TokenCredential] asks implementations not to do.
          */
+        @JvmSynthetic
         internal fun failureForWaiter(error: Throwable): Throwable {
             val isShared = lock.withLockYielding { totalWaiters > 1 }
             return if (isShared) rebuildFailure(error) else error
         }
 
+        @JvmSynthetic
         internal fun markDoneLocked(): Boolean =
             lock.withLockYielding {
                 if (state == STATE_CANCELLED || state == STATE_DONE) {
@@ -740,6 +763,7 @@ internal class BearerTokenCache(
                 }
             }
 
+        @JvmSynthetic
         internal fun markSubmissionFailedLocked(): Boolean =
             lock.withLockYielding {
                 if (state == STATE_NEW) {
@@ -750,6 +774,7 @@ internal class BearerTokenCache(
                 }
             }
 
+        @JvmSynthetic
         internal fun failSubmission(error: Throwable) {
             try {
                 val now = if (isProactive) readNowForProactiveRefreshPause(starterCall, error) else null
@@ -771,7 +796,7 @@ internal class BearerTokenCache(
             val credential = cache.credential
             val asyncStage =
                 try {
-                    credential.getTokenAsync(key, sender)
+                    callUserCode { credential.getTokenAsync(key, sender) }
                 } catch (vm: VirtualMachineError) {
                     releaseRunnerThread()
                     finishWithError(vm, runnerCall)
@@ -802,13 +827,14 @@ internal class BearerTokenCache(
                 asyncStage.whenComplete { token, error ->
                     try {
                         if (error != null) {
-                            finishWithError(Futures.unwrap(error), runnerCall)
+                            val unwrapped = Futures.unwrap(error)
+                            finishWithError(unwrapped.wireFailure() ?: unwrapped, runnerCall)
                         } else {
                             validateAndFinish(token, runnerCall)
                         }
                     } catch (vm: VirtualMachineError) {
                         forceFailFetch(vm, secondary = null, retryableByOtherWaiters = false)
-                        throw vm
+                        reportFatal(vm)
                     } catch (t: Throwable) {
                         forceFailFetch(t, secondary = null, retryableByOtherWaiters = false)
                     }
@@ -1032,7 +1058,7 @@ internal class BearerTokenCache(
             credential: TokenCredential,
             request: TokenRequest,
             sender: FetchBoundSender,
-        ): BearerToken? = asNullable(credential.getToken(request, sender))
+        ): BearerToken? = callUserCode { asNullable(credential.getToken(request, sender)) }
 
         private companion object {
             private const val STATE_NEW = 0
@@ -1218,10 +1244,11 @@ internal class BearerTokenCache(
                         }
                     } catch (vm: VirtualMachineError) {
                         // A failing clock, stamping, or retry submission leaves no fetch for this
-                        // waiter to follow; fail here rather than stay pending (PIPE-57). The
-                        // rethrow lands in the shared fetch's completion, which records it (#602).
+                        // waiter to follow; fail here rather than stay pending (PIPE-57).
+                        // CompletableFuture swallows any rethrow from whenComplete, so report the
+                        // fatal error to the thread's uncaught-exception handler (#602).
                         failAsync(vm)
-                        throw vm
+                        reportFatal(vm)
                     } catch (t: Throwable) {
                         failAsync(t)
                     }
@@ -1449,8 +1476,10 @@ internal class BearerTokenCache(
         private const val PROACTIVE_REFRESH_PAUSE_DIVISOR: Long = 10L
         private const val NANOS_PER_SECOND: Int = 1_000_000_000
 
+        @JvmSynthetic
         internal fun bearerHeaderValue(token: String): String = "Bearer $token"
 
+        @JvmSynthetic
         internal fun stampBearer(
             request: Request,
             headerValue: String,
@@ -1460,6 +1489,7 @@ internal class BearerTokenCache(
                 headerValue,
             ).build()
 
+        @JvmSynthetic
         internal fun wouldOverflowInstantMax(
             instant: Instant,
             duration: Duration,
@@ -1472,6 +1502,7 @@ internal class BearerTokenCache(
             }
         }
 
+        @JvmSynthetic
         internal fun saturatingPlus(
             instant: Instant,
             duration: Duration,
@@ -1486,6 +1517,7 @@ internal class BearerTokenCache(
             }
         }
 
+        @JvmSynthetic
         internal fun isCallerBoundFailure(
             error: Throwable,
             runnerCall: Call,
@@ -1503,6 +1535,7 @@ internal class BearerTokenCache(
                 else -> false
             }
 
+        @JvmSynthetic
         internal fun canAsyncWaiterRetry(call: Call): Boolean {
             if (call === Call.NONE) {
                 return true
@@ -1512,10 +1545,12 @@ internal class BearerTokenCache(
                 !call.isAttemptDeadlineExceededNow()
         }
 
+        @JvmSynthetic
         internal fun canSyncWaiterRetry(call: Call): Boolean =
             (call.isAsync || !Thread.currentThread().isInterrupted) && canAsyncWaiterRetry(call)
 
         @Throws(IOException::class)
+        @JvmSynthetic
         internal fun shouldRetrySyncWaiter(
             call: Call,
             claimedInline: Boolean,
@@ -1535,6 +1570,7 @@ internal class BearerTokenCache(
          * ran its fetch was stopped, or `null` if nothing does. [call] fails with it, as the other call's end
          * is not its own (CALL-5).
          */
+        @JvmSynthetic
         internal fun checkCallerTermination(
             call: Call,
             isBlocking: Boolean,
@@ -1594,7 +1630,15 @@ private val failureConstructors: Map<Class<out Throwable>, (String?) -> Throwabl
 private fun rebuildFailure(failure: Throwable): Throwable {
     val rebuilt =
         when (failure.javaClass) {
-            NetworkException::class.java -> return NetworkException(failure.message, failure)
+            NetworkException::class.java -> {
+                val net = failure as NetworkException
+                return NetworkException(
+                    message = net.message,
+                    cause = net,
+                    isRetryable = net.isRetryable,
+                    mayHaveReachedServer = net.mayHaveReachedServer,
+                )
+            }
             DeadlineExceededException::class.java ->
                 return DeadlineExceededException(failure.message ?: CALL_DEADLINE_EXCEEDED, failure)
             else -> failureConstructors[failure.javaClass]?.invoke(failure.message) ?: return failure

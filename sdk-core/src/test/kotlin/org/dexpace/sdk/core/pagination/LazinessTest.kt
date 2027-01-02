@@ -9,17 +9,11 @@ package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LazinessTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")
@@ -43,12 +37,8 @@ class LazinessTest {
         // No iteration started yet — no HTTP call should have happened.
         assertEquals(0, client.callCount)
 
-        // Even calling items() (without iterating) is lazy — the iterable is a thunk.
-        val iterable = paginator.items()
-        assertEquals(0, client.callCount)
-
         // Pulling the first iterator + first hasNext() triggers the first fetch only.
-        val iter = iterable.iterator()
+        val iter = paginator.iterator()
         assertEquals(0, client.callCount)
         iter.hasNext()
         assertEquals(1, client.callCount)
@@ -68,7 +58,7 @@ class LazinessTest {
         }
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
-        val iter = paginator.items().iterator()
+        val iter = paginator.iterator()
 
         // Consume page 1: 1 fetch.
         assertTrue(iter.hasNext())
@@ -105,8 +95,8 @@ class LazinessTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val first = paginator.items().toList()
-        val second = paginator.items().toList()
+        val first = paginator.toList()
+        val second = paginator.toList()
         assertEquals(first, second)
         // Two iterations × 2 fetches each = 4 total.
         assertEquals(4, client.callCount)
@@ -125,7 +115,7 @@ class LazinessTest {
         val strategy = PageNumberPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
 
-        val one = paginator.items().iterator().next()
+        val one = paginator.iterator().next()
         assertEquals("first", one)
         assertEquals(1, client.callCount)
     }

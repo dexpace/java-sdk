@@ -169,7 +169,7 @@ private open class TrackingHttpTransport(
         val existingBody = response.body
         val updatedBody =
             when (existingBody) {
-                null -> null
+                org.dexpace.sdk.core.http.response.ResponseBody.EMPTY -> existingBody
                 is CloseCountingResponseBody -> existingBody.also { trackedBodies.add(DirectTrackedBody(it)) }
                 is CloseCountingResponseBodyWrapper -> existingBody.also { trackedBodies.add(it) }
                 else -> CloseCountingResponseBodyWrapper(existingBody).also { trackedBodies.add(it) }
@@ -180,7 +180,7 @@ private open class TrackingHttpTransport(
             return response
         }
         val builder = response.newBuilder()
-        if (needsBodyReplace && updatedBody != null) {
+        if (needsBodyReplace) {
             builder.body(updatedBody)
         }
         if (echoMarker != null) {

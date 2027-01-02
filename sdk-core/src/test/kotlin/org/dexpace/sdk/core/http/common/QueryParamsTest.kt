@@ -185,10 +185,16 @@ class QueryParamsTest {
     }
 
     @Test
-    fun `parse of null or empty yields empty`() {
+    fun `parse of null, empty, or blank yields empty`() {
         assertTrue(QueryParams.parse(null).isEmpty())
         assertTrue(QueryParams.parse("").isEmpty())
+        assertTrue(QueryParams.parse(" ").isEmpty())
+        assertTrue(QueryParams.parse("  \t  ").isEmpty())
         assertTrue(QueryParams.parse("?").isEmpty())
+        assertTrue(QueryParams.parse("? ").isEmpty())
+        assertTrue(QueryParams.parse("?  \t ").isEmpty())
+        assertEquals(QueryParams.EMPTY, QueryParams.parse(" "))
+        assertEquals(QueryParams.EMPTY, QueryParams.parse("? "))
     }
 
     @Test
@@ -199,17 +205,55 @@ class QueryParamsTest {
     }
 
     @Test
-    fun `encode then parse round-trips names values and order`() {
+    fun `encode then parse round-trips names values and interleaved order`() {
         val original =
             QueryParams.builder()
                 .add("q", "hello world")
                 .add("tag", "a")
+                .add("page", "1")
                 .add("tag", "b")
                 .add("special", "100%")
                 .add("plus", "a+b")
                 .build()
         val roundTripped = QueryParams.parse(original.encode())
         assertEquals(original, roundTripped)
+        assertEquals("q=hello%20world&tag=a&page=1&tag=b&special=100%25&plus=a%2Bb", original.encode())
+    }
+
+    @Test
+    fun `interleaved repeated names preserve wire order through parse, entries, and encode`() {
+        val parsed = QueryParams.parse("a=1&b=2&a=3")
+        assertEquals("a=1&b=2&a=3", parsed.encode())
+        assertEquals(listOf("a" to "1", "b" to "2", "a" to "3"), parsed.entries().map { it.key to it.value })
+        assertEquals(listOf("1", "3"), parsed.values("a"))
+        assertEquals(listOf("a", "b"), parsed.names().toList())
+
+        val grouped = QueryParams.parse("a=1&a=3&b=2")
+        assertNotEquals(parsed, grouped)
+    }
+
+    @Test
+    fun `set replaces at first occurrence and drops later occurrences`() {
+        val replacedSingle =
+            QueryParams.parse("a=1&b=2&a=3&c=4")
+                .newBuilder()
+                .set("a", "9")
+                .build()
+        assertEquals("a=9&b=2&c=4", replacedSingle.encode())
+
+        val replacedMulti =
+            QueryParams.parse("x=0&a=1&b=2&a=3&c=4")
+                .newBuilder()
+                .set("a", listOf("p", "q"))
+                .build()
+        assertEquals("x=0&a=p&a=q&b=2&c=4", replacedMulti.encode())
+
+        val appendedAbsent =
+            QueryParams.parse("a=1&b=2")
+                .newBuilder()
+                .set("c", "3")
+                .build()
+        assertEquals("a=1&b=2&c=3", appendedAbsent.encode())
     }
 
     @Test
@@ -222,10 +266,11 @@ class QueryParamsTest {
     }
 
     @Test
-    fun `addAll merges and appends values for existing names`() {
+    fun `addAll merges and appends pairs in order`() {
         val base = QueryParams.builder().add("a", "1").add("b", "2").build()
         val extra = QueryParams.builder().add("a", "3").add("c", "4").build()
         val merged = base.newBuilder().addAll(extra).build()
+        assertEquals("a=1&b=2&a=3&c=4", merged.encode())
         assertEquals(listOf("1", "3"), merged.values("a"))
         assertEquals(listOf("2"), merged.values("b"))
         assertEquals(listOf("4"), merged.values("c"))
@@ -241,15 +286,14 @@ class QueryParamsTest {
     }
 
     @Test
-    fun `entries snapshot is a defensive copy and reflects all names`() {
+    fun `entries returns ordered name-value pairs isolated from the source list`() {
         val source = mutableListOf("1", "2")
         val params = QueryParams.builder().add("a", source).add("b", "3").build()
         val entries = params.entries()
-        assertEquals(2, entries.size)
-        // Mutating the source list afterwards must not change the exposed value list.
+        assertEquals(3, entries.size)
+        // Mutating the source list afterwards must not change the exposed pairs.
         source.add("x")
-        val aValues = entries.first { it.key == "a" }.value
-        assertEquals(listOf("1", "2"), aValues)
+        assertEquals(listOf("a" to "1", "a" to "2", "b" to "3"), entries.map { it.key to it.value })
     }
 
     @Test

@@ -15,7 +15,6 @@ import org.dexpace.sdk.core.http.response.Response
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -24,11 +23,6 @@ import kotlin.test.assertEquals
  * every page fetch (PAGE-36, TRUST-9).
  */
 class PaginatorOptionsTest {
-    @BeforeTest
-    fun setup() {
-        installIoProvider()
-    }
-
     private fun initialRequest(): Request =
         Request.builder()
             .url("https://api.example.com/items")
@@ -62,7 +56,7 @@ class PaginatorOptionsTest {
         val paginator =
             Paginator(sender, initial, PageNumberPaginationStrategy(itemsExtractor), options = opts)
 
-        assertEquals(listOf("a", "b"), paginator.items().toList())
+        assertEquals(listOf("a", "b"), paginator.toList())
         assertEquals(listOf(opts, opts), seen, "the paginator's options must reach the sender on every page")
         for (received in seen) {
             assertEquals(initial.url, received.trustAnchor, "every page must carry the seed request's trust anchor")

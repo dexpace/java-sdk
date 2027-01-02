@@ -166,7 +166,7 @@ class BuildValidationTest {
             assertFailsWith<IllegalStateException> {
                 HttpPipeline.builder(FakeHttpTransport())
                     .install(pluginRequiringRelease)
-                    .buildWithVersion("0.0.1-alpha.1", logger = null)
+                    .buildWithVersion("0.0.1-alpha.1")
             }
         assertTrue(ex.message!!.contains("acme.releaseOnly"), "Expected plugin id in error:\n${ex.message}")
         assertTrue(ex.message!!.contains("0.0.1"), "Expected required version in error:\n${ex.message}")
@@ -175,7 +175,7 @@ class BuildValidationTest {
         // Equal version succeeds
         HttpPipeline.builder(FakeHttpTransport())
             .install(pluginRequiringRelease)
-            .buildWithVersion("0.0.1", logger = null)
+            .buildWithVersion("0.0.1")
 
         // Newer patch (multi-digit) succeeds against older single-digit patch
         val pluginRequiringPatch2 =
@@ -189,7 +189,7 @@ class BuildValidationTest {
             }
         HttpPipeline.builder(FakeHttpTransport())
             .install(pluginRequiringPatch2)
-            .buildWithVersion("0.0.10", logger = null)
+            .buildWithVersion("0.0.10")
 
         // Build metadata ignored when comparing versions
         val pluginWithBuildMeta =
@@ -203,7 +203,7 @@ class BuildValidationTest {
             }
         HttpPipeline.builder(FakeHttpTransport())
             .install(pluginWithBuildMeta)
-            .buildWithVersion("1.0.0+meta.99", logger = null)
+            .buildWithVersion("1.0.0+meta.99")
     }
 
     @Test
@@ -327,7 +327,7 @@ class BuildValidationTest {
                     .install(reqCycleA)
                     .install(reqCycleB)
                     .install(missingReq)
-                    .buildWithVersion("0.0.1-alpha.1", logger = null)
+                    .buildWithVersion("0.0.1-alpha.1")
             }
 
         val lines = ex.message!!.lines()

@@ -83,8 +83,7 @@ public object JacksonObjectMappers {
                 disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
                 // Caller-owned streams must not be closed by the mapper. Both write and read paths
-                // need this — `Serializer.serialize(input, OutputStream)` and
-                // `Deserializer.deserialize(InputStream)` explicitly document caller ownership.
+                // need this — `Serde.encode` and `Serde.decode` explicitly document caller ownership.
                 factory.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
                 factory.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
             }

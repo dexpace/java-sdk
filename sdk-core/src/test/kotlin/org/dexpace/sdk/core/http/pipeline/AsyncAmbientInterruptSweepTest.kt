@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.TransportFailures
@@ -36,21 +37,20 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.deserialize
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.decode
 import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
-import org.dexpace.sdk.core.serde.Serializer
+import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -60,7 +60,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -77,11 +76,6 @@ import kotlin.test.assertTrue
  */
 class AsyncAmbientInterruptSweepTest {
     private val directExecutor = Executor { it.run() }
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun ambientInterruptExecutor(): Executor =
         Executor { task ->
@@ -110,7 +104,7 @@ class AsyncAmbientInterruptSweepTest {
         req: Request,
         status: Status,
         headers: Headers = Headers.builder().build(),
-        body: ResponseBody? = CloseCountingResponseBody.ofText("ok"),
+        body: ResponseBody = CloseCountingResponseBody.ofText("ok"),
     ): Response =
         Response.builder()
             .request(req)
@@ -295,7 +289,7 @@ class AsyncAmbientInterruptSweepTest {
             val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(40)).build()
             val future = deadlinePipeline.sendAsync(request("/intercept-deadline"), deadlineOpts, bgAmbientExec)
             try {
-                assertFailsWith<DeadlineExceededException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                     awaitResponse(future)
                 }
             } finally {
@@ -434,7 +428,9 @@ class AsyncAmbientInterruptSweepTest {
                 .executor(directExecutor)
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
-        assertFailsWith<DeadlineExceededException> { outerBlocking.send(request("/exp-sync"), opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+            outerBlocking.send(request("/exp-sync"), opts)
+        }
 
         val outerFixedAsync = ManualClock()
         val leafAsync =
@@ -459,7 +455,7 @@ class AsyncAmbientInterruptSweepTest {
                 .clock(outerFixedAsync)
                 .executor(directExecutor)
                 .build()
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             awaitResponse(outerAsync.sendAsync(request("/exp-async"), opts))
         }
     }
@@ -476,8 +472,10 @@ class AsyncAmbientInterruptSweepTest {
         val inner = HttpPipeline.builder(leaf).clock(innerFixed).executor(directExecutor).build()
         val outer = HttpPipeline.builder(inner.asTransport()).clock(Clock.SYSTEM).executor(directExecutor).build()
         val opts = RequestOptions.builder().timeout(Duration.ofMillis(5)).build()
-        assertFailsWith<DeadlineExceededException> { outer.send(request("/sys-exp-sync"), opts) }
-        assertFailsWith<DeadlineExceededException> {
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
+            outer.send(request("/sys-exp-sync"), opts)
+        }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
             awaitResponse(outer.sendAsync(request("/sys-exp-async"), opts))
         }
     }
@@ -513,7 +511,7 @@ class AsyncAmbientInterruptSweepTest {
                 throw IOException("boom")
             }
         val failPipeline = HttpPipeline.emptyBuilder(failingTransport).addEventSink(noopSink()).build()
-        assertFailsWith<IOException> { failPipeline.send(request("/fp2-fail")) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { failPipeline.send(request("/fp2-fail")) }
         val lateHookRuns = AtomicInteger(0)
         capturedCall.get()!!.onAbort { lateHookRuns.incrementAndGet() }
         assertEquals(1, lateHookRuns.get(), "sendDirectWithCall failure path must refuse late abort hooks")
@@ -543,7 +541,8 @@ class AsyncAmbientInterruptSweepTest {
                 .onResponse(Position.CALL) { _, _ -> throw primary }
                 .build()
         val thrown = assertFailsWith<Throwable> { pipeline.send(request("/hook-close")) }
-        assertCloseSuppressionOutcome(thrown, primary, closeErr, vmCloseError, "Engine.runPositionWithPostHooks")
+        val inspected = if (vmCloseError) thrown else org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(thrown)
+        assertCloseSuppressionOutcome(inspected, primary, closeErr, vmCloseError, "Engine.runPositionWithPostHooks")
     }
 
     private fun assertRedirectCloseSuppression(vmCloseError: Boolean) {
@@ -602,23 +601,29 @@ class AsyncAmbientInterruptSweepTest {
         }
     }
 
-    // ---- Response.deserialize on null body closes response ----
+    // ---- Response.decode on empty body closes response ----
 
     @Test
-    fun `Response deserialize on null body closes response and releases abortHandle`() {
-        val resp = statusResponse(request("/no-content"), Status.NO_CONTENT, body = null)
+    fun `Response decode on empty body closes response and releases abortHandle`() {
+        val resp = statusResponse(request("/no-content"), Status.NO_CONTENT, body = ResponseBody.EMPTY)
         resp.abortHandle = Runnable { }
         val serde =
             object : Serde {
-                override val serializer: Serializer
-                    get() = throw UnsupportedOperationException()
-                override val deserializer: Deserializer
-                    get() = throw UnsupportedOperationException()
+                override val mediaType: MediaType = MediaType.APPLICATION_JSON
 
-                override fun contentType(): MediaType = MediaType.APPLICATION_JSON
+                override fun <T : Any> encode(
+                    value: T,
+                    type: TypeRef<T>,
+                    output: OutputStream,
+                ): Unit = throw UnsupportedOperationException()
+
+                override fun <T : Any> decode(
+                    input: InputStream,
+                    type: TypeRef<T>,
+                ): T = throw UnsupportedOperationException()
             }
-        assertFailsWith<SerdeException> { resp.deserialize(serde, String::class.java) }
-        assertNull(resp.abortHandle, "deserialize on null body must close Response and clear abortHandle")
+        assertFailsWith<SerdeException> { resp.decode(serde, TypeRef.of(String::class.java)) }
+        assertNull(resp.abortHandle, "decode on empty body must close Response and clear abortHandle")
     }
 
     // ---- External delegating HttpTransport overriding isNonBlocking() ----
@@ -689,32 +694,34 @@ class AsyncAmbientInterruptSweepTest {
                 .attemptTimeout(Duration.ofSeconds(2))
                 .build()
         val outer = Call(Call.nextId(), opts, outerClock)
-        val inner = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
+        val innerCallOnly = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
 
         // Only call deadline active (60s)
-        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+        innerCallOnly.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertTrue(isCall, "call deadline alone must report isCallDeadline=true")
             assertEquals(Duration.ofSeconds(60).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
-        // Start shorter attempt deadline (2s < 60s): attempt deadline wins
+        // Start shorter attempt deadline (2s < 60s) before creating child: child snapshots attempt deadline
         outer.startAttemptDeadline()
-        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+        val innerWithAttempt = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
+        innerWithAttempt.withEarliestDeadline { ownerClock, deadline, isCall ->
             assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertFalse(isCall, "shorter attempt deadline must report isCallDeadline=false")
             assertEquals(Duration.ofSeconds(2).toNanos(), remainingOnClock(deadline, ownerClock.nanoTime()))
         }
 
         // Live Clock.SYSTEM inner vs ManualClock(0) outer: zero drift via withEarliestDeadline
-        val liveInner = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
         outer.stopAttemptDeadline()
-        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+        val liveInnerCallOnly = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
+        liveInnerCallOnly.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
             assertTrue(isCall, "withEarliestDeadline must classify outer ManualClock call deadline with live inner")
         }
         outer.startAttemptDeadline()
-        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+        val liveInnerWithAttempt = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
+        liveInnerWithAttempt.withEarliestDeadline { ownerClock, _, isCall ->
             assertSame(outerClock, ownerClock)
             assertFalse(isCall, "withEarliestDeadline must classify outer ManualClock attempt deadline with live inner")
         }

@@ -8,15 +8,13 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
@@ -24,7 +22,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -39,11 +36,6 @@ class QueuedDeadlineTest {
     private val scheduler = ManualScheduler(clock)
     private val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
     private val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun pipeline(
         executor: Executor,
@@ -70,7 +62,7 @@ class QueuedDeadlineTest {
         scheduler.runDue()
         assertTrue(future.isDone, "the deadline passed with the executor still busy")
         val failure = assertFailsWith<ExecutionException> { future.get() }
-        assertIs<DeadlineExceededException>(failure.cause)
+        org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(failure.cause!!)
         assertEquals(emptyList(), events.toList(), "events are raised on the call's own thread (EVT-5)")
 
         executor.runQueued()
@@ -119,10 +111,12 @@ class QueuedDeadlineTest {
                     req
                 }
             }
-        val future = CallFuture(call) { it.run() }
+        val future = CallFuture(call, Executor { it.run() })
         clock.advance(Duration.ofSeconds(1))
         future.runExpired()
-        assertIs<DeadlineExceededException>(assertFailsWith<ExecutionException> { future.get() }.cause)
+        val cause = assertFailsWith<ExecutionException> { future.get() }.cause!!
+        assertIs<org.dexpace.sdk.core.errors.CallTimeoutException>(cause)
+        assertIs<DeadlineExceededException>(cause.cause)
         assertEquals(0, handled.get())
         assertEquals(listOf("CallStarted", "CallDeadlineExceeded", "CallFinished"), events.toList())
     }
@@ -131,7 +125,7 @@ class QueuedDeadlineTest {
     fun `a call cancelled before its timer claimed it raises no event when the executor takes it`() {
         val events = CopyOnWriteArrayList<String>()
         val call = queuedCall(events) { it }
-        val future = CallFuture(call) { it.run() }
+        val future = CallFuture(call, Executor { it.run() })
         future.cancel(false)
         clock.advance(Duration.ofSeconds(1))
         future.runExpired()

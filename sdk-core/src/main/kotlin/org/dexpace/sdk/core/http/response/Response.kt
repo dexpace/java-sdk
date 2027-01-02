@@ -9,59 +9,59 @@ package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.checkRequired
 import java.io.Closeable
 import java.io.IOException
+import java.util.Locale
 
 /**
  * Immutable HTTP response produced by a transport.
  *
- * Constructed exclusively through [Builder]; the private constructor combined with
- * `@ConsistentCopyVisibility` gates the data-class `copy` too. Use [newBuilder] for
- * non-destructive mutation.
+ * Constructed exclusively through [Builder]. Use [newBuilder] for non-destructive mutation.
+ * Responses compare by reference identity (`equals`/`hashCode` are inherited from [Any]) because
+ * a response owns a live stream/connection handle.
+ *
+ * [toString] redacts the request URL via [UrlRedactor.redact] and renders [headers] through its
+ * redacted form so credentials never appear in diagnostic output.
  *
  * Implements [Closeable] so callers can release the response body in a `use {}` /
  * try-with-resources block. [close] is idempotent and forwards to the body.
  *
  * ## Thread-safety
  *
- * The header/metadata surface is immutable and safe to share. The [body], when present,
- * carries single-use stream state — see [ResponseBody] for that contract.
+ * The header/metadata surface is immutable and safe to share. The [body] may carry single-use
+ * stream state — see [ResponseBody] for that contract.
  *
  * @property request Request that produced this response.
  * @property protocol Wire protocol negotiated for the exchange.
  * @property status Parsed HTTP status.
  * @property reasonPhrase Reason phrase from the status line, or `null` if absent.
  * @property headers Response headers; may be empty but never `null`.
- * @property body Response body, or `null` for status codes without a payload (e.g. 204).
+ * @property body Response body; never `null` ([ResponseBody.EMPTY] for responses without a payload).
  */
-@ConsistentCopyVisibility
-public data class Response private constructor(
-    val request: Request,
-    val protocol: Protocol,
-    val status: Status,
-    val reasonPhrase: String?,
-    val headers: Headers,
-    val body: ResponseBody?,
+public class Response private constructor(
+    public val request: Request,
+    public val protocol: Protocol,
+    public val status: Status,
+    public val reasonPhrase: String?,
+    public val headers: Headers,
+    public val body: ResponseBody,
 ) : Closeable {
     /**
      * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
      * [CompositeAbortHandle] when that call got the response elsewhere, or a transport's [Runnable] on
-     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Declared in the class
-     * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
+     * `Call.NONE`. Stays outside [toString] (SD-27).
      */
     @Volatile
     @get:JvmSynthetic
     @set:JvmSynthetic
     internal var abortHandle: Any? = null
-        set(value) {
-            field = value
-            body?.abortHandle = value
-        }
 
     /** True when [status] is in the 1xx informational range. */
     public val isInformational: Boolean get() = status.isInformational
@@ -85,16 +85,46 @@ public data class Response private constructor(
     public fun newBuilder(): Builder = Builder(this)
 
     /**
+     * Renders a diagnostic summary with redacted URL and headers (e.g.
+     * `Response(HTTP/1.1 200 OK, GET https://h/x, headers={…})`).
+     */
+    override fun toString(): String =
+        buildString {
+            append("Response(")
+            append(protocol.toString().uppercase(Locale.US)).append(' ').append(status.code)
+            val reason = reasonPhrase?.takeIf { it.isNotEmpty() } ?: status.name
+            if (reason != null) {
+                append(' ').append(reason)
+            }
+            append(", ").append(request.method.name).append(' ').append(UrlRedactor.redact(request.url))
+            append(", headers=").append(headers)
+            append(')')
+        }
+
+    /**
      * Closes the response body and releases any transport resources. Idempotent — the
      * underlying body is expected to no-op on a second close. After this call the body
      * cannot be read.
      *
-     * @throws IOException If the body's close fails.
+     * @throws org.dexpace.sdk.core.errors.SdkException If the body's close fails with an I/O error.
      */
-    @Throws(IOException::class)
     override fun close() {
         try {
-            body?.close()
+            closeBody()
+        } catch (io: IOException) {
+            throw io.toSdkException()
+        }
+    }
+
+    /**
+     * Internal close retaining [IOException] for the engine, error-response capture, and
+     * suppression helpers that convert only at the caller boundary.
+     */
+    @JvmSynthetic
+    @Throws(IOException::class)
+    internal fun closeBody() {
+        try {
+            body.close()
         } finally {
             val handle = abortHandle
             if (handle != null) {
@@ -102,6 +132,23 @@ public data class Response private constructor(
                 releaseAbortHandle(handle)
             }
         }
+    }
+
+    /**
+     * Returns a copy of this response carrying [body] and transfers any active [abortHandle] onto
+     * the returned response (clearing it on this instance). Used by wrappers that keep reading the
+     * underlying exchange (such as [peek] and logging observers); callers that materialize and
+     * detach from the live exchange (such as [buffer]) call [closeBody] first so no handle moves.
+     */
+    @JvmSynthetic
+    internal fun withBody(body: ResponseBody): Response {
+        val copy = Response(request, protocol, status, reasonPhrase, headers, body)
+        val handle = abortHandle
+        if (handle != null) {
+            copy.abortHandle = handle
+            abortHandle = null
+        }
+        return copy
     }
 
     /**
@@ -121,7 +168,7 @@ public data class Response private constructor(
         private var status: Status? = null
         private var reasonPhrase: String? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
-        private var body: ResponseBody? = null
+        private var body: ResponseBody = ResponseBody.EMPTY
         private var source: Response? = null
 
         /**
@@ -222,8 +269,8 @@ public data class Response private constructor(
                 headersBuilder = headers.newBuilder()
             }
 
-        /** Sets the response body, or null if none. */
-        public fun body(body: ResponseBody?): Builder =
+        /** Sets the response body. Omit (or pass [ResponseBody.EMPTY]) for a response with no payload. */
+        public fun body(body: ResponseBody): Builder =
             apply {
                 this.body = body
             }

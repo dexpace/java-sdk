@@ -11,14 +11,12 @@ import org.dexpace.sdk.core.auth.Authenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -26,10 +24,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.function.BiConsumer
 import kotlin.concurrent.thread
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /**
  * A transport or authenticator may return any [CompletionStage], such as JDK 9's
@@ -81,11 +77,6 @@ class MinimalStageTest {
         override fun join(): T = throw UnsupportedOperationException()
     }
 
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `a transport's minimal stage is awaited, done or still pending`() {
         for (delivery in Delivery.values()) {
@@ -116,7 +107,9 @@ class MinimalStageTest {
                     },
                 ).remove("dexpace.retry").build()
             val failure =
-                assertFailsWith<NetworkException>("$delivery") { TestExecutors.sendAsync(pipeline, sampleReq) }
+                org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException>("$delivery") {
+                    TestExecutors.sendAsync(pipeline, sampleReq)
+                }
             assertEquals<Throwable?>(refused, failure.cause, "$delivery")
         }
     }

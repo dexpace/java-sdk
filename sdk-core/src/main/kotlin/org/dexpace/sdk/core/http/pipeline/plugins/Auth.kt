@@ -8,18 +8,21 @@
 package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.SdkBuilder
-import org.dexpace.sdk.core.auth.AuthChallengeParser
 import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.HttpDigestAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.challenges
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.callUserCode
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Origin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.Suspensions
 import org.dexpace.sdk.core.http.pipeline.asNullable
@@ -94,7 +97,8 @@ public class Auth private constructor(
                 builder.addSecretQueryParameter(param)
             }
         }
-        builder.configureAuthSlot(
+        builder.configureSlot(
+            SlotKind.AUTH,
             AuthStage(
                 orderedAuthenticators = orderedAuthenticators,
                 authenticatorsByScheme = authenticatorsByScheme,
@@ -231,6 +235,7 @@ internal class AuthStage(
         checkHttps(request.url, selected)
         val authorized = applyAuthenticators(call, request, selected)
         val response = call.descend(nextStage, authorized, chainAttributes)
+        notifyOutcomes(selected, response, isReplay = false)
 
         if (response.status.code != Status.UNAUTHORIZED.code ||
             response.headers.get(HttpHeaderName.WWW_AUTHENTICATE) == null ||
@@ -290,7 +295,7 @@ internal class AuthStage(
     ): Request {
         var current = initial
         for (item in selected) {
-            val stage = item.authenticator.authenticateAsync(current, call, item.scopes)
+            val stage = callUserCode { item.authenticator.authenticateAsync(current, call, item.scopes) }
             // Bound to a local, not assigned to `current` directly: across the suspension in
             // `awaitStage` that form costs this function's continuation one more field per call.
             val next =
@@ -324,7 +329,7 @@ internal class AuthStage(
         request: Request,
         call: Call,
         scopes: List<String>,
-    ): Request? = asNullable(authenticator.authenticate(request, call, scopes))
+    ): Request? = callUserCode { asNullable(authenticator.authenticate(request, call, scopes)) }
 
     @Throws(IOException::class)
     private suspend fun handleChallenge(
@@ -339,13 +344,14 @@ internal class AuthStage(
         try {
             for (index in selected.indices) {
                 val item = selected[index]
-                val stage = item.authenticator.onChallengeAsync(item.written, response, call, item.scopes)
+                val stage =
+                    callUserCode { item.authenticator.onChallengeAsync(item.written, response, call, item.scopes) }
                 val candidate =
                     if (stage != null) {
                         Suspensions.awaitStage(call, stage, isTransportStage = false)
                     } else {
                         BlockingRegions.run(call) {
-                            item.authenticator.onChallenge(item.written, response, call, item.scopes)
+                            callUserCode { item.authenticator.onChallenge(item.written, response, call, item.scopes) }
                         }
                     }
                 if (call.isSelfOrAncestorAborted()) {
@@ -428,10 +434,26 @@ internal class AuthStage(
         emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         val prevReplay = call.isReplay
         call.isReplay = true
-        return try {
-            call.descend(nextStage, replay, chainAttributes)
-        } finally {
-            call.isReplay = prevReplay
+        val replayResponse =
+            try {
+                call.descend(nextStage, replay, chainAttributes)
+            } finally {
+                call.isReplay = prevReplay
+            }
+        selected[handling].written = replacement
+        notifyOutcomes(selected, replayResponse, isReplay = true)
+        return replayResponse
+    }
+
+    private fun notifyOutcomes(
+        selected: List<SelectedAuthenticator>,
+        response: Response,
+        isReplay: Boolean,
+    ) {
+        for (i in selected.indices) {
+            val item = selected[i]
+            val digest = item.authenticator as? HttpDigestAuthenticator ?: continue
+            digest.onOutcome(item.written, response, isReplay)
         }
     }
 
@@ -451,9 +473,7 @@ internal class AuthStage(
         }
     }
 
-    private fun firstChallengeScheme(response: Response): String? =
-        response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
-            .firstNotNullOfOrNull { AuthChallengeParser.parse(it).firstOrNull()?.scheme }
+    private fun firstChallengeScheme(response: Response): String? = response.challenges().firstOrNull()?.scheme
 
     private companion object {
         private const val HTTPS_SCHEME: String = "https"

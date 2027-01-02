@@ -15,7 +15,7 @@ transports and the async adapters, and the order of steps, callbacks, events and
    `git diff "$b"...HEAD -- '*.kt' '*.kts' | grep -nE '^\+.*([^[:alnum:]_]lazy([^[:alnum:]_]|$)|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\(|\.(read|write) *\{)' | grep -vE 'LazyThreadSafetyMode\.(PUBLICATION|NONE)|^[0-9]+:\+[[:space:]]*(//|/?\*)'`.
    A `synchronized` block, `@Synchronized` and a `lazy` in its default or `SYNCHRONIZED` mode or on
    a lock object each take a monitor, which pins a virtual thread's carrier where `CLAUDE.md` asks
-   for a `ReentrantLock` (#478 lists the default-mode ones at `941cb74`). For each, read the code it
+   for a `ReentrantLock` (#478 cleared the default-mode ones found at `941cb74`). For each, read the code it
    holds the lock across: a blocking call, a callback or a second lock inside it is a deadlock or a
    pinned carrier to probe.
 3. Interrupt each blocking call the change adds or alters while it waits, and read that the flag is

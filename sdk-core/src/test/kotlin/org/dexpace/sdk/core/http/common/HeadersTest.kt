@@ -335,6 +335,19 @@ class HeadersTest {
     }
 
     @Test
+    fun `addInbound rejects names with surrounding whitespace while add keeps trimming`() {
+        val nbsp = '\u00A0'
+        for (badName in listOf("", " ", " X-Foo", "X-Foo ", "\tX-Foo", "X-Foo\t", "X-Foo\n", "${nbsp}X-Foo")) {
+            assertFailsWith<IllegalArgumentException>("addInbound must reject [$badName]") {
+                Headers.builder().addInbound(badName, "v")
+            }
+        }
+        // Outbound add keeps trimming surrounding whitespace.
+        val trimmed = Headers.builder().add(" X-Foo ", "v").build()
+        assertEquals("v", trimmed.get("X-Foo"))
+    }
+
+    @Test
     fun `set with null still removes even though value validation is in place`() {
         // Removal must not run value validation — null is the documented removal signal.
         val headers =
@@ -586,7 +599,7 @@ class HeadersTest {
     }
 
     @Test
-    fun `data class equality compares case-insensitively-normalised maps`() {
+    fun `value equality compares case-insensitively-normalised maps`() {
         val a = Headers.builder().set("Authorization", "Bearer abc").build()
         val b = Headers.builder().set("authorization", "Bearer abc").build()
         assertEquals(a, b)
@@ -601,14 +614,17 @@ class HeadersTest {
     }
 
     @Test
-    fun `toString delegates to the underlying map`() {
-        val headers = Headers.builder().set("X-Foo", "bar").build()
-        // Just verify the toString contains the header's representation; we don't
-        // pin the exact format so a downstream change to LinkedHashMap.toString is
-        // not a behavioural regression.
+    fun `toString redacts unlisted headers and shows allow-listed values`() {
+        val headers =
+            Headers.builder()
+                .set("Accept", "*/*")
+                .set("X-Foo", "bar")
+                .set("Authorization", "Bearer secret-token")
+                .build()
         val s = headers.toString()
-        assertTrue(s.contains("x-foo"))
-        assertTrue(s.contains("bar"))
+        assertEquals("{accept=[*/*], x-foo=***, authorization=***}", s)
+        assertFalse(s.contains("bar"))
+        assertFalse(s.contains("secret-token"))
     }
 
     @Test

@@ -1,0 +1,685 @@
+public final class org/dexpace/sdk/core/testing/AwaitConditionKt {
+	public static final fun awaitCondition (Ljava/lang/String;JJLkotlin/jvm/functions/Function0;)V
+	public static synthetic fun awaitCondition$default (Ljava/lang/String;JJLkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+}
+
+public final class org/dexpace/sdk/core/testing/CloseCountingResponseBody : org/dexpace/sdk/core/http/response/ResponseBody {
+	public static final field Companion Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody$Companion;
+	public fun <init> ()V
+	public fun <init> ([B)V
+	public fun <init> ([BLorg/dexpace/sdk/core/http/common/MediaType;)V
+	public fun <init> ([BLorg/dexpace/sdk/core/http/common/MediaType;J)V
+	public fun <init> ([BLorg/dexpace/sdk/core/http/common/MediaType;JLkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> ([BLorg/dexpace/sdk/core/http/common/MediaType;JLkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public fun contentLength ()J
+	public final fun getCloseCount ()I
+	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
+	public static final fun ofText (Ljava/lang/String;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public static final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public static final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/lang/Long;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public static final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/lang/Long;Lkotlin/jvm/functions/Function0;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public fun source ()Lorg/dexpace/sdk/core/io/BufferedSource;
+}
+
+public final class org/dexpace/sdk/core/testing/CloseCountingResponseBody$Companion {
+	public final fun ofText (Ljava/lang/String;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/lang/Long;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public final fun ofText (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/lang/Long;Lkotlin/jvm/functions/Function0;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+	public static synthetic fun ofText$default (Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody$Companion;Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;Ljava/lang/Long;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lorg/dexpace/sdk/core/testing/CloseCountingResponseBody;
+}
+
+public final class org/dexpace/sdk/core/testing/FakeHttpTransport : org/dexpace/sdk/core/client/HttpTransport {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public fun <init> (ZLkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ZLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun canSend (Ljava/net/URL;)Z
+	public fun close ()V
+	public final fun enqueue (Lkotlin/jvm/functions/Function1;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public final fun enqueue (Lorg/dexpace/sdk/core/testing/StubResponse;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public final fun enqueueFailure (Ljava/lang/Throwable;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public final fun enqueueHandler (Lkotlin/jvm/functions/Function2;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public final fun enqueueSync (Lkotlin/jvm/functions/Function2;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
+	public fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Ljava/util/concurrent/CompletionStage;
+	public final fun getCalls ()Ljava/util/List;
+	public final fun getCloseCount ()I
+	public final fun getRequestCount ()I
+	public final fun getRequests ()Ljava/util/List;
+	public fun isNonBlocking ()Z
+	public final fun respond (Lkotlin/jvm/functions/Function2;)Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+}
+
+public final class org/dexpace/sdk/core/testing/IoTestFixturesKt {
+	public static final fun withIoProvider (Lorg/dexpace/sdk/core/io/IoProvider;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class org/dexpace/sdk/core/testing/ManualClock : org/dexpace/sdk/core/config/Clock {
+	public fun <init> ()V
+	public fun <init> (Ljava/time/Instant;)V
+	public synthetic fun <init> (Ljava/time/Instant;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advance (Ljava/time/Duration;)V
+	public final fun getCurrent ()Ljava/time/Instant;
+	public final fun getReadCount ()J
+	public fun nanoTime ()J
+	public fun now ()Ljava/time/Instant;
+	public final fun setCurrent (Ljava/time/Instant;)V
+	public fun sleep (Ljava/time/Duration;)V
+}
+
+public final class org/dexpace/sdk/core/testing/ManualScheduler : java/util/concurrent/ScheduledExecutorService {
+	public fun <init> ()V
+	public fun <init> (Lorg/dexpace/sdk/core/testing/ManualClock;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/testing/ManualClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun awaitTermination (JLjava/util/concurrent/TimeUnit;)Z
+	public final fun close ()V
+	public fun execute (Ljava/lang/Runnable;)V
+	public final fun getPendingCount ()I
+	public final fun getRecordedDelays ()Ljava/util/List;
+	public fun invokeAll (Ljava/util/Collection;)Ljava/util/List;
+	public fun invokeAll (Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;)Ljava/util/List;
+	public fun invokeAny (Ljava/util/Collection;)Ljava/lang/Object;
+	public fun invokeAny (Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;
+	public fun isShutdown ()Z
+	public fun isTerminated ()Z
+	public final fun runAll ()V
+	public final fun runDue ()I
+	public final fun runNext ()Z
+	public fun schedule (Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;
+	public fun schedule (Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;
+	public fun scheduleAtFixedRate (Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;
+	public fun scheduleWithFixedDelay (Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;
+	public fun shutdown ()V
+	public fun shutdownNow ()Ljava/util/List;
+	public fun submit (Ljava/lang/Runnable;)Ljava/util/concurrent/Future;
+	public fun submit (Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;
+	public fun submit (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;
+}
+
+public final class org/dexpace/sdk/core/testing/MdcTestFixturesKt {
+	public static final fun withMdcAdapter (Lorg/slf4j/spi/MDCAdapter;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingEventSinkKt {
+	public static final fun recordingEventSink (Ljava/util/List;)Lorg/dexpace/sdk/core/http/pipeline/events/EventSink;
+	public static final fun recordingEventSink (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;Ljava/util/List;)Lorg/dexpace/sdk/core/http/pipeline/events/EventSink;
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingSlf4jLogger : org/slf4j/Logger {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Lorg/slf4j/event/Level;)V
+	public synthetic fun <init> (Ljava/lang/String;Lorg/slf4j/event/Level;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun atLevel (Lorg/slf4j/event/Level;)Lorg/slf4j/spi/LoggingEventBuilder;
+	public fun debug (Ljava/lang/String;)V
+	public fun debug (Ljava/lang/String;Ljava/lang/Object;)V
+	public fun debug (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun debug (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun debug (Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun debug (Lorg/slf4j/Marker;Ljava/lang/String;)V
+	public fun debug (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;)V
+	public fun debug (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun debug (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun debug (Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V
+	public final fun disableAll ()V
+	public fun error (Ljava/lang/String;)V
+	public fun error (Ljava/lang/String;Ljava/lang/Object;)V
+	public fun error (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun error (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun error (Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun error (Lorg/slf4j/Marker;Ljava/lang/String;)V
+	public fun error (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;)V
+	public fun error (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun error (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun error (Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V
+	public final fun eventLevels (Ljava/lang/String;)Ljava/util/List;
+	public fun getName ()Ljava/lang/String;
+	public final fun getPlainMessages ()Ljava/util/List;
+	public final fun getRecords ()Ljava/util/List;
+	public fun info (Ljava/lang/String;)V
+	public fun info (Ljava/lang/String;Ljava/lang/Object;)V
+	public fun info (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun info (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun info (Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun info (Lorg/slf4j/Marker;Ljava/lang/String;)V
+	public fun info (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;)V
+	public fun info (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun info (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun info (Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun isDebugEnabled ()Z
+	public fun isDebugEnabled (Lorg/slf4j/Marker;)Z
+	public fun isEnabledForLevel (Lorg/slf4j/event/Level;)Z
+	public fun isErrorEnabled ()Z
+	public fun isErrorEnabled (Lorg/slf4j/Marker;)Z
+	public fun isInfoEnabled ()Z
+	public fun isInfoEnabled (Lorg/slf4j/Marker;)Z
+	public fun isTraceEnabled ()Z
+	public fun isTraceEnabled (Lorg/slf4j/Marker;)Z
+	public fun isWarnEnabled ()Z
+	public fun isWarnEnabled (Lorg/slf4j/Marker;)Z
+	public final fun setThreshold (Lorg/slf4j/event/Level;)V
+	public fun trace (Ljava/lang/String;)V
+	public fun trace (Ljava/lang/String;Ljava/lang/Object;)V
+	public fun trace (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun trace (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun trace (Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun trace (Lorg/slf4j/Marker;Ljava/lang/String;)V
+	public fun trace (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;)V
+	public fun trace (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun trace (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun trace (Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun warn (Ljava/lang/String;)V
+	public fun warn (Ljava/lang/String;Ljava/lang/Object;)V
+	public fun warn (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun warn (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun warn (Ljava/lang/String;[Ljava/lang/Object;)V
+	public fun warn (Lorg/slf4j/Marker;Ljava/lang/String;)V
+	public fun warn (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;)V
+	public fun warn (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+	public fun warn (Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun warn (Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingSlf4jLogger$LogRecord {
+	public fun <init> (Lorg/slf4j/event/Level;Ljava/lang/String;Ljava/util/List;Ljava/lang/Throwable;Ljava/lang/Thread;)V
+	public final fun component1 ()Lorg/slf4j/event/Level;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/Throwable;
+	public final fun component5 ()Ljava/lang/Thread;
+	public final fun copy (Lorg/slf4j/event/Level;Ljava/lang/String;Ljava/util/List;Ljava/lang/Throwable;Ljava/lang/Thread;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$LogRecord;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$LogRecord;Lorg/slf4j/event/Level;Ljava/lang/String;Ljava/util/List;Ljava/lang/Throwable;Ljava/lang/Thread;ILjava/lang/Object;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$LogRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getKeyValues ()Ljava/util/List;
+	public final fun getLevel ()Lorg/slf4j/event/Level;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getThread ()Ljava/lang/Thread;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingSlf4jLogger$PlainMessage {
+	public fun <init> (Lorg/slf4j/event/Level;Ljava/lang/String;)V
+	public final fun component1 ()Lorg/slf4j/event/Level;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lorg/slf4j/event/Level;Ljava/lang/String;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$PlainMessage;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$PlainMessage;Lorg/slf4j/event/Level;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/testing/RecordingSlf4jLogger$PlainMessage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()Lorg/slf4j/event/Level;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingSpan : org/dexpace/sdk/core/instrumentation/Span {
+	public fun end ()V
+	public fun end (Ljava/lang/Throwable;)V
+	public final fun getAttributes ()Ljava/util/Map;
+	public final fun getEndCount ()I
+	public final fun getEndError ()Ljava/lang/Throwable;
+	public final fun getEndLatch ()Ljava/util/concurrent/CountDownLatch;
+	public final fun getErrorType ()Ljava/lang/String;
+	public final fun getInitialAttributes ()Ljava/util/Map;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getParentAtStart ()Lorg/dexpace/sdk/core/testing/RecordingSpan;
+	public fun getSpanId ()Ljava/lang/String;
+	public fun getTraceId ()Ljava/lang/String;
+	public final fun isEnded ()Z
+	public fun isRecording ()Z
+	public fun makeCurrent ()Lorg/dexpace/sdk/core/instrumentation/TracingScope;
+	public fun setAttribute (Ljava/lang/String;Ljava/lang/Object;)Lorg/dexpace/sdk/core/instrumentation/Span;
+	public fun setError (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/Span;
+}
+
+public final class org/dexpace/sdk/core/testing/RecordingTracer : org/dexpace/sdk/core/instrumentation/Tracer {
+	public fun <init> ()V
+	public final fun getSpans ()Ljava/util/List;
+	public fun startSpan (Ljava/lang/String;Ljava/util/Map;)Lorg/dexpace/sdk/core/instrumentation/Span;
+}
+
+public final class org/dexpace/sdk/core/testing/RequestRecorder {
+	public fun <init> ()V
+	public final fun getRequestCount ()I
+	public final fun record (Lorg/dexpace/sdk/core/http/request/Request;)V
+	public final fun snapshot ()Ljava/util/List;
+}
+
+public final class org/dexpace/sdk/core/testing/SseTestBodies {
+	public static final field INSTANCE Lorg/dexpace/sdk/core/testing/SseTestBodies;
+	public static final fun countingChunkSource (Ljava/util/List;Ljava/util/concurrent/atomic/AtomicInteger;Ljava/util/concurrent/atomic/AtomicInteger;)Lorg/dexpace/sdk/core/io/BufferedSource;
+	public static synthetic fun countingChunkSource$default (Ljava/util/List;Ljava/util/concurrent/atomic/AtomicInteger;Ljava/util/concurrent/atomic/AtomicInteger;ILjava/lang/Object;)Lorg/dexpace/sdk/core/io/BufferedSource;
+	public static final fun countingChunks (Ljava/util/List;Ljava/util/concurrent/atomic/AtomicInteger;Ljava/util/concurrent/atomic/AtomicInteger;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public static final fun failingAfterFirstEvent (Ljava/lang/String;Ljava/util/concurrent/atomic/AtomicInteger;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public static final fun failingOnOpen (Ljava/lang/Throwable;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public static final fun failingOnOpen (Ljava/lang/Throwable;Ljava/lang/Throwable;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public static synthetic fun failingOnOpen$default (Ljava/lang/Throwable;Ljava/lang/Throwable;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public static final fun threadRecording (Ljava/lang/String;Ljava/util/concurrent/atomic/AtomicReference;)Lorg/dexpace/sdk/core/http/response/ResponseBody;
+}
+
+public final class org/dexpace/sdk/core/testing/StalledResponseBody : org/dexpace/sdk/core/http/response/ResponseBody {
+	public static final field FAILSAFE_SECONDS J
+	public fun <init> ()V
+	public final fun awaitRead ()Z
+	public fun close ()V
+	public fun contentLength ()J
+	public final fun getCloseCount ()I
+	public final fun getReaderThread ()Ljava/lang/String;
+	public final fun isAborted ()Z
+	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
+	public fun source ()Lorg/dexpace/sdk/core/io/BufferedSource;
+	public final fun toNotFoundResponse (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
+}
+
+public final class org/dexpace/sdk/core/testing/StubAsyncSender : org/dexpace/sdk/core/client/Sender {
+	public fun <init> (Lkotlin/jvm/functions/Function0;)V
+	public fun send (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
+	public fun sendAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;
+}
+
+public final class org/dexpace/sdk/core/testing/StubResponse {
+	public final fun getBody ()Lorg/dexpace/sdk/core/http/response/ResponseBody;
+	public final fun getDelay ()Ljava/time/Duration;
+	public final fun getHeaders ()Lorg/dexpace/sdk/core/http/common/Headers;
+	public final fun getStatusCode ()I
+	public final fun toResponse (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/response/Response;
+}
+
+public final class org/dexpace/sdk/core/testing/StubResponse$Builder {
+	public fun <init> ()V
+	public final fun body (Ljava/lang/String;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public final fun body (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public final fun body (Lorg/dexpace/sdk/core/http/response/ResponseBody;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public static synthetic fun body$default (Lorg/dexpace/sdk/core/testing/StubResponse$Builder;Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/MediaType;ILjava/lang/Object;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public final fun build ()Lorg/dexpace/sdk/core/testing/StubResponse;
+	public final fun delay (Ljava/time/Duration;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public final fun header (Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+	public final fun status (I)Lorg/dexpace/sdk/core/testing/StubResponse$Builder;
+}
+
+public final class org/dexpace/sdk/core/testing/StubZeroReadBufferedSource : org/dexpace/sdk/core/io/BufferedSource {
+	public fun <init> ()V
+	public fun close ()V
+	public fun inputStream ()Ljava/io/InputStream;
+	public fun isExhausted ()Z
+	public fun peek ()Lorg/dexpace/sdk/core/io/BufferedSource;
+	public fun read (Lorg/dexpace/sdk/core/io/Buffer;J)J
+	public fun readByte ()B
+	public fun readByteArray ()[B
+	public fun readByteArray (J)[B
+	public fun readString (Ljava/nio/charset/Charset;)Ljava/lang/String;
+	public fun readUtf8 ()Ljava/lang/String;
+	public fun readUtf8 (J)Ljava/lang/String;
+	public fun skip (J)V
+}
+
+public final class org/dexpace/sdk/core/testing/ThreadLocalPropagatorKt {
+	public static final fun threadLocalPropagator (Ljava/lang/ThreadLocal;)Lorg/dexpace/sdk/core/instrumentation/ContextPropagator;
+}
+
+public abstract interface class org/dexpace/sdk/plugin/testing/CallDriver {
+	public abstract fun start (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Ljava/util/concurrent/CompletableFuture;
+}
+
+public final class org/dexpace/sdk/plugin/testing/DelayedHeadersTestServer : java/lang/AutoCloseable {
+	public fun <init> (JZ)V
+	public synthetic fun <init> (JZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun awaitRequestArrived (J)Z
+	public final fun awaitServerDone (J)Z
+	public fun close ()V
+	public final fun getAbortedBeforeHeaders ()Ljava/util/concurrent/atomic/AtomicBoolean;
+	public final fun getBodyWriteFailed ()Ljava/util/concurrent/atomic/AtomicBoolean;
+	public final fun url (Ljava/lang/String;)Ljava/net/URL;
+}
+
+public abstract class org/dexpace/sdk/plugin/testing/HttpPluginContract {
+	public fun <init> ()V
+	protected fun callDrivers ()Ljava/util/Map;
+	public final fun cancellationMidHookMidInterceptorMidWait ()Ljava/util/List;
+	public final fun concurrentCallsLeaveNoCrossCallState ()Ljava/util/List;
+	protected fun configureHarness (Lorg/dexpace/sdk/plugin/testing/PluginHarness;)V
+	public final fun contextVisibleInEveryHandlerOnAnExecutorThread ()Ljava/util/List;
+	public final fun derivedPipelineSharesStateAndReRunsInstall ()V
+	public final fun everyResponseClosed ()Ljava/util/List;
+	public final fun installsAndBuildsAloneAndWithEveryBuiltIn ()V
+	public final fun noMonitorHeldAcrossAParkOnAVirtualThread ()V
+	public final fun noSecretReachesAnUntrustedOrigin ()Ljava/util/List;
+	public final fun noThreadLeftRunningByPlugin ()V
+	protected fun options ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
+	protected abstract fun plugin ()Lorg/dexpace/sdk/core/http/pipeline/HttpPlugin;
+	public final fun reSendThroughProceedTwice ()Ljava/util/List;
+	public final fun replacingByIdKeepsPosition ()V
+	protected fun request ()Lorg/dexpace/sdk/core/http/request/Request;
+	protected fun secretHeaders ()Ljava/util/Set;
+	protected fun secretQueryParameters ()Ljava/util/Set;
+	protected fun secretValues ()Ljava/util/Set;
+}
+
+public abstract class org/dexpace/sdk/plugin/testing/HttpTransportContract {
+	public fun <init> ()V
+	protected final fun asyncOnlyView (Lorg/dexpace/sdk/core/client/HttpTransport;)Lorg/dexpace/sdk/core/client/HttpTransport;
+	public final fun attemptTimeoutWithCallTimeLeftSurfacesAsRetryableNetworkException ()V
+	public final fun bodyReadOnInterruptedThreadSurfacesAsInterruptedIOException ()V
+	public final fun bodyReadStalledPastReadTimeoutFailsPromptly ()V
+	public final fun bodyWriteIoExceptionIsRetriedAtSmallAndLargeSizes ()V
+	public final fun bodyWriteRuntimeExceptionPropagatesUnchangedAndIsNotRetried ()V
+	public final fun bodylessPostPutPatchSendEmptyBodyWithZeroContentLength ()V
+	public final fun callTimeoutEndsAtHeadersAndDoesNotCutBodyRead ()V
+	public final fun canSendMatchesWhatExecuteRefuses ()V
+	public final fun cancelWhileAwaitingHeadersAbortsAndReleasesWire ()V
+	public final fun classificationTableHonoursFlagsBeforeExceptionTypes ()V
+	public final fun closeIsIdempotentAndPreservesInterruptFlag ()V
+	public final fun closeLeavesUnmanagedClientUsable ()V
+	public final fun connectionRefusedSurfacesAsRetryableNotReachedNetworkException ()V
+	public final fun defaultPipelineResolvesRelativeRedirectLocationsPerRfc3986 ()V
+	public final fun executeAsyncContractMatchesTransportCapability ()V
+	public final fun executeAsyncOnInterruptedThreadSendsBodiesWholeAndKeepsInterruptFlag ()V
+	protected final fun expectFailure (Lkotlin/jvm/functions/Function0;)Ljava/lang/Throwable;
+	protected abstract fun expectedRejectedProbeUrls (I)Ljava/util/Set;
+	protected abstract fun expectedRequestsOnDroppedConnection (Lorg/dexpace/sdk/core/http/request/Method;)I
+	public final fun expiredDeadlineBeforeSendFailsWithoutHittingServer ()V
+	public final fun explicitContentTypeWinsOverBodyMediaType ()V
+	protected fun getRejectsNonUriUrls ()Z
+	protected final fun getRequest (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
+	protected final fun getServer ()Lmockwebserver3/MockWebServer;
+	protected fun getSupportsNativeAbortBeforeHeaders ()Z
+	public final fun gzipResponsesStayRawWithoutDecompressionAndInflateWithPlugin ()V
+	public final fun headersHeldPastTheCallTimeoutEndInDeadlineExceeded ()V
+	public final fun hostHeaderIsDroppedInFavourOfUrlAuthority ()V
+	public final fun interruptDuringFileRequestBodyUploadSurfacesAsInterruptedIOException ()V
+	public final fun interruptedThreadBeforeExecuteSurfacesAsInterruptedIOException ()V
+	protected fun isNonBlockingTransport ()Z
+	public final fun knownLengthMismatchIsNonRetryableAtSmallAndLargeSizes ()V
+	public final fun malformedAuthorityAndPathBoundariesNeverReachServer ()V
+	protected abstract fun managedTransport (Ljava/time/Duration;)Lorg/dexpace/sdk/core/client/HttpTransport;
+	public static synthetic fun managedTransport$default (Lorg/dexpace/sdk/plugin/testing/HttpTransportContract;Ljava/time/Duration;ILjava/lang/Object;)Lorg/dexpace/sdk/core/client/HttpTransport;
+	protected abstract fun managedTransportWithProxy (Lorg/dexpace/sdk/core/client/ProxyOptions;)Lorg/dexpace/sdk/core/client/HttpTransport;
+	public final fun nativeRejectedHeaderIsDroppedWhileValidHeadersAndBodyDispatch ()V
+	public final fun nonStandardStatusCodesSurfaceFaithfullyWithReadableAndCloseableBody ()V
+	public final fun obtrudeExceptionAfterDeliveryDoesNotAbortBodyRead ()V
+	public final fun perCallTimeoutAppliesOnlyToThatCallAndLeavesClientUntouched ()V
+	public final fun pooledConnectionDroppedBeforeResponseByteMatchesDeliveries ()V
+	public final fun proxyOptionsNonProxyHostBypassReachesTransport ()V
+	public final fun rawSocketUtf8AndFoldedHeadersAgreeAcrossTransports ()V
+	public final fun readTimeoutResetsAcrossBurstsAndCutsOnlyFinalStall ()V
+	public final fun readTimeoutZeroAllowsQuietStream ()V
+	public final fun remainingZeroAtWatchdogArmingStillBoundsHeaders ()V
+	public final fun responseBodyStreamsLazilyAndCloseReleasesConnection ()V
+	protected final fun sendThrough (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline;Lorg/dexpace/sdk/core/client/HttpTransport;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
+	public static synthetic fun sendThrough$default (Lorg/dexpace/sdk/plugin/testing/HttpTransportContract;Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline;Lorg/dexpace/sdk/core/client/HttpTransport;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/response/Response;
+	public final fun serviceUnavailableWithZeroRetryAfterIsNotNativelyResent ()V
+	public final fun singleUseBodyWritesAtMostOnceAndFailedWriteNeverCompletesRequest ()V
+	public final fun sixConcurrentCallsToOneHostAllComplete ()V
+	public final fun sseCloseMidReadOnFullStreamDoesNotCorruptEvents ()V
+	public final fun sseCloseWhileStalledAfterFirstEventUnblocksReaderPromptly ()V
+	public final fun startContractServer ()V
+	public final fun stopContractServer ()V
+	public final fun streamedBodyFailureAfterWritingReportsMayHaveReachedServerAndHonoursFinalCause ()V
+	protected final fun syncOnlyView (Lorg/dexpace/sdk/core/client/HttpTransport;)Lorg/dexpace/sdk/core/client/HttpTransport;
+	public final fun synchronousAdaptationFailureFollowsSyncAndAsyncContracts ()V
+	public final fun transportDoesNotFollowRedirects ()V
+	protected final fun transportViews (Lorg/dexpace/sdk/core/client/HttpTransport;)Ljava/util/List;
+	protected abstract fun unmanagedClientTransport ()Lorg/dexpace/sdk/core/client/HttpTransport;
+	public final fun urlFailureMessagesNeverQuoteUnredactedSecrets ()V
+}
+
+public abstract class org/dexpace/sdk/plugin/testing/IoProviderContract {
+	public fun <init> ()V
+	public final fun bufferClearDiscardsAllBytes ()V
+	public final fun bufferExactReadsFailWithEofWhenInsufficientBytesRemain ()V
+	public final fun bufferFlushAndCloseAreIdempotentAndPreserveInMemoryContents ()V
+	public final fun bufferIsFifoSinkAndSource ()V
+	public final fun bufferMaxByteArraySizeMatchesJvmLimit ()V
+	public final fun bufferPeeksAreIndependentOfParentAndEachOther ()V
+	public final fun bufferReadAndWriteRejectNegativeByteCount ()V
+	public final fun bufferReadMovesBytesToNativeAndForeignTargets ()V
+	public final fun bufferStreamBridgesRoundTripIncludingHighBitBytes ()V
+	public final fun bufferTypedReadsAndWritesRoundTrip ()V
+	public final fun bufferWriteFromForeignBufferCopiesBytes ()V
+	public final fun bufferWriteMovesWholeAndPartialSegmentsAndUpdatesSizes ()V
+	public final fun bufferWriteOverLengthThrowsEofWithoutMovingAnyBytes ()V
+	public final fun bufferWriteToSelfThrowsIllegalArgumentExceptionEvenWhenOverLength ()V
+	public final fun bufferZeroByteReadAlwaysReturnsZeroEvenWhenExhausted ()V
+	public final fun bufferedSinkAdaptsPrimitiveSinkAndForwardsFlushAndCloseOnce ()V
+	public final fun bufferedSinkOutputStreamBridgeWritesAndClosesOwningSink ()V
+	public final fun bufferedSinkOverLengthWriteThrowsEofWithoutMovingAnyBytes ()V
+	public final fun bufferedSinkRejectsNegativeByteCount ()V
+	public final fun bufferedSinkUseAfterCloseThrowsIoException ()V
+	public final fun bufferedSinkWritesNativeForeignBytesStringsAndStreams ()V
+	public final fun bufferedSourceAdaptsPrimitiveSourceAcrossMultipleSegments ()V
+	public final fun bufferedSourceInputStreamCloseClosesUnderlyingStreamOnce ()V
+	public final fun bufferedSourcePeeksAreIndependentOfParentAndEachOther ()V
+	public final fun bufferedSourceReadsIntoNativeAndForeignBuffers ()V
+	public final fun bufferedSourceRejectsNegativeByteCount ()V
+	public final fun bufferedSourceTypedReadsSkipAndStreamBridge ()V
+	public final fun bufferedSourceUseAfterCloseThrowsIoException ()V
+	public final fun bufferedSourceZeroByteReadAlwaysReturnsZeroEvenWhenExhausted ()V
+	public final fun byteArraySourceRoundTripsThroughReadUtf8 ()V
+	public final fun byteArraySourceTakesIndependentCopyOfInput ()V
+	public final fun closingPeekDoesNotCloseRootAndClosingRootInvalidatesPeek ()V
+	public final fun copyToCopiesRequestedRangeWithoutConsuming ()V
+	public final fun copyToDefaultsToCopyingFromOffsetThroughEnd ()V
+	public final fun copyToForeignBufferCopiesAcrossProviders ()V
+	public final fun copyToRejectsOutOfRangeWindows ()V
+	public final fun copyToSelfAcrossMultipleSegmentsDuplicatesBytes ()V
+	public final fun failingRootCloseStillInvalidatesExistingAndNewPeeks ()V
+	public final fun growableBufferPeekAndBufferedSourceObserveBytesWrittenAfterEof ()V
+	protected abstract fun provider ()Lorg/dexpace/sdk/core/io/IoProvider;
+	public final fun sinkOverOutputStreamWritesByteForByte ()V
+	public final fun snapshotOnEmptyBufferReturnsEmptyArray ()V
+	public final fun snapshotReturnsDefensiveCopyWithoutConsuming ()V
+	public final fun writeAllDrainsNativeAndForeignSourcesAcrossMultipleSegments ()V
+	public final fun zeroReadSourceIsRejectedOnFirstReadWithoutRetrying ()V
+}
+
+public final class org/dexpace/sdk/plugin/testing/PinnedThreadListener : org/junit/platform/launcher/LauncherSessionListener {
+	public static final field Companion Lorg/dexpace/sdk/plugin/testing/PinnedThreadListener$Companion;
+	public fun <init> ()V
+	public static final fun isActive ()Z
+	public fun launcherSessionClosed (Lorg/junit/platform/launcher/LauncherSession;)V
+	public fun launcherSessionOpened (Lorg/junit/platform/launcher/LauncherSession;)V
+}
+
+public final class org/dexpace/sdk/plugin/testing/PinnedThreadListener$Companion {
+	public final fun isActive ()Z
+}
+
+public final class org/dexpace/sdk/plugin/testing/PluginHarness : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun assertEveryResponseClosedOnce ()V
+	public fun close ()V
+	public final fun getClock ()Lorg/dexpace/sdk/core/testing/ManualClock;
+	public final fun getScheduler ()Lorg/dexpace/sdk/core/testing/ManualScheduler;
+	public final fun getTransport ()Lorg/dexpace/sdk/core/testing/FakeHttpTransport;
+	public final fun pipelineBuilder ([Lorg/dexpace/sdk/core/http/pipeline/HttpPlugin;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+}
+
+public abstract class org/dexpace/sdk/plugin/testing/SerdeContract {
+	public fun <init> ()V
+	protected fun declaredTypeCases ()Ljava/util/List;
+	public final fun declaredTypePolymorphicRoundTrips ()V
+	public final fun encodeAndDecodeDoNotCloseCallerStreams ()V
+	public final fun jsonFieldAndJsonValueRoundTrip ()V
+	protected fun malformedPayload ()[B
+	public final fun malformedPayloadThrowsDeserializationException ()V
+	public final fun mediaTypeIsDeclared ()V
+	protected fun nullDocument ()[B
+	public final fun nullDocumentThrowsDeserializationException ()V
+	public final fun openEnumValuesAndMapKeysRoundTrip ()V
+	public final fun roundTripCollectionsAndMapsWithCapturedAndConstructedTypeRefs ()V
+	public final fun roundTripPlainModel ()V
+	public final fun sealedInterfaceWithoutPropertiesEncodesRuntimeSubclass ()V
+	protected abstract fun serde ()Lorg/dexpace/sdk/core/serde/Serde;
+	public final fun streamReadFailureAtStartAndInsideListPropagatesOriginalIoException ()V
+	public final fun streamWriteFailurePropagatesOriginalIoException ()V
+	public final fun subclassFieldsSurviveInsideListMapAndGenericEnvelope ()V
+	public final fun tristateAbsentNullAndPresentRoundTrip ()V
+	protected fun unencodableValue ()Lkotlin/Pair;
+	public final fun unencodableValueThrowsSerializationException ()V
+}
+
+public class org/dexpace/sdk/plugin/testing/SerdeContract$Base {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ContractTier : org/dexpace/sdk/core/serde/OpenEnum {
+	public static final field Companion Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Companion;
+	public static final field GOLD Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+	public static final field SILVER Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun of (Ljava/lang/String;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Companion {
+	public final fun of (Ljava/lang/String;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Known : java/lang/Enum {
+	public static final field GOLD Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Known;
+	public static final field SILVER Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Known;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getWireValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Known;
+	public static fun values ()[Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Known;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value : java/lang/Enum {
+	public static final field GOLD Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value;
+	public static final field SILVER Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value;
+	public static final field UNKNOWN Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value;
+	public static fun values ()[Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier$Value;
+}
+
+public class org/dexpace/sdk/plugin/testing/SerdeContract$Envelope {
+	public fun <init> (Ljava/lang/Object;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItem ()Ljava/lang/Object;
+	public fun hashCode ()I
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ExtendedEnvelope : org/dexpace/sdk/plugin/testing/SerdeContract$Envelope {
+	public fun <init> (Ljava/lang/Object;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNote ()Ljava/lang/String;
+	public fun hashCode ()I
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$ForwardModel {
+	public fun <init> ()V
+	public fun <init> (Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Ljava/util/Map;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public final fun component2 ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public final fun component3 ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Ljava/util/Map;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ForwardModel;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/plugin/testing/SerdeContract$ForwardModel;Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Lorg/dexpace/sdk/core/serde/JsonField;Ljava/util/Map;ILjava/lang/Object;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$ForwardModel;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public final fun getExtra ()Ljava/util/Map;
+	public final fun getMissing ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public final fun getNote ()Lorg/dexpace/sdk/core/serde/JsonField;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class org/dexpace/sdk/plugin/testing/SerdeContract$Marker {
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$RoundTripCase {
+	public static final field Companion Lorg/dexpace/sdk/plugin/testing/SerdeContract$RoundTripCase$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;Lorg/dexpace/sdk/core/serde/TypeRef;Ljava/lang/Object;)V
+	public final fun getDecodeType ()Lorg/dexpace/sdk/core/serde/TypeRef;
+	public final fun getEncodeType ()Lorg/dexpace/sdk/core/serde/TypeRef;
+	public final fun getExpected ()Ljava/lang/Object;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/Object;
+	public static final fun sameType (Ljava/lang/String;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$RoundTripCase;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$RoundTripCase$Companion {
+	public final fun sameType (Ljava/lang/String;Ljava/lang/Object;Lorg/dexpace/sdk/core/serde/TypeRef;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$RoundTripCase;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$SampleItem {
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun copy (Ljava/lang/String;I)Lorg/dexpace/sdk/plugin/testing/SerdeContract$SampleItem;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/plugin/testing/SerdeContract$SampleItem;Ljava/lang/String;IILjava/lang/Object;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$SampleItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()I
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$SelfCycle {
+	public fun <init> ()V
+	public final fun getSelf ()Lorg/dexpace/sdk/plugin/testing/SerdeContract$SelfCycle;
+	public final fun setSelf (Lorg/dexpace/sdk/plugin/testing/SerdeContract$SelfCycle;)V
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$Sub : org/dexpace/sdk/plugin/testing/SerdeContract$Base {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExtra ()Ljava/lang/String;
+	public fun hashCode ()I
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$Tagged : org/dexpace/sdk/plugin/testing/SerdeContract$Marker {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$Tagged;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/plugin/testing/SerdeContract$Tagged;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$Tagged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTag ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$TierHolder {
+	public fun <init> (Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;Ljava/util/Map;)V
+	public final fun component1 ()Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun copy (Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;Ljava/util/Map;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$TierHolder;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/plugin/testing/SerdeContract$TierHolder;Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;Ljava/util/Map;ILjava/lang/Object;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$TierHolder;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getQuotas ()Ljava/util/Map;
+	public final fun getTier ()Lorg/dexpace/sdk/plugin/testing/SerdeContract$ContractTier;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/plugin/testing/SerdeContract$TristatePatch {
+	public fun <init> ()V
+	public fun <init> (Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public final fun component2 ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public final fun component3 ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public final fun copy (Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$TristatePatch;
+	public static synthetic fun copy$default (Lorg/dexpace/sdk/plugin/testing/SerdeContract$TristatePatch;Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;Lorg/dexpace/sdk/core/serde/Tristate;ILjava/lang/Object;)Lorg/dexpace/sdk/plugin/testing/SerdeContract$TristatePatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCleared ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public final fun getKept ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public final fun getUpdated ()Lorg/dexpace/sdk/core/serde/Tristate;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/plugin/testing/StalledSseTestServer : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public final fun awaitClientDisconnected (J)Z
+	public fun close ()V
+	public final fun url (Ljava/lang/String;)Ljava/net/URL;
+}
+

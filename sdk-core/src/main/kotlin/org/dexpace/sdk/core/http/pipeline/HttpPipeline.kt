@@ -12,10 +12,10 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.toSdkException
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
@@ -24,7 +24,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.SdkInfo
 import java.io.IOException
@@ -60,13 +59,13 @@ public class HttpPipeline private constructor(
      * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
      * [Call.sendSubrequest], [Call.detachedSideSender], or [Call.fork] for side work instead.
      *
-     * @throws IOException on transport, deadline, cancellation, or hook failure.
+     * @throws org.dexpace.sdk.core.errors.SdkException on transport, deadline, cancellation, HTTP
+     *   error, or hook failure.
      */
-    @Throws(IOException::class)
     override fun send(
         request: Request,
         options: RequestOptions,
-    ): Response = sendInternal(request, options, parent = null)
+    ): Response = sendInternal(request, options, parent = null, forCaller = true)
 
     /**
      * Executes [request] asynchronously on [executor] through the suspend engine without holding a
@@ -96,24 +95,34 @@ public class HttpPipeline private constructor(
         request: Request,
         options: RequestOptions,
         executor: Executor,
+    ): CompletableFuture<Response> = sendAsyncInternal(request, options, executor, forCaller = true)
+
+    @JvmSynthetic
+    internal fun sendAsyncInternal(
+        request: Request,
+        options: RequestOptions,
+        executor: Executor,
+        forCaller: Boolean,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
-        val merged = plan.mergedDefaults.merge(options)
-        return AsyncDriver.capturing(plan) { captured ->
+        val callLayer = request.options.merge(options)
+        val merged = plan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        return AsyncDriver.capturing(plan, forCaller = forCaller) { captured ->
             val call =
                 Call(
                     id = Call.nextId(),
                     options = merged,
                     clock = plan.clock,
-                    trustRoot = merged.trustAnchor ?: request.url,
+                    trustRoot = merged.trustAnchor ?: effectiveRequest.url,
                     parent = null,
                     plan = plan,
-                    initialRequest = request,
+                    initialRequest = effectiveRequest,
                     context = captured,
                     callExecutor = executor,
                     hasCapturedContext = true,
                 )
-            AsyncDriver.start(call, executor)
+            AsyncDriver.start(call, executor, forCaller = forCaller)
         }
     }
 
@@ -175,15 +184,18 @@ public class HttpPipeline private constructor(
         request: Request,
         options: RequestOptions,
         parent: Call?,
+        forCaller: Boolean,
     ): Response {
-        val merged = plan.mergedDefaults.merge(options)
-        if (canTakeFastPath(request, merged, parent)) {
+        val callLayer = request.options.merge(options)
+        val merged = plan.mergedDefaults.merge(callLayer)
+        val effectiveRequest = request.withOptions(callLayer)
+        if (canTakeFastPath(effectiveRequest, merged, parent)) {
             if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
-                return sendDirectPassthrough(plan.transport, request)
+                return sendDirectPassthrough(plan.transport, effectiveRequest, forCaller)
             }
-            return sendDirectWithCall(plan, request, merged, parent = null)
+            return sendDirectWithCall(plan, effectiveRequest, merged, parent = null, forCaller = forCaller)
         }
-        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
+        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: effectiveRequest.url
         val call =
             Call(
                 id = Call.nextId(),
@@ -192,11 +204,15 @@ public class HttpPipeline private constructor(
                 trustRoot = trustRoot,
                 parent = parent,
                 plan = plan,
-                initialRequest = request,
+                initialRequest = effectiveRequest,
                 context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                 callExecutor = parent?.callExecutor ?: plan.executor,
             )
-        return SyncDriver(call).runCall()
+        return try {
+            SyncDriver(call).runCall()
+        } catch (io: IOException) {
+            throw if (forCaller) io.toSdkException(call) else io
+        }
     }
 
     private fun canTakeFastPath(
@@ -228,14 +244,6 @@ public class HttpPipeline private constructor(
         private var executor: Executor? = null
         private var scheduler: ScheduledExecutorService? = null
         private var clock: Clock = Clock.SYSTEM
-        private var redirectSlot: SlotStage? = null
-        private var retrySlot: SlotStage? = null
-        private var authSlot: SlotStage? = null
-        private var tracingSlot: SlotStage? = null
-        private var loggingSlot: SlotStage? = null
-        private var callSpanLifecycle: CallSpanLifecycle? = null
-        private var allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames
-        private var allowedQueryParameterNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
         private constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
@@ -250,14 +258,6 @@ public class HttpPipeline private constructor(
             executor = snapshot.executor
             scheduler = snapshot.scheduler
             clock = snapshot.clock
-            redirectSlot = snapshot.redirectSlot
-            retrySlot = snapshot.retrySlot
-            authSlot = snapshot.authSlot
-            tracingSlot = snapshot.tracingSlot
-            loggingSlot = snapshot.loggingSlot
-            callSpanLifecycle = snapshot.callSpanLifecycle
-            allowedHeaderNames = snapshot.allowedHeaderNames
-            allowedQueryParameterNames = snapshot.allowedQueryParameterNames
         }
 
         /**
@@ -402,6 +402,10 @@ public class HttpPipeline private constructor(
          * Merges [options] per field on top of any defaults already configured on this builder
          * (SD-16, PIPE-48).
          *
+         * Options carried on [Request.options] win over any pipeline default (a derived pipeline's
+         * included), while per-call options passed to `send`/`sendAsync` or `remove(Retry.ID)`
+         * overrule them.
+         *
          * Application-only: throws [IllegalStateException] if called on a plugin install scope.
          */
         public fun defaults(options: RequestOptions): Builder =
@@ -481,63 +485,26 @@ public class HttpPipeline private constructor(
         // ---- Internal slot configuration methods (SD-36) --------------------------------------
 
         @JvmSynthetic
-        internal fun configureRedirectSlot(stage: SlotStage?): Builder =
+        internal fun configureSlot(
+            kind: SlotKind,
+            stage: SlotStage?,
+        ): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureRedirectSlot") { it.redirectSlot = stage }
-                } else {
-                    redirectSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureRetrySlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureRetrySlot") { it.retrySlot = stage }
-                } else {
-                    retrySlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureAuthSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureAuthSlot") { it.authSlot = stage }
-                } else {
-                    authSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureTracingSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureTracingSlot") { it.tracingSlot = stage }
-                } else {
-                    tracingSlot = stage
-                }
-            }
-
-        @JvmSynthetic
-        internal fun configureLoggingSlot(stage: SlotStage?): Builder =
-            apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureLoggingSlot") { it.loggingSlot = stage }
-                } else {
-                    loggingSlot = stage
-                }
+                checkNotNull(installScope) { "A slot is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureSlot") {
+                        if (stage == null) {
+                            it.slots.remove(kind)
+                        } else {
+                            it.slots[kind] = stage
+                        }
+                    }
             }
 
         @JvmSynthetic
         internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureCallSpan") { it.callSpanLifecycle = lifecycle }
-                } else {
-                    callSpanLifecycle = lifecycle
-                }
+                checkNotNull(installScope) { "A call span is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureCallSpan") { it.callSpanLifecycle = lifecycle }
             }
 
         @JvmSynthetic
@@ -546,15 +513,11 @@ public class HttpPipeline private constructor(
             allowedQueryParamLowerNames: Set<String>,
         ): Builder =
             apply {
-                if (installScope != null) {
-                    installScope.mutateBuildState("configureEventRedaction") {
+                checkNotNull(installScope) { "Event redaction is configured from HttpPlugin.install" }
+                    .mutateBuildState("configureEventRedaction") {
                         it.allowedHeaderNames = allowedHeaderLowerNames
                         it.allowedQueryParameterNames = allowedQueryParamLowerNames
                     }
-                } else {
-                    allowedHeaderNames = allowedHeaderLowerNames
-                    allowedQueryParameterNames = allowedQueryParamLowerNames
-                }
             }
 
         /**
@@ -579,7 +542,7 @@ public class HttpPipeline private constructor(
         @JvmSynthetic
         internal fun buildWithVersion(
             runningSdkVersion: String,
-            logger: ClientLogger? = defaultLogger,
+            logger: ClientLogger = defaultLogger,
         ): HttpPipeline {
             requireApplicationBuilder("build")
             val snapshot =
@@ -591,16 +554,8 @@ public class HttpPipeline private constructor(
                     executor = executor,
                     scheduler = scheduler,
                     clock = clock,
-                    redirectSlot = redirectSlot,
-                    retrySlot = retrySlot,
-                    authSlot = authSlot,
-                    tracingSlot = tracingSlot,
-                    loggingSlot = loggingSlot,
-                    callSpanLifecycle = callSpanLifecycle,
                     propagators = ArrayList(propagators),
                     eventSinks = ArrayList(eventSinks),
-                    allowedHeaderNames = allowedHeaderNames,
-                    allowedQueryParameterNames = allowedQueryParameterNames,
                     trustedOrigins = ArrayList(trustedOrigins),
                     secretHeaders = ArrayList(secretHeaders),
                     secretQueryParameters = ArrayList(secretQueryParameters),
@@ -653,13 +608,7 @@ public class HttpPipeline private constructor(
     }
 
     public companion object {
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(HttpPipeline::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(HttpPipeline::class.java)
 
         /**
          * Starts building a new [HttpPipeline] backed by [transport] with the built-in [Redirect]
@@ -680,6 +629,7 @@ public class HttpPipeline private constructor(
 }
 
 /** Runs each task on the thread that hands it over (PIPE-58), where a call has no executor to run on. */
+@get:JvmSynthetic
 internal val directExecutor: Executor = Executor { it.run() }
 
 private open class BlockingPipelineTransport(
@@ -693,12 +643,12 @@ private open class BlockingPipelineTransport(
         call: Call,
     ): Response {
         if (call === Call.NONE) {
-            return pipeline.sendInternal(request, RequestOptions.EMPTY, parent = null)
+            return pipeline.sendInternal(request, RequestOptions.EMPTY, parent = null, forCaller = false)
         }
         val nestedCall =
             Call(
                 id = Call.nextId(),
-                options = pipeline.plan.mergedDefaults,
+                options = pipeline.plan.mergedDefaults.merge(request.options),
                 clock = pipeline.plan.clock,
                 trustRoot = call.trustRoot,
                 parent = call,
@@ -729,18 +679,23 @@ private class AsyncPipelineTransport(
     ): CompletionStage<Response> {
         val plan = pipeline.plan
         if (call === Call.NONE) {
-            return pipeline.sendAsync(request, RequestOptions.EMPTY, plan.executor ?: directExecutor)
+            return pipeline.sendAsyncInternal(
+                request = request,
+                options = RequestOptions.EMPTY,
+                executor = plan.executor ?: directExecutor,
+                forCaller = false,
+            )
         }
         if (call.isSelfOrAncestorAborted()) {
             return Futures.failed(call.selfOrAncestorAbortException())
         }
         val exec = call.callExecutor ?: plan.executor ?: directExecutor
         EventLoopCheck.checkExecutor(exec)
-        return AsyncDriver.capturing(plan) { captured ->
+        return AsyncDriver.capturing(plan, forCaller = false) { captured ->
             val nestedCall =
                 Call(
                     id = Call.nextId(),
-                    options = plan.mergedDefaults,
+                    options = plan.mergedDefaults.merge(request.options),
                     clock = plan.clock,
                     trustRoot = call.trustRoot,
                     parent = call,
@@ -757,7 +712,7 @@ private class AsyncPipelineTransport(
                 nestedCall.cancel(byDeadline = call.isCallDeadlineFlagSet() && !call.isCancelled)
                 nestedCall.fireAbortHooks(finalAbort = true)
             }
-            AsyncDriver.start(nestedCall, exec)
+            AsyncDriver.start(nestedCall, exec, forCaller = false)
         }
     }
 }

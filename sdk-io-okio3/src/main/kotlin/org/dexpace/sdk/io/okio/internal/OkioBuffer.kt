@@ -11,10 +11,10 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Source
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Okio-backed implementation of [Buffer]. Wraps an [okio.Buffer] and forwards every method.
@@ -25,24 +25,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ## Thread-safety
  *
- * Not safe for concurrent use; [closed] is the only atomic, and it exists solely so a
- * `close()` on one thread is observable by a slice reading on another.
+ * Not safe for concurrent use.
  *
  * ## Post-close read/write behavior
  *
  * After [close], reads and writes continue to work because Okio's in-memory [okio.Buffer] is
- * not closeable in any meaningful way — its [okio.Buffer.close] is effectively a no-op that
- * only clears the buffer. The [closed] flag exists solely to invalidate outstanding slices
- * spawned via [slice]; it does NOT guard the read/write methods of this instance.
+ * not closeable in any meaningful way — its [okio.Buffer.close] is effectively a no-op.
  */
-internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : Buffer {
-    /**
-     * Shared by every [slice] spawned from this buffer so that closing the buffer invalidates
-     * outstanding slices. [okio.Buffer.close] is a no-op for in-memory buffers, but the slice
-     * contract still requires the invariant — track closure ourselves.
-     */
-    private val closed = AtomicBoolean(false)
-
+internal class OkioBuffer(
+    @get:JvmSynthetic
+    internal val delegate: okio.Buffer = okio.Buffer(),
+) : Buffer {
     override val size: Long get() = delegate.size
 
     override fun snapshot(): ByteArray {
@@ -94,7 +87,11 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
         source: Buffer,
         byteCount: Long,
     ) {
+        require(source !== this) { "A buffer cannot be written to itself" }
         require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
+        if (byteCount > source.size) {
+            throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")
+        }
         when (source) {
             is OkioBuffer -> delegate.write(source.delegate, byteCount)
             else -> delegate.write(source.readByteArray(byteCount))
@@ -106,7 +103,6 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
     }
 
     override fun close() {
-        closed.set(true)
         delegate.close()
     }
 
@@ -122,8 +118,6 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
 
     override fun readUtf8(byteCount: Long): String = delegate.readUtf8(byteCount)
 
-    override fun readUtf8Line(): String? = delegate.readUtf8Line()
-
     override fun readString(charset: Charset): String = delegate.readString(charset)
 
     override fun peek(): BufferedSource = OkioBufferedSource(delegate.peek())
@@ -132,20 +126,6 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
 
     override fun skip(byteCount: Long) {
         delegate.skip(byteCount)
-    }
-
-    override fun slice(
-        offset: Long,
-        byteCount: Long,
-    ): BufferedSource {
-        require(offset >= 0) { "offset must be non-negative (got $offset)" }
-        require(byteCount >= 0) { "byteCount must be non-negative (got $byteCount)" }
-        return SlicedOkioBufferedSource(
-            peeked = delegate.peek(),
-            maxBytes = byteCount,
-            pendingSkip = offset,
-            rootClosed = closed,
-        )
     }
 
     override fun write(source: ByteArray): BufferedSink = apply { delegate.write(source) }
@@ -172,6 +152,4 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
     ): BufferedSink = apply { delegate.writeString(string, charset) }
 
     override fun outputStream(): OutputStream = delegate.outputStream()
-
-    override fun emit(): BufferedSink = apply { delegate.emit() }
 }

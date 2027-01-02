@@ -9,82 +9,109 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import org.dexpace.sdk.core.client.toSdkException
+import org.dexpace.sdk.core.errors.HttpException
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.serde.DeserializationException
+import java.io.IOException
 
 /**
- * Returns a lazy [Sequence] of [ServerSentEvent] parsed from this source.
+ * Opens an [EventStream] of raw [ServerSentEvent]s over this [Response], binding the stream's
+ * lifecycle to the response so closing the stream (or exhausting it) closes the response (`SSE-32`).
  *
- * The sequence terminates when the underlying [ServerSentEventReader] returns `null`
- * (stream end). Exceptions thrown while reading propagate through the sequence — the
- * consumer sees them on the offending `next()` call.
+ * Validation:
+ * - A status outside 2xx closes the response and throws [HttpException] (from [HttpException.from]).
+ * - A 2xx response declaring a `Content-Type` header other than `text/event-stream` (or an
+ *   unparseable `Content-Type` header) closes the response and throws [DeserializationException]
+ *   naming the header value. A 2xx response with no `Content-Type` header is read. To read events
+ *   from a mislabelled server, override the header first:
+ *   `response.newBuilder().setHeader("Content-Type", "text/event-stream").build().events()`.
+ * - A `204 No Content` response (or one with [ResponseBody.EMPTY]) returns an empty [EventStream].
+ *   Note that WHATWG EventSource interprets `204` as a signal to stop reconnecting; callers can
+ *   inspect [EventStream.status] to apply that rule.
  *
- * Iteration is single-pass: a fresh [ServerSentEventReader] is created once and
- * reused across pulls, so the BOM-consumed flag (and any future per-stream state)
- * persists correctly across the whole iteration. Do not call this twice on the
- * same source — the second sequence would start mid-stream.
+ * Unmapped streams deliver every parsed event, including keep-alive comments and bare `id:` lines
+ * whose [ServerSentEvent.data] is empty; skip events where `event.data.isEmpty()` before decoding
+ * [ServerSentEvent.joinedData].
  *
- * Example:
- * ```
- * source.readServerSentEvents().forEach { event ->
- *     // handle event.data
- * }
- * ```
+ * Events carry no size limit (`SSE-19`), as streaming payloads such as images or audio can be large
+ * by design.
+ *
+ * @param incomplete How to handle a pending event without a trailing blank line at end of input;
+ *   defaults to [IncompleteEvent.DISPATCH].
+ * @throws HttpException if [Response.status] is outside 2xx.
+ * @throws DeserializationException if the response declares an invalid or non-`text/event-stream`
+ *   `Content-Type` header.
+ * @throws org.dexpace.sdk.core.errors.SdkException if opening the response body fails with an I/O
+ *   error.
  */
-@JvmSynthetic
-public fun BufferedSource.readServerSentEvents(): Sequence<ServerSentEvent> {
-    val reader = ServerSentEventReader(this)
-    return generateSequence { reader.next() }
+@JvmOverloads
+public fun Response.events(incomplete: IncompleteEvent = IncompleteEvent.DISPATCH): EventStream<ServerSentEvent> =
+    openEventStream(this, incomplete, mapper = null)
+
+/**
+ * Opens an [EventStream] over this [Response] that lazily maps each event to a typed model `T` via
+ * [mapper], binding the stream's lifecycle to the response (`SSE-32`, `SSE-33`).
+ *
+ * Events with neither [ServerSentEvent.type] nor [ServerSentEvent.data] (such as keep-alive
+ * comments or bare `id:` lines) are skipped automatically without invoking [mapper], while still
+ * updating [EventStream.lastEventId] and [EventStream.retryDelay].
+ *
+ * Validation, `204 No Content` handling, the mislabelled-server `newBuilder().setHeader(...)`
+ * workaround, and the unbounded event-size policy (`SSE-19`) match the unmapped [events] overload.
+ *
+ * @param T The model type events decode into.
+ * @param incomplete How to handle a pending event without a trailing blank line at end of input;
+ *   defaults to [IncompleteEvent.DISPATCH].
+ * @param mapper Maps each event with a type or data to a [SseMapper.Result].
+ * @throws HttpException if [Response.status] is outside 2xx.
+ * @throws DeserializationException if the response declares an invalid or non-`text/event-stream`
+ *   `Content-Type` header.
+ * @throws org.dexpace.sdk.core.errors.SdkException if opening the response body fails with an I/O
+ *   error.
+ */
+@JvmOverloads
+public fun <T> Response.events(
+    incomplete: IncompleteEvent = IncompleteEvent.DISPATCH,
+    mapper: SseMapper<T>,
+): EventStream<T> = openEventStream(this, incomplete, mapper = mapper)
+
+private fun <T> openEventStream(
+    response: Response,
+    incomplete: IncompleteEvent,
+    mapper: SseMapper<T>?,
+): EventStream<T> {
+    if (!response.status.isSuccessful) {
+        throw HttpException.from(response)
+    }
+    validateEventStreamContentType(response)
+    if (response.status.code == Status.NO_CONTENT.code || response.body === ResponseBody.EMPTY) {
+        return EventStream.create(response, reader = null, mapper = mapper)
+    }
+    val source =
+        try {
+            response.body.source()
+        } catch (t: Throwable) {
+            val closed = closeSuppressing(response, t)
+            throw if (closed is IOException) closed.toSdkException(call = null) else closed
+        }
+    return EventStream.create(response, ServerSentEventReader(source, incomplete), mapper)
 }
 
-/**
- * Returns the SSE event stream as an [Iterable] so that Java callers can iterate with a
- * standard for-each loop without dealing with [Sequence] (which is Kotlin-first and has no
- * convenient Java for-each binding).
- *
- * Delegates to [readServerSentEvents] and wraps the result via [Sequence.asIterable]. All
- * semantics — lazy evaluation, single-pass restriction, exception propagation — are identical
- * to [readServerSentEvents].
- *
- * Java usage:
- * ```java
- * for (ServerSentEvent event : ServerSentEvents.readServerSentEventsAsIterable(source)) {
- *     // handle event.data
- * }
- * ```
- */
-public fun BufferedSource.readServerSentEventsAsIterable(): Iterable<ServerSentEvent> =
-    readServerSentEvents().asIterable()
-
-/**
- * Opens an [SseStream] over this response's body, binding the stream's lifecycle to the
- * response: closing the returned stream (explicitly, via `use {}` / try-with-resources, or
- * implicitly when iteration completes) closes the response and releases its connection.
- *
- * Use this on a streaming response to consume events without stranding the body on a partial
- * consume:
- *
- * ```
- * response.sseStream().use { stream ->
- *     for (event in stream) { /* handle event */ }
- * }
- * ```
- *
- * @throws IllegalStateException if the response has no body.
- */
-public fun Response.sseStream(): SseStream {
-    val responseBody = checkNotNull(body) { "Response has no body to stream as Server-Sent Events" }
-    return SseStream.of(responseBody.source(), this)
+private fun validateEventStreamContentType(response: Response) {
+    val rawContentType = response.headers.get(HttpHeaderName.CONTENT_TYPE) ?: return
+    val mediaType = ResponseAssembly.parseContentType(rawContentType)
+    if (mediaType != null && mediaType.type == "text" && mediaType.subtype == "event-stream") {
+        return
+    }
+    val failure =
+        DeserializationException(
+            "Expected Content-Type 'text/event-stream' for Server-Sent Events, got '$rawContentType'",
+        )
+    throw closeSuppressing(response, failure)
 }
-
-/**
- * Wraps this raw [SseStream] in a [TypedSseStream] that maps each event to a model `T` via
- * [mapper], decoding lazily on consume. The returned adapter inherits this stream's lifecycle:
- * closing it closes this stream (and the response).
- *
- * The [mapper] is the per-endpoint seam — it is where the [org.dexpace.sdk.core.serde.Serde]
- * SPI is called and where done-sentinel / error-envelope conventions live.
- *
- * @param mapper Maps a raw event to a [SseMapper.Result].
- */
-public fun <T> SseStream.mapEvents(mapper: SseMapper<T>): TypedSseStream<T> = TypedSseStream(this, mapper)

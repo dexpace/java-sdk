@@ -1,6 +1,6 @@
 ---
 name: java-sdk-changing-the-public-api
-description: Use when adding, changing or removing a public or protected declaration of a published module (one applying dexpace.published-module), an @Jvm annotation or default argument on one, what one accepts, throws or returns, its api/*.api dump, a ServiceLoader SPI or the META-INF/services and keep-rule files behind it, a module's JVM target or toolchain, or a published module's dependencies; or when deciding whether a change is breaking.
+description: Use when adding, changing or removing a public or protected declaration of a published module (one applying dexpace.published-module), an @Jvm annotation or default argument on one, what one accepts, throws or returns, its api/*.api dump, consumer keep-rule files, a module's JVM target or toolchain, or a published module's dependencies; or when deciding whether a change is breaking.
 ---
 
 # Changing the java-sdk public API
@@ -41,13 +41,11 @@ dump does not show to `CLAUDE.md`'s "Conventions" and "Things That Will Bite You
 - **Breaking.** `!` and a Breaking section, as `CLAUDE.md`'s "Commits & pull requests" asks
   (`java-sdk-shipping-prs`), the section naming each break with what a caller writes instead
   (`references/api-lessons.md#dump-removals-listed-as-breaking`).
-- **`ServiceLoader` SPI.** A registered class needs a public no-arg constructor, which a Kotlin
-  `object` lacks, so `sdk-io-okio3` registers the shim `OkioIoServiceProvider` in
-  `sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider`. It is
-  `internal` (public in bytecode) and absent from the dump, so `apiCheck` misses a rename the
-  file does not follow, which `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.io.IoTest'`
-  fails on. A shrinker may not see its reflective construction, so
-  `sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro` keeps it.
+- **Consumer keep-rules.** Reflection-bound types and captured `TypeRef` subclasses need consumer
+  rules under `META-INF/proguard/*.pro` (for example
+  `sdk-core/src/main/resources/META-INF/proguard/sdk-core.pro` and
+  `sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro`). `:sdk-shrink-test:r8Run`
+  checks that shipped rules survive R8 shrinking.
 - **JVM target or toolchain.** A module leaving Java 8 overrides the three settings `CLAUDE.md`'s
   "Conventions" names, together. Raising a published module's target drops consumers on the older
   JDK, so it takes `!`; `javap -v` prints a class's `major version` (`java-sdk-verifying-changes`).

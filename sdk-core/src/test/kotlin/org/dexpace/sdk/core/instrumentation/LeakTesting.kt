@@ -124,7 +124,7 @@ internal object LeakTesting {
     }
 
     /**
-     * The leak tracker [resource] holds (a `ResponseBody.create` body or an `SseStream`), or `null`
+     * The leak tracker [resource] holds (a `ResponseBody.create` body or an `EventStream`), or `null`
      * when it is not tracked. The field is found by type, not name, and must exist exactly once, so
      * a refactor fails this probe loudly instead of turning an "untracked" assertion into a free pass.
      */

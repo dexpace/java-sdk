@@ -11,8 +11,10 @@ import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.util.Collections
 
@@ -71,10 +73,10 @@ public class Logging private constructor(
         get() = ID
 
     @JvmSynthetic
-    internal fun effectiveLogger(): ClientLogger? = configuredLogger ?: defaultLogger
+    internal fun effectiveLogger(): ClientLogger = configuredLogger ?: defaultLogger
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureLoggingSlot(LoggingStage(this))
+        builder.configureSlot(SlotKind.LOGGING, LoggingStage(this))
         builder.configureEventRedaction(allowedHeaderLowerNames, allowedQueryParameterLowerNames)
     }
 
@@ -184,7 +186,7 @@ public class Logging private constructor(
             val copiedHeaders = allowedHeaderNames
             val lowerHeaders =
                 if (copiedHeaders === DEFAULT_ALLOWED_HEADERS) {
-                    defaultAllowedHeaderLowerNames
+                    HeaderRedactor.defaultAllowedHeaderLowerNames
                 } else {
                     Collections.unmodifiableSet(
                         copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.canonicalName },
@@ -244,48 +246,9 @@ public class Logging private constructor(
          * ones that carry no credential or session state. Unmodifiable.
          */
         @JvmField
-        public val DEFAULT_ALLOWED_HEADERS: Set<HttpHeaderName> =
-            Collections.unmodifiableSet(
-                linkedSetOf(
-                    HttpHeaderName.ACCEPT,
-                    HttpHeaderName.ACCEPT_ENCODING,
-                    HttpHeaderName.ACCEPT_LANGUAGE,
-                    HttpHeaderName.CACHE_CONTROL,
-                    HttpHeaderName.CONNECTION,
-                    HttpHeaderName.CONTENT_DISPOSITION,
-                    HttpHeaderName.CONTENT_ENCODING,
-                    HttpHeaderName.CONTENT_LENGTH,
-                    HttpHeaderName.CONTENT_RANGE,
-                    HttpHeaderName.CONTENT_TYPE,
-                    HttpHeaderName.DATE,
-                    HttpHeaderName.ETAG,
-                    HttpHeaderName.EXPIRES,
-                    HttpHeaderName.HOST,
-                    HttpHeaderName.LAST_MODIFIED,
-                    HttpHeaderName.LOCATION,
-                    HttpHeaderName.RANGE,
-                    HttpHeaderName.RETRY_AFTER,
-                    HttpHeaderName.TRANSFER_ENCODING,
-                    HttpHeaderName.USER_AGENT,
-                    HttpHeaderName.VIA,
-                    HttpHeaderName.X_FORWARDED_FOR,
-                    HttpHeaderName.X_REQUEST_ID,
-                ),
-            )
+        public val DEFAULT_ALLOWED_HEADERS: Set<HttpHeaderName> = HeaderRedactor.DEFAULT_ALLOWED_HEADERS
 
-        @get:JvmSynthetic
-        internal val defaultAllowedHeaderLowerNames: Set<String> =
-            Collections.unmodifiableSet(
-                DEFAULT_ALLOWED_HEADERS.mapTo(HashSet(DEFAULT_ALLOWED_HEADERS.size)) { it.canonicalName },
-            )
-
-        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-            try {
-                ClientLogger(Logging::class.java)
-            } catch (_: LinkageError) {
-                null
-            }
-        }
+        private val defaultLogger: ClientLogger = ClientLogger(Logging::class.java)
 
         /** Returns a fresh [Builder] with all options at their defaults. */
         @JvmStatic

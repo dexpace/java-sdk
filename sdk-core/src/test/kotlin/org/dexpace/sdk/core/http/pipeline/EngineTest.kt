@@ -20,7 +20,9 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.Authenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
@@ -45,11 +47,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Tracer
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
@@ -57,7 +56,6 @@ import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.threadLocalPropagator
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
@@ -93,6 +91,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -130,7 +129,7 @@ class EngineTest {
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
 
-        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
         assertEquals(0, calls.get(), "transport must never be called when fast path 2 deadline has passed")
     }
 
@@ -144,7 +143,9 @@ class EngineTest {
                 okResponse(req, emptyBody)
             }
         try {
-            assertFailsWith<InterruptedIOException> { Sender.of(ignoringEmptyTransport).send(sampleReq) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                Sender.of(ignoringEmptyTransport).send(sampleReq)
+            }
             assertTrue(Thread.currentThread().isInterrupted, "caller interrupt flag must remain set")
             assertEquals(1, emptyBody.closeCount, "fast path 1 must close discarded response once")
         } finally {
@@ -168,7 +169,7 @@ class EngineTest {
                 }
                 .build()
         try {
-            val ex = assertFailsWith<IOException> { hookedPipeline.send(sampleReq) }
+            val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { hookedPipeline.send(sampleReq) }
             assertIs<InterruptedIOException>(ex, "FailureHook must not replace sync-interrupt cancellation")
             assertTrue(Thread.currentThread().isInterrupted, "caller interrupt flag must remain set")
             assertEquals(1, failureHookRan.get(), "FailureHook still observes the failure")
@@ -195,7 +196,7 @@ class EngineTest {
                 .build()
 
         try {
-            val ex = assertFailsWith<IOException> { pipeline.send(sampleReq) }
+            val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(sampleReq) }
             assertIs<InterruptedIOException>(ex, "sync interrupt in blocking interceptor must cancel call")
             assertTrue(Thread.currentThread().isInterrupted, "caller interrupt flag must remain set")
             assertEquals(1, failureHookRan.get())
@@ -235,7 +236,7 @@ class EngineTest {
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
 
         try {
-            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
             assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must be preserved")
         } finally {
             Thread.interrupted()
@@ -291,7 +292,7 @@ class EngineTest {
         val transport = HttpTransport { _, _ -> throw foreign }
         val pipeline = HttpPipeline.builder(transport).onRequest(Position.CALL) { req, _ -> req }.build()
 
-        val ex = assertFailsWith<IOException> { pipeline.send(sampleReq) }
+        val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(sampleReq) }
         assertSame(foreign, ex.cause)
     }
 
@@ -578,10 +579,9 @@ class EngineTest {
             assertEquals(2, seenCalls.size)
             assertSame(seenCalls[0], seenCalls[1], "every handler in one call must see the same Call (CALL-1)")
             assertSame(seenCalls[0], response.abortHandle, "delivered response must carry its Call abortHandle")
-            // abortHandle stays outside equals/hashCode/toString
+            // Response compares by identity; abortHandle stays outside toString.
             val plainCopy = response.newBuilder().build()
-            assertEquals(plainCopy, response)
-            assertEquals(plainCopy.hashCode(), response.hashCode())
+            assertNotEquals(plainCopy, response)
             assertEquals(plainCopy.toString(), response.toString())
             response.close()
             assertNull(response.abortHandle, "Response.close must clear abortHandle")
@@ -692,7 +692,7 @@ class EngineTest {
                         }
                     val builder = HttpPipeline.builder(transport).executor(pool).clock(clock).scheduler(scheduler)
                     if (useDelay) {
-                        builder.remove(Retry.ID).configureRetrySlot(oneHourDelaySlot(barrier))
+                        builder.remove(Retry.ID).withSlot(SlotKind.RETRY, oneHourDelaySlot(barrier))
                     }
                     val pipeline = builder.build()
                     val future =
@@ -891,7 +891,7 @@ class EngineTest {
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
                 .executor(rejectSecond)
-                .configureRetrySlot(retryLikeSlot)
+                .withSlot(SlotKind.RETRY, retryLikeSlot)
                 .onFailure(Position.CALL) { err, _ ->
                     failureHookCount.incrementAndGet()
                     err
@@ -938,7 +938,7 @@ class EngineTest {
                 .remove(Retry.ID)
                 .executor(direct)
                 .scheduler(closedScheduler)
-                .configureRetrySlot(oneHourDelaySlot())
+                .withSlot(SlotKind.RETRY, oneHourDelaySlot())
                 .build()
         val delayEx =
             assertFailsWith<ExecutionException> {
@@ -1007,8 +1007,8 @@ class EngineTest {
         val fForeign = pForeign.sendAsync(sampleReq)
         assertFalse(fForeign.isCancelled, "foreign CancellationException must leave future.isCancelled() == false")
         val ex = assertFailsWith<ExecutionException> { fForeign.get(5, TimeUnit.SECONDS) }
-        assertIs<IOException>(ex.cause)
-        assertSame(foreign, ex.cause?.cause)
+        val foreignWire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(ex.cause!!)
+        assertSame(foreign, foreignWire.cause)
 
         // VirtualMachineError completes future AND is rethrown out of the executor task (PIPE-57)
         val rethrownOnWorker = AtomicReference<Throwable?>()
@@ -1062,7 +1062,7 @@ class EngineTest {
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
         val start = System.nanoTime()
-        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
         assertTrue(elapsedMs >= 150L, "expected ~200ms wait, elapsed=${elapsedMs}ms")
         assertTrue(interceptorSawDeadline.get(), "interceptor must see DeadlineExceededException")
@@ -1086,7 +1086,13 @@ class EngineTest {
                 .attemptTimeout(Duration.ofMillis(200))
                 .build()
         val start = System.nanoTime()
-        val failure = assertFailsWith<NetworkException> { pipeline.send(sampleReq, opts) }
+        val failure =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
+                pipeline.send(
+                    sampleReq,
+                    opts,
+                )
+            }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
         assertEquals("Attempt deadline exceeded (RequestOptions.attemptTimeout)", failure.message)
         assertTrue(elapsedMs < 5_000L, "the attempt deadline must end the attempt, elapsed=${elapsedMs}ms")
@@ -1125,7 +1131,7 @@ class EngineTest {
             assertTrue(parked.await(5, TimeUnit.SECONDS))
             callerThread.get().interrupt()
             f.get(5, TimeUnit.SECONDS)
-            assertIs<InterruptedIOException>(resultEx.get())
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(resultEx.get()!!)
             assertTrue(resultFlag.get(), "sync caller interrupt flag must remain set")
         } finally {
             worker.shutdownNow()
@@ -1141,7 +1147,7 @@ class EngineTest {
             val deadlinePipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never1))
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never1))
                     .build()
             val start = System.nanoTime()
             val ex =
@@ -1152,7 +1158,7 @@ class EngineTest {
                     ).get(5, TimeUnit.SECONDS)
                 }
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-            assertIs<DeadlineExceededException>(ex.cause)
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(ex.cause!!)
             assertTrue(elapsedMs >= 150L, "expected >= 150ms wait, elapsed=${elapsedMs}ms")
 
             // 2. Cancel interrupts SD-21 blocking await region immediately (plant: SD-21's blocking await is a region)
@@ -1161,7 +1167,7 @@ class EngineTest {
             val cancelPipeline =
                 HttpPipeline.builder(FakeHttpTransport(nonBlocking = true).respond { r, _ -> okResponse(r) })
                     .executor(pool)
-                    .configureAuthSlot(nonTransportAwaitSlot(never2) { entered.countDown() })
+                    .withSlot(SlotKind.AUTH, nonTransportAwaitSlot(never2) { entered.countDown() })
                     .build()
             val future =
                 cancelPipeline.sendAsync(
@@ -1285,7 +1291,7 @@ class EngineTest {
                 .onRequest(Position.CALL) { req, _ -> req }
                 .build()
 
-        val thrown = assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+        val thrown = org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> { pipeline.send(sampleReq) }
         assertFalse(
             thrown is java.net.SocketTimeoutException,
             "cancelled call must not surface raw SocketTimeoutException",
@@ -1322,8 +1328,11 @@ class EngineTest {
                 failOnInterruptedThread()
             }
             assertTrue(Thread.interrupted(), "the flag is this thread's own")
-            val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause
-            assertIs<NetworkException>(failure, "failed at once=$isFailedAtOnce")
+            val failure =
+                org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(
+                    assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause!!,
+                    "failed at once=$isFailedAtOnce",
+                )
             assertSame<Throwable?>(refused, failure.cause)
         }
     }
@@ -1336,7 +1345,7 @@ class EngineTest {
                 throw IOException("refused")
             }
         val pipeline = HttpPipeline.builder(transport).build()
-        assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> { pipeline.send(sampleReq) }
         assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
     }
 
@@ -1381,7 +1390,7 @@ class EngineTest {
             assertTrue(inTransport.await(5, TimeUnit.SECONDS))
             held.get().interrupt()
             val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-            assertIs<InterruptedIOException>(failure.cause)
+            org.dexpace.sdk.core.testing.unwrapWireCause<InterruptedIOException>(failure.cause!!)
             assertTrue(transport.calls.single().isCancelled)
         } finally {
             pool.shutdownNow()
@@ -1622,7 +1631,7 @@ class EngineTest {
                 attributes: Map<String, Any>,
             ): org.dexpace.sdk.core.instrumentation.Span {
                 if (!attributes.containsKey("http.request.method")) {
-                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                    return org.dexpace.sdk.core.instrumentation.NoopSpan
                 }
                 val label = "hop=${attributes["hop"]}:attempt=${attributes["attempt"]}"
                 timeline.add("Tracing.startAttempt:$label")
@@ -1962,7 +1971,7 @@ class EngineTest {
                 }
                 .build()
         val opts = RequestOptions.builder().timeout(Duration.ofNanos(1)).build()
-        assertFailsWith<DeadlineExceededException> { p1ns.send(sampleReq, opts) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> { p1ns.send(sampleReq, opts) }
     }
 
     @Test
@@ -2082,7 +2091,7 @@ class EngineTest {
                 .build()
 
         try {
-            val ex = assertFailsWith<IOException> { pipeline.send(sampleReq) }
+            val ex = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(sampleReq) }
             assertIs<InterruptedIOException>(ex, "sync interrupt in sync backoff must cancel call (SD-33)")
             assertTrue(Thread.currentThread().isInterrupted, "caller interrupt flag must remain set")
             assertEquals(1, attempts.get(), "interrupted backoff must not issue second attempt")
@@ -2284,7 +2293,7 @@ class EngineTest {
                 .build()
 
         val sent = runCatching { pipeline.sendAsync(sampleReq) }
-        val dispatched = runCatching { scheduler.runAll() }
+        val (dispatched, reported) = runCapturingUncaught { scheduler.runAll() }
         // Answer each attempt in flight with a retryable status: a call the executor's
         // failure did not stop would back off and send another attempt.
         var answered = 0
@@ -2300,10 +2309,11 @@ class EngineTest {
                 assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
             assertSame(thrown, failure.cause, row)
         }
+        assertNull(dispatched.exceptionOrNull(), row)
         if (!onFirstTask && kind == "vm") {
-            assertSame(thrown, dispatched.exceptionOrNull(), row)
+            assertSame(thrown, reported, row)
         } else {
-            assertNull(dispatched.exceptionOrNull(), row)
+            assertNull(reported, row)
         }
         val attemptsBefore = if (onFirstTask) 0 else 1
         assertEquals(attemptsBefore + (if (ranTask) 1 else 0), attempts.get(), "$row: no attempt may follow")
@@ -2311,6 +2321,20 @@ class EngineTest {
         val started = !onFirstTask || ranTask
         assertEquals(if (started) 1 else 0, probe.finishedCount.get(), "$row: CallFinished once if started")
         assertEquals(0, scheduler.pendingCount, row)
+    }
+
+    private fun runCapturingUncaught(block: () -> Unit): Pair<Result<Unit>, Throwable?> {
+        val thread = Thread.currentThread()
+        val previousHandler = thread.uncaughtExceptionHandler
+        val reported = AtomicReference<Throwable?>()
+        thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reported.set(e) }
+        val result =
+            try {
+                runCatching(block)
+            } finally {
+                thread.uncaughtExceptionHandler = previousHandler
+            }
+        return result to reported.get()
     }
 
     @Test
@@ -2400,7 +2424,6 @@ class EngineTest {
 
     @Test
     fun `async cancel with HttpErrorMapping, Auth, and Logging aborts wire, closes late body, and ends spans`() {
-        Io.installProvider(OkioIoProvider)
         verifyStalledOkHttpCancelEndsSpansAndAborts()
         verifyLateAsyncResponseClosesBodyAndEndsSpans()
     }

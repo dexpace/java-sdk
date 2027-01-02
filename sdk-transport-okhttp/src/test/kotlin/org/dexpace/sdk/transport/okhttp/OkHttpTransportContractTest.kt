@@ -18,7 +18,9 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
@@ -27,18 +29,13 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -60,11 +57,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (post-return watchdog fire, #564 connect interruption, BYO neutralisation, and CONNECT 407 pin).
  */
 class OkHttpTransportContractTest : HttpTransportContract() {
-    @BeforeEach
-    fun installIoProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     override fun managedTransport(readTimeout: Duration?): HttpTransport {
         val builder = OkHttpTransport.builder()
         if (readTimeout != null) {
@@ -195,7 +187,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
 
                 // 3. Dropped pooled connection not retried natively
                 server.enqueue(MockResponse.Builder().code(200).body("warm").build())
-                transport.execute(getRequest("/byo-warm"), Call.NONE).use { it.body?.string() }
+                transport.execute(getRequest("/byo-warm"), Call.NONE).use { it.body.string() }
                 val beforeDrop = server.requestCount
                 server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
                 server.enqueue(MockResponse.Builder().code(200).body("should-not-retry").build())
@@ -236,10 +228,10 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 transport.use {
                     val pipeline = HttpPipeline.builder(it).install(Retry.builder().maxRetries(1).build()).build()
                     List(STALE_CONNECTIONS) {
-                        pool.submit(Callable { pipeline.send(getRequest("/burst")).use { r -> r.body?.string() } })
+                        pool.submit(Callable { pipeline.send(getRequest("/burst")).use { r -> r.body.string() } })
                     }.forEach { call -> assertEquals("ok", call.get(10, TimeUnit.SECONDS)) }
 
-                    pipeline.send(getRequest("/after")).use { r -> assertEquals("ok", r.body?.string()) }
+                    pipeline.send(getRequest("/after")).use { r -> assertEquals("ok", r.body.string()) }
                 }
             } finally {
                 pool.shutdownNow()
@@ -253,7 +245,7 @@ class OkHttpTransportContractTest : HttpTransportContract() {
     fun refusedAndEndedCallsLeaveIdleConnectionsPooled() {
         val byo = OkHttpClient()
         server.enqueue(MockResponse.Builder().body("ok").build())
-        OkHttpTransport.create(byo).use { it.execute(getRequest("/warm"), Call.NONE).use { r -> r.body?.string() } }
+        OkHttpTransport.create(byo).use { it.execute(getRequest("/warm"), Call.NONE).use { r -> r.body.string() } }
         assertEquals(1, byo.connectionPool.idleConnectionCount())
         val impatient = byo.newBuilder().readTimeout(Duration.ofMillis(200)).build()
         OkHttpTransport.create(impatient).use { transport ->
@@ -263,7 +255,9 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 // The transport cancels the OkHttp call at the call's deadline, which closes its socket.
                 val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
                 val pipeline = HttpPipeline.builder(OkHttpTransport.create(byo)).build()
-                assertInstanceOf(DeadlineExceededException::class.java, expectFailure { pipeline.send(slow, options) })
+                val timeout = expectFailure { pipeline.send(slow, options) }
+                assertInstanceOf(org.dexpace.sdk.core.errors.CallTimeoutException::class.java, timeout)
+                assertInstanceOf(DeadlineExceededException::class.java, timeout.cause)
             }
             val closedPort = ServerSocket(0).use { it.localPort }
             val refused = Request.get("http://127.0.0.1:$closedPort/")
@@ -338,7 +332,6 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             )
             val proxyOptions =
                 ProxyOptions.builder()
-                    .type(ProxyOptions.Type.HTTP)
                     .address(InetSocketAddress(proxy.hostName, proxy.port))
                     .build()
             managedTransportWithProxy(proxyOptions).use { transport ->

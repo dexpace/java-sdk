@@ -17,13 +17,10 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.RecordingSlf4jLogger
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.file.Files
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -37,11 +34,6 @@ import kotlin.test.assertTrue
  * BODY-17, BODY-41).
  */
 class RequestBodyPreviewTest {
-    @BeforeTest
-    fun installIo() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private fun newCall(): Call = Call(id = 1L, options = RequestOptions.EMPTY, clock = Clock.SYSTEM)
 
     private fun postRequest(body: RequestBody): Request =

@@ -8,6 +8,8 @@
 package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.SdkBuilder
+import org.dexpace.sdk.core.internal.immutableList
+import org.dexpace.sdk.core.internal.immutableMapValues
 import java.util.Collections
 import java.util.Objects
 
@@ -36,7 +38,7 @@ public class SecurityRequirement private constructor(
      * [other]'s alternatives.
      */
     public fun or(other: SecurityRequirement): SecurityRequirement =
-        SecurityRequirement(Collections.unmodifiableList(alternatives + other.alternatives))
+        SecurityRequirement(immutableList(alternatives + other.alternatives))
 
     /** Returns a new [Builder] prefilled with this requirement's alternatives. */
     public fun newBuilder(): Builder = Builder.from(this)
@@ -70,32 +72,14 @@ public class SecurityRequirement private constructor(
          */
         public fun addAlternative(schemes: Map<String, List<String>>): Builder =
             apply {
-                if (schemes.isEmpty()) {
-                    alternatives.add(emptyMap())
-                } else {
-                    val copy = LinkedHashMap<String, List<String>>(schemes.size)
-                    for ((scheme, scopes) in schemes) {
-                        require(scheme.isNotBlank()) { "Security scheme name must not be blank" }
-                        copy[scheme] =
-                            if (scopes.isEmpty()) {
-                                emptyList()
-                            } else {
-                                Collections.unmodifiableList(ArrayList(scopes))
-                            }
-                    }
-                    alternatives.add(Collections.unmodifiableMap(copy))
+                for (scheme in schemes.keys) {
+                    require(scheme.isNotBlank()) { "Security scheme name must not be blank" }
                 }
+                alternatives.add(immutableMapValues(schemes, ::immutableList))
             }
 
         /** Builds an immutable [SecurityRequirement] from the configured alternatives. */
-        override fun build(): SecurityRequirement =
-            SecurityRequirement(
-                if (alternatives.isEmpty()) {
-                    emptyList()
-                } else {
-                    Collections.unmodifiableList(ArrayList(alternatives))
-                },
-            )
+        override fun build(): SecurityRequirement = SecurityRequirement(immutableList(alternatives))
 
         internal companion object {
             @JvmSynthetic
@@ -124,12 +108,7 @@ public class SecurityRequirement private constructor(
             vararg scopes: String,
         ): SecurityRequirement {
             require(scheme.isNotBlank()) { "Security scheme name must not be blank" }
-            val scopeList =
-                if (scopes.isEmpty()) {
-                    emptyList()
-                } else {
-                    Collections.unmodifiableList(scopes.toList())
-                }
+            val scopeList = immutableList(scopes.asList())
             return SecurityRequirement(
                 Collections.singletonList(Collections.singletonMap(scheme, scopeList)),
             )

@@ -10,10 +10,8 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -29,11 +27,6 @@ import kotlin.test.assertTrue
  * #254, #341).
  */
 class ObservedRequestBodyTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
     fun `mediaType is delegated to the wrapped body`() {
         val type = MediaType.parse("text/plain")
@@ -65,7 +58,7 @@ class ObservedRequestBodyTest {
 
     @Test
     fun `isReplayable returns false when delegate is single-use`() {
-        val delegate = RequestBody.create(Io.provider.source("x".toByteArray()))
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("x".toByteArray()))
         val wrapper = ObservedRequestBody(delegate)
         assertFalse(wrapper.isReplayable())
     }
@@ -86,11 +79,11 @@ class ObservedRequestBodyTest {
 
     @Test
     fun `captures bytes without disturbing primary OutputStream write`() {
-        val original = RequestBody.create(OkioIoProvider.source("payload-xyz".toByteArray()))
+        val original = RequestBody.create(java.io.ByteArrayInputStream("payload-xyz".toByteArray()))
         val loggable = ObservedRequestBody(original)
 
         val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
+        val sink = Io.provider.sink(out)
         loggable.writeTo(sink)
         sink.flush()
 
@@ -114,7 +107,7 @@ class ObservedRequestBodyTest {
         val loggable = ObservedRequestBody(original)
 
         val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
+        val sink = Io.provider.sink(out)
         loggable.writeTo(sink)
         sink.flush()
 
@@ -127,11 +120,11 @@ class ObservedRequestBodyTest {
     @Test
     fun `wraps single-use source without double-consuming`() {
         val data = "single-use payload"
-        val original = RequestBody.create(OkioIoProvider.source(data.toByteArray()))
+        val original = RequestBody.create(java.io.ByteArrayInputStream(data.toByteArray()))
         val loggable = ObservedRequestBody(original)
 
         val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
+        val sink = Io.provider.sink(out)
         loggable.writeTo(sink)
         sink.flush()
 
@@ -169,8 +162,8 @@ class ObservedRequestBodyTest {
     @Test
     fun `bounded snapshot preserves full tap for later reads`() {
         val payload = "abcdefghij".repeat(100)
-        val wrapper = ObservedRequestBody(RequestBody.create(OkioIoProvider.source(payload.toByteArray())))
-        wrapper.writeTo(OkioIoProvider.sink(ByteArrayOutputStream()))
+        val wrapper = ObservedRequestBody(RequestBody.create(java.io.ByteArrayInputStream(payload.toByteArray())))
+        wrapper.writeTo(Io.provider.sink(ByteArrayOutputStream()))
 
         val preview = wrapper.snapshot(64)
         assertEquals(64, preview.size)
@@ -189,7 +182,7 @@ class ObservedRequestBodyTest {
     @Test
     fun `snapshot maxBytes clamps to MAX_BYTE_ARRAY_SIZE`() {
         val wrapper = ObservedRequestBody(RequestBody.create("tiny".toByteArray()))
-        wrapper.writeTo(OkioIoProvider.sink(ByteArrayOutputStream()))
+        wrapper.writeTo(Io.provider.sink(ByteArrayOutputStream()))
         assertContentEquals("tiny".toByteArray(), wrapper.snapshot(Int.MAX_VALUE))
     }
 
@@ -203,19 +196,23 @@ class ObservedRequestBodyTest {
     fun `toReplayable returns this when delegate is already replayable`() {
         val delegate = RequestBody.create("x".toByteArray())
         val wrapper = ObservedRequestBody(delegate)
-        assertSame(wrapper, wrapper.toReplayable(Io.provider))
+        assertSame(wrapper, wrapper.toReplayable(64L))
     }
 
     @Test
-    fun `toReplayable shares capture state so writing replayable copy populates original snapshot`() {
-        val delegate = RequestBody.create(Io.provider.source("logged-once".toByteArray()))
+    fun `toReplayable populates original wrapper capture while returning a plain replayable copy`() {
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("logged-once".toByteArray()))
         val wrapper = ObservedRequestBody(delegate)
         assertFalse(wrapper.isReplayable())
 
-        val replayable = wrapper.toReplayable(Io.provider)
+        val replayable = wrapper.toReplayable(64L)
         assertNotSame(wrapper, replayable)
         assertTrue(replayable.isReplayable())
-        assertTrue(replayable is ObservedRequestBody)
+        assertFalse(replayable is ObservedRequestBody)
+
+        // Making the replayable copy already wrote through ObservedRequestBody's TeeSink.
+        assertContentEquals("logged-once".toByteArray(), wrapper.snapshot())
+        assertEquals(11L, wrapper.totalBytesWritten)
 
         val sink1 = Io.provider.buffer()
         val sink2 = Io.provider.buffer()
@@ -224,17 +221,13 @@ class ObservedRequestBodyTest {
 
         assertContentEquals("logged-once".toByteArray(), sink1.snapshot())
         assertContentEquals("logged-once".toByteArray(), sink2.snapshot())
-        assertContentEquals("logged-once".toByteArray(), replayable.snapshot())
-        // #254: original wrapper held by LoggingStage sees bytes written via toReplayable().
-        assertContentEquals("logged-once".toByteArray(), wrapper.snapshot())
-        assertEquals(11L, wrapper.totalBytesWritten)
     }
 
     @Test
     fun `bounded wrapper caps the tap but streams the full body to the sink`() {
         val payload = "0123456789".toByteArray()
         val delegate = RequestBody.create(payload)
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = 4)
+        val wrapper = ObservedRequestBody(delegate, tapLimit = 4)
         val sink = Io.provider.buffer()
 
         wrapper.writeTo(sink)
@@ -245,19 +238,18 @@ class ObservedRequestBodyTest {
     }
 
     @Test
-    fun `bounded wrapper preserves the tap cap and shared capture across a replayable rewrite`() {
-        val delegate = RequestBody.create(Io.provider.source("0123456789".toByteArray()))
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = 3)
-        val replayable = wrapper.toReplayable(Io.provider)
-        assertTrue(replayable is ObservedRequestBody)
+    fun `bounded wrapper caps captured preview while materializing full replayable copy`() {
+        val delegate = RequestBody.create(java.io.ByteArrayInputStream("0123456789".toByteArray()))
+        val wrapper = ObservedRequestBody(delegate, tapLimit = 3)
+        val replayable = wrapper.toReplayable(64L)
+        assertFalse(replayable is ObservedRequestBody)
+
+        assertContentEquals("012".toByteArray(), wrapper.snapshot(), "wrapper preview must honor tap cap")
+        assertEquals(10L, wrapper.totalBytesWritten)
 
         val sink = Io.provider.buffer()
         replayable.writeTo(sink)
-
         assertContentEquals("0123456789".toByteArray(), sink.snapshot(), "full body must reach the sink")
-        assertContentEquals("012".toByteArray(), replayable.snapshot(), "tap cap must survive the rewrite")
-        assertContentEquals("012".toByteArray(), wrapper.snapshot(), "original wrapper must share capture")
-        assertEquals(10L, wrapper.totalBytesWritten)
     }
 
     @Test
@@ -315,7 +307,7 @@ class ObservedRequestBodyTest {
                     out.flush()
                 }
             }
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = tapLimit)
+        val wrapper = ObservedRequestBody(delegate, tapLimit = tapLimit)
         val stopReaders = java.util.concurrent.atomic.AtomicBoolean(false)
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
         val readerCount = 4
@@ -394,7 +386,7 @@ class ObservedRequestBodyTest {
         assertEquals(expected.size.toLong(), wrapper.totalBytesWritten)
 
         // Bounded tap truncates preview cleanly while preserving exact wire bytes and total count.
-        val bounded = ObservedRequestBody(delegate, Io.provider, tapLimit = 5L)
+        val bounded = ObservedRequestBody(delegate, tapLimit = 5L)
         val boundedPrimary = Io.provider.buffer()
         bounded.writeTo(boundedPrimary)
         assertContentEquals(expected, boundedPrimary.snapshot())
@@ -415,13 +407,12 @@ class ObservedRequestBodyTest {
                     out.write('!'.code)
                     out.write('?'.code)
                     out.flush()
-                    val written = sink.writeAll(OkioIoProvider.source(streamPayload))
+                    val written = sink.writeAll(Io.provider.source(streamPayload))
                     assertEquals(streamPayload.size.toLong(), written)
-                    assertSame(sink, sink.emit())
                 }
             }
         val expected = "hello-world!?".toByteArray() + streamPayload
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = 12L)
+        val wrapper = ObservedRequestBody(delegate, tapLimit = 12L)
         val primary = Io.provider.buffer()
 
         wrapper.writeTo(primary)
@@ -434,7 +425,7 @@ class ObservedRequestBodyTest {
     @Test
     fun `zero tapLimit captures nothing while forwarding full payload and negative tapLimit rejects`() {
         assertFailsWith<IllegalArgumentException> {
-            ObservedRequestBody(RequestBody.create("x".toByteArray()), Io.provider, tapLimit = -1L)
+            ObservedRequestBody(RequestBody.create("x".toByteArray()), tapLimit = -1L)
         }
         val delegate =
             object : RequestBody() {
@@ -448,14 +439,14 @@ class ObservedRequestBodyTest {
                     sink.writeString("ij", Charsets.ISO_8859_1)
                     val buf = Io.provider.buffer().apply { writeUtf8("kl") }
                     sink.write(buf, 2L)
-                    sink.writeAll(OkioIoProvider.source("mn".toByteArray()))
+                    sink.writeAll(Io.provider.source("mn".toByteArray()))
                     val out = sink.outputStream()
                     out.write('o'.code)
                     out.write("01p23".toByteArray(), 2, 1)
                     out.flush()
                 }
             }
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = 0L)
+        val wrapper = ObservedRequestBody(delegate, tapLimit = 0L)
         val primary = Io.provider.buffer()
 
         wrapper.writeTo(primary)
@@ -466,13 +457,12 @@ class ObservedRequestBodyTest {
     }
 
     @Test
-    fun `partial writes OOB ranges and direct buffer access behave safely`() {
+    fun `partial writes and OOB ranges behave safely`() {
         val delegate =
             object : RequestBody() {
                 override fun mediaType(): MediaType? = null
 
                 override fun writeTo(sink: BufferedSink) {
-                    assertFailsWith<UnsupportedOperationException> { sink.buffer }
                     val buf = Io.provider.buffer().apply { writeUtf8("012345") }
                     assertFailsWith<IllegalArgumentException> { sink.write(buf, -1L) }
                     assertFailsWith<IOException> { sink.write(buf, 7L) }
@@ -488,7 +478,7 @@ class ObservedRequestBodyTest {
                     out.write('!'.code)
                 }
             }
-        val wrapper = ObservedRequestBody(delegate, Io.provider, tapLimit = 5L)
+        val wrapper = ObservedRequestBody(delegate, tapLimit = 5L)
         val primary = Io.provider.buffer()
 
         wrapper.writeTo(primary)

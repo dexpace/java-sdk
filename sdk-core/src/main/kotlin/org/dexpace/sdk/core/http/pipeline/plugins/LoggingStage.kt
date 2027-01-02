@@ -15,7 +15,6 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.SlotStage
@@ -27,11 +26,11 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.HeaderRedactor
 import org.dexpace.sdk.core.instrumentation.LogLevel
 import org.dexpace.sdk.core.instrumentation.LoggingEvent
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
-import org.dexpace.sdk.core.instrumentation.UrlHeaderRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.closeSuppressing
@@ -103,7 +102,8 @@ internal class LoggingStage(
         if (resolveEffectiveLevel(plugin.level, call, chainAttributes) == HttpLogLevel.NONE) {
             return false
         }
-        return plugin.effectiveLogger()?.let { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) } == true
+        val logger = plugin.effectiveLogger()
+        return logger.isEnabled(LogLevel.INFO) || logger.isEnabled(LogLevel.WARN)
     }
 
     @Throws(IOException::class)
@@ -159,7 +159,7 @@ internal class LoggingStage(
         val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
         // Re-checked once per attempt in case the backend's level changed after isActiveFor, so a
         // disabled backend costs no redaction, body wrapping, clock read (PIPE-56), or event build.
-        val logger = plugin.effectiveLogger()?.takeIf { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) }
+        val logger = plugin.effectiveLogger().takeIf { it.isEnabled(LogLevel.INFO) || it.isEnabled(LogLevel.WARN) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
         val startNanos = readStartNanos(call, logger)
         val preparedReq = prepareRequestForLogging(call, request, level, maxPreview, logger)
@@ -221,7 +221,7 @@ internal class LoggingStage(
     ): LoggingResponseState {
         val body = raw.body
         val logger = ctx.logger
-        if (ctx.level != HttpLogLevel.BODY_AND_HEADERS || body == null || logger == null) {
+        if (ctx.level != HttpLogLevel.BODY_AND_HEADERS || body === ResponseBody.EMPTY || logger == null) {
             return LoggingResponseState(raw, readAheadObservation = null, mediaType = null)
         }
         val mediaType: MediaType?
@@ -286,13 +286,7 @@ internal class LoggingStage(
                         observation = observation,
                     )
                 }
-            val wrapped = raw.newBuilder().body(observedBody).build()
-            val handle = raw.abortHandle
-            if (handle != null) {
-                wrapped.abortHandle = handle
-                raw.abortHandle = null
-            }
-            LoggingResponseState(wrapped, readAheadObservation = null, mediaType = mediaType)
+            LoggingResponseState(raw.withBody(observedBody), readAheadObservation = null, mediaType = mediaType)
         } catch (t: Throwable) {
             throw closeSuppressing(raw, t)
         }
@@ -332,6 +326,7 @@ internal class LoggingStage(
  * attribute set by an upstream interceptor applies only when strictly lower than the base. Side
  * calls are capped at [HttpLogLevel.HEADERS].
  */
+@JvmSynthetic
 internal fun resolveEffectiveLevel(
     pluginLevel: HttpLogLevel,
     call: Call,
@@ -409,7 +404,7 @@ private fun logResponse(
                 .field("url.full", ctx.redactedUrl)
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("http.response.duration_ms", elapsedMs)
-                .field("response.content.length", response.body?.contentLength() ?: -1L)
+                .field("response.content.length", response.body.contentLength())
         appendRedactedHeaders(ev, response.headers, "http.response.header.", ctx, plugin)
         appendRequestBodyFields(ev, capturedRequest)
         ev.log(
@@ -524,20 +519,19 @@ private fun appendRedactedHeaders(
     val allowedHeaders = plugin.allowedHeaderLowerNames
     val allowedQuery = plugin.allowedQueryParameterLowerNames
     val secretQuery = ctx.secretQueryParams
-    headers.forEachEntry { nameLower, values ->
-        val allowed = nameLower in allowedHeaders && !ctx.call.isSecretHeader(nameLower)
-        when {
-            !allowed -> {
+    for ((nameLower, values) in headers.entries()) {
+        when (HeaderRedactor.disposition(nameLower, allowedHeaders, ctx.call.isSecretHeader(nameLower))) {
+            HeaderRedactor.Disposition.HIDE -> {
                 if (plugin.logRedactedHeaderNames) {
                     ev.field(prefix + nameLower, EventRedactor.REDACTED_VALUE)
                 }
             }
-            nameLower in UrlHeaderRedactor.urlValuedLowerNames -> {
+            HeaderRedactor.Disposition.REDACT_URL -> {
                 val rendered =
-                    UrlHeaderRedactor.redactUrlValuesPreNormalized(values, allowedQuery, secretQuery)
+                    HeaderRedactor.redactUrlValuesPreNormalized(values, allowedQuery, secretQuery)
                 ev.field(prefix + nameLower, rendered)
             }
-            else -> {
+            HeaderRedactor.Disposition.SHOW -> {
                 val rendered = if (values.size == 1) values[0] else values.joinToString(", ")
                 ev.field(prefix + nameLower, rendered)
             }
@@ -545,6 +539,7 @@ private fun appendRedactedHeaders(
     }
 }
 
+@JvmSynthetic
 internal fun logInstrumentationError(
     logger: ClientLogger,
     event: String,
@@ -565,6 +560,7 @@ internal fun logInstrumentationError(
     }
 }
 
+@JvmSynthetic
 internal fun elapsedMillis(
     clock: Clock,
     startNanos: Long,

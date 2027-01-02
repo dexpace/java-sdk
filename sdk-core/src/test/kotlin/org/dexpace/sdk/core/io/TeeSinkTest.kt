@@ -7,11 +7,9 @@
 
 package org.dexpace.sdk.core.io
 
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.Charset
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -23,21 +21,16 @@ import kotlin.test.assertTrue
  * sink and an internal tap Buffer.
  *
  * Coverage focus: every public method (write, flush, close, writeAll, writeUtf8 variants,
- * writeString, outputStream, emit), and the OutputStream returned by `outputStream()` —
+ * writeString, outputStream), and the OutputStream returned by `outputStream()` —
  * including its close() forwarding both streams.
  */
 class TeeSinkTest {
-    @BeforeTest
-    fun installProvider() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     private class Fixture {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary: BufferedSink = provider.sink(primaryOut)
         val tap: Buffer = provider.buffer()
-        val tee = TeeSink(primary, tap, provider)
+        val tee = TeeSink(primary, tap)
     }
 
     @Test
@@ -88,7 +81,7 @@ class TeeSinkTest {
     @Test
     fun `write Buffer copies prefix into tap and drains source into primary`() {
         val f = Fixture()
-        val src = OkioIoProvider.buffer().apply { writeUtf8("payload") }
+        val src = Io.provider.buffer().apply { writeUtf8("payload") }
         f.tee.write(src, 7)
         f.tee.flush()
         assertContentEquals("payload".toByteArray(), f.primaryOut.toByteArray())
@@ -100,7 +93,7 @@ class TeeSinkTest {
     @Test
     fun `writeAll mirrors a streaming source to both primary and tap`() {
         val f = Fixture()
-        val src = OkioIoProvider.source("stream-me".toByteArray())
+        val src = Io.provider.source("stream-me".toByteArray())
         val n = f.tee.writeAll(src)
         f.tee.flush()
         assertEquals("stream-me".length.toLong(), n)
@@ -167,15 +160,6 @@ class TeeSinkTest {
     }
 
     @Test
-    fun `emit forwards to primary and returns this`() {
-        val f = Fixture()
-        val ret = f.tee.writeUtf8("data").emit()
-        assertEquals(f.tee, ret)
-        // Tap captured the bytes.
-        assertContentEquals("data".toByteArray(), f.tap.snapshot())
-    }
-
-    @Test
     fun `close forwards to primary`() {
         val f = Fixture()
         f.tee.writeUtf8("captured")
@@ -236,9 +220,9 @@ class TeeSinkTest {
         // The tap must be mirrored BEFORE the primary is touched, mirroring the typed-write
         // path's drainScratch ordering. A primary-side failure mid-write must still leave the
         // attempted byte captured in the tap snapshot for body logging.
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val tap = provider.buffer()
-        val tee = TeeSink(ThrowingPrimary(), tap, provider)
+        val tee = TeeSink(ThrowingPrimary(), tap)
         val s = tee.outputStream()
         assertFailsWith<IOException> { s.write('Z'.code) }
         assertContentEquals(byteArrayOf('Z'.code.toByte()), tap.snapshot())
@@ -248,9 +232,9 @@ class TeeSinkTest {
     fun `outputStream array write captures chunk in tap even when primary throws`() {
         // Same partial-failure guarantee for the (b, off, len) overload: the failing chunk is
         // mirrored into the tap before the primary stream is forwarded the bytes.
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val tap = provider.buffer()
-        val tee = TeeSink(ThrowingPrimary(), tap, provider)
+        val tee = TeeSink(ThrowingPrimary(), tap)
         val s = tee.outputStream()
         assertFailsWith<IOException> { s.write("01234567".toByteArray(), 2, 4) }
         assertContentEquals("2345".toByteArray(), tap.snapshot())
@@ -260,11 +244,11 @@ class TeeSinkTest {
 
     @Test
     fun `tapLimit caps the tap but forwards the full payload to primary - typed write`() {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary = provider.sink(primaryOut)
         val tap = provider.buffer()
-        val tee = TeeSink(primary, tap, provider, tapLimit = 5)
+        val tee = TeeSink(primary, tap, tapLimit = 5)
 
         tee.writeUtf8("0123456789") // 10 bytes, cap is 5
         tee.flush()
@@ -277,11 +261,11 @@ class TeeSinkTest {
 
     @Test
     fun `tapLimit caps the tap across multiple writes`() {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary = provider.sink(primaryOut)
         val tap = provider.buffer()
-        val tee = TeeSink(primary, tap, provider, tapLimit = 6)
+        val tee = TeeSink(primary, tap, tapLimit = 6)
 
         tee.write("abcd".toByteArray()) // 4 bytes -> tap has "abcd"
         tee.write("efgh".toByteArray()) // 4 more -> tap fills to 6 ("abcdef"), rest forwarded only
@@ -295,13 +279,13 @@ class TeeSinkTest {
 
     @Test
     fun `tapLimit caps the tap on the write Buffer path`() {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary = provider.sink(primaryOut)
         val tap = provider.buffer()
-        val tee = TeeSink(primary, tap, provider, tapLimit = 3)
+        val tee = TeeSink(primary, tap, tapLimit = 3)
 
-        val src = OkioIoProvider.buffer().apply { writeUtf8("payload") } // 7 bytes
+        val src = Io.provider.buffer().apply { writeUtf8("payload") } // 7 bytes
         tee.write(src, 7)
         tee.flush()
 
@@ -312,11 +296,11 @@ class TeeSinkTest {
 
     @Test
     fun `tapLimit caps the tap on the outputStream path`() {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary = provider.sink(primaryOut)
         val tap = provider.buffer()
-        val tee = TeeSink(primary, tap, provider, tapLimit = 4)
+        val tee = TeeSink(primary, tap, tapLimit = 4)
 
         val s = tee.outputStream()
         s.write("ab".toByteArray()) // 2 bytes
@@ -330,11 +314,11 @@ class TeeSinkTest {
 
     @Test
     fun `zero tapLimit mirrors nothing but forwards everything`() {
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val primaryOut = ByteArrayOutputStream()
         val primary = provider.sink(primaryOut)
         val tap = provider.buffer()
-        val tee = TeeSink(primary, tap, provider, tapLimit = 0)
+        val tee = TeeSink(primary, tap, tapLimit = 0)
 
         tee.writeUtf8("anything")
         tee.flush()
@@ -344,33 +328,15 @@ class TeeSinkTest {
     }
 
     @Test
-    fun `buffer property is unsupported on TeeSink`() {
-        // Direct buffer access would write to the tap only, never the primary sink — a
-        // silent wire-body corruption. `TeeSink.buffer` rejects with a clear message
-        // pointing callers at the typed write methods instead.
-        val f = Fixture()
-        val ex = assertFailsWith<UnsupportedOperationException> { f.tee.buffer }
-        assertTrue(ex.message?.contains("TeeSink") == true)
-    }
-
-    @Test
     fun `buffer copyTo default arguments delegate to copyTo with offset and size`() {
         // Exercises the synthetic `Buffer.copyTo$default` bridge generated for the default
         // argument values declared on the interface. Without a caller using the default form,
         // `Buffer.copyTo$default` on `Buffer` stays uncovered.
-        val src: Buffer = OkioIoProvider.buffer().apply { writeUtf8("default-args") }
-        val dst: Buffer = OkioIoProvider.buffer()
+        val src: Buffer = Io.provider.buffer().apply { writeUtf8("default-args") }
+        val dst: Buffer = Io.provider.buffer()
         // 1-arg form uses offset=0, byteCount=size-offset defaults.
         src.copyTo(dst)
         assertEquals("default-args", dst.readUtf8())
-    }
-
-    @Test
-    fun `buffer property default getter returns the buffer itself for adapters`() {
-        // Buffer.buffer has default `get() = this`. Some implementations (OkioBuffer) inherit
-        // it. Reading it from inside sdk-core ensures the synthetic accessor is exercised.
-        val buf: Buffer = OkioIoProvider.buffer()
-        assertEquals(buf, buf.buffer)
     }
 
     /**
@@ -383,8 +349,6 @@ class TeeSinkTest {
      * and throw to make any accidental use obvious.
      */
     private class ThrowingPrimary : BufferedSink {
-        override val buffer: Buffer get() = throw UnsupportedOperationException()
-
         override fun outputStream(): java.io.OutputStream =
             object : java.io.OutputStream() {
                 override fun write(b: Int) {
@@ -431,8 +395,6 @@ class TeeSinkTest {
             string: String,
             charset: Charset,
         ): BufferedSink = throw UnsupportedOperationException()
-
-        override fun emit(): BufferedSink = throw UnsupportedOperationException()
     }
 
     /**
@@ -443,7 +405,6 @@ class TeeSinkTest {
      */
     private class FailingPrimary(private val real: BufferedSink) : BufferedSink {
         var shouldFail = true
-        override val buffer: Buffer get() = real.buffer
 
         override fun write(
             source: Buffer,
@@ -500,11 +461,6 @@ class TeeSinkTest {
         }
 
         override fun outputStream(): java.io.OutputStream = real.outputStream()
-
-        override fun emit(): BufferedSink {
-            real.emit()
-            return this
-        }
     }
 
     @Test
@@ -513,11 +469,11 @@ class TeeSinkTest {
         // throws, the scratch must still be cleared so the next typed write doesn't prepend
         // stale bytes from the failed attempt.
         val primaryOut = ByteArrayOutputStream()
-        val realPrimary = OkioIoProvider.sink(primaryOut)
+        val realPrimary = Io.provider.sink(primaryOut)
         val failing = FailingPrimary(realPrimary)
-        val provider = OkioIoProvider
+        val provider = Io.provider
         val tap = provider.buffer()
-        val tee = TeeSink(failing, tap, provider)
+        val tee = TeeSink(failing, tap)
 
         // First write should throw.
         assertFailsWith<IOException> { tee.writeUtf8("doomed") }
@@ -535,7 +491,7 @@ class TeeSinkTest {
     @Test
     fun `custom Tap receives mirrored slices and skipped counts across all write paths`() {
         val primaryOut = ByteArrayOutputStream()
-        val primary = OkioIoProvider.sink(primaryOut)
+        val primary = Io.provider.sink(primaryOut)
         val captured = ByteArrayOutputStream()
         var recordedTotal = 0L
         var skippedTotal = 0L
@@ -546,7 +502,7 @@ class TeeSinkTest {
                     copyCount: Long,
                     totalByteCount: Long,
                 ) {
-                    val tmp = OkioIoProvider.buffer()
+                    val tmp = Io.provider.buffer()
                     source.copyTo(tmp, 0L, copyCount)
                     captured.write(tmp.readByteArray())
                     recordedTotal += totalByteCount
@@ -572,7 +528,7 @@ class TeeSinkTest {
                     recordedTotal += byteCount
                 }
             }
-        val tee = TeeSink(primary, customTap, OkioIoProvider, tapLimit = 6L)
+        val tee = TeeSink(primary, customTap, tapLimit = 6L)
 
         tee.write("ab".toByteArray())
         tee.writeUtf8("cd")
@@ -591,8 +547,8 @@ class TeeSinkTest {
     @Test
     fun `negative tapLimit mirrors nothing and invalid buffer or array bounds reject without corrupting tap`() {
         val primaryOut = ByteArrayOutputStream()
-        val tap = OkioIoProvider.buffer()
-        val tee = TeeSink(OkioIoProvider.sink(primaryOut), tap, OkioIoProvider, tapLimit = -5L)
+        val tap = Io.provider.buffer()
+        val tee = TeeSink(Io.provider.sink(primaryOut), tap, tapLimit = -5L)
 
         tee.writeUtf8("wire-only")
         tee.flush()
@@ -600,9 +556,9 @@ class TeeSinkTest {
         assertEquals(0L, tap.size)
         assertEquals(9L, tee.totalBytesWritten)
 
-        val boundedTap = OkioIoProvider.buffer()
-        val boundedTee = TeeSink(OkioIoProvider.buffer(), boundedTap, OkioIoProvider, tapLimit = 16L)
-        val src = OkioIoProvider.buffer().apply { writeUtf8("abc") }
+        val boundedTap = Io.provider.buffer()
+        val boundedTee = TeeSink(Io.provider.buffer(), boundedTap, tapLimit = 16L)
+        val src = Io.provider.buffer().apply { writeUtf8("abc") }
         assertFailsWith<IllegalArgumentException> { boundedTee.write(src, -1L) }
         assertFailsWith<IOException> { boundedTee.write(src, 4L) }
         assertFailsWith<IndexOutOfBoundsException> { boundedTee.write("abc".toByteArray(), 2, 2) }

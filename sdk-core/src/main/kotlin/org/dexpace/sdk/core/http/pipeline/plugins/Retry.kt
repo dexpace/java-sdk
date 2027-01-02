@@ -9,13 +9,14 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.SdkBuilder
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.SlotKind
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.internal.RetryClassifier
 import java.io.IOException
 import java.time.Duration
@@ -106,7 +107,7 @@ public class Retry private constructor(
         get() = ID
 
     override fun install(builder: HttpPipeline.Builder) {
-        builder.configureRetrySlot(stage)
+        builder.configureSlot(SlotKind.RETRY, stage)
     }
 
     /** Returns a new [Builder] pre-populated with this [Retry] plugin's configuration. */
@@ -404,9 +405,11 @@ internal object DefaultRetryPredicate : RetryPredicate {
         return classifyRetryableError(error)
     }
 
+    @JvmSynthetic
     internal fun isTerminalForRetry(call: Call): Boolean =
         TransportFailures.isCancelledOrInterrupted(call) || call.isCallDeadlineExceededNow()
 
+    @JvmSynthetic
     internal fun classifyRetryableError(error: Throwable): Boolean =
         findRetryableCapability(error) ?: RetryClassifier.isRetryable(error)
 

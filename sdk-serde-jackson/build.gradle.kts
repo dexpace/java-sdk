@@ -7,6 +7,7 @@
 
 plugins {
     kotlin("jvm")
+    `java-library`
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
@@ -18,16 +19,15 @@ plugins {
 // on JDK 8+, so no toolchain override is required.
 
 dependencies {
-    implementation(project(":sdk-core"))
+    api(project(":sdk-core"))
+    api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.datatype.jsr310)
     implementation(libs.jackson.datatype.jdk8)
 
+    testImplementation(project(":sdk-plugin-testing"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter)
-    // The response-handler tests build real response bodies over the I/O seam, so they need an
-    // IoProvider implementation (OkioIoProvider) on the test classpath.
-    testImplementation(project(":sdk-io-okio3"))
     testRuntimeOnly(libs.slf4j.nop)
 }
 

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.DeadlineExceededException
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
@@ -24,7 +25,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
@@ -32,7 +32,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.recordingEventSink
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -48,13 +47,13 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -64,11 +63,6 @@ import kotlin.test.assertTrue
  */
 @Timeout(30)
 class AuthChallengeAndHardeningTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     // ---- Non-blocking onChallengeAsync & single-threaded executor deadlock regression ---------
 
     @Test
@@ -336,7 +330,7 @@ class AuthChallengeAndHardeningTest {
                     .build()
 
             val err = assertFailsWith<Throwable> { pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS) }
-            assertIs<IOException>(Futures.unwrap(err))
+            org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(Futures.unwrap(err))
             assertEquals(1, body401.closeCount, "401 response body must be closed when onChallengeAsync fails")
             val challenged = events.filterIsInstance<AuthChallenged>().single()
             assertEquals("error", challenged.reason)
@@ -866,7 +860,7 @@ class AuthChallengeAndHardeningTest {
 
             val options = RequestOptions.builder().timeout(Duration.ofMillis(250)).build()
             val err = assertFailsWith<Throwable> { pipeline.sendAsync(getRequest(), options).get(5, TimeUnit.SECONDS) }
-            assertIs<DeadlineExceededException>(Futures.unwrap(err))
+            org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(Futures.unwrap(err))
             assertTrue(fetch2Started.await(5, TimeUnit.SECONDS))
             assertTrue(fetch2Aborted.await(5, TimeUnit.SECONDS), "last waiter timeout must abort detached 401 refresh")
         } finally {
@@ -990,7 +984,11 @@ class AuthChallengeAndHardeningTest {
 
                 Thread.currentThread().interrupt()
                 try {
-                    assertFailsWith<InterruptedIOException> { pipeline.send(getRequest()) }
+                    org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                        pipeline.send(
+                            getRequest(),
+                        )
+                    }
                     assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
                 } finally {
                     Thread.interrupted()
@@ -1002,7 +1000,7 @@ class AuthChallengeAndHardeningTest {
                 )
 
                 val expiredOpts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-                assertFailsWith<DeadlineExceededException> {
+                org.dexpace.sdk.core.testing.assertFailsOnWire<DeadlineExceededException> {
                     pipeline.send(getRequest("https://api.example/expired"), expiredOpts)
                 }
                 assertEquals(0, fetches.get(), "expired sync send must not invoke credential (exec=$useExecutor)")
@@ -1168,6 +1166,159 @@ class AuthChallengeAndHardeningTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    @Test
+    fun `BearerTokenCache attachAsyncTokenStage reports VirtualMachineError to thread uncaught handler`() {
+        val fatal = OutOfMemoryError("stage-oom")
+        val failNow = AtomicBoolean(false)
+        val reported = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val reportedLatch = CountDownLatch(1)
+        val stageFuture = CompletableFuture<BearerToken>()
+        val flakyClock =
+            testClock(
+                nowFn = {
+                    if (failNow.get()) {
+                        throw fatal
+                    }
+                    Instant.EPOCH
+                },
+            )
+        val credential =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = throw UnsupportedOperationException()
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> = stageFuture
+            }
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport())
+                .clock(flakyClock)
+                .executor(Executor(Runnable::run))
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
+                .build()
+        val call =
+            Call(
+                id = 6021L,
+                options = RequestOptions.EMPTY,
+                clock = flakyClock,
+                plan = pipeline.plan,
+                initialRequest = getRequest(),
+            ).apply { markAsync() }
+        val waiter = bearer.authenticateAsync(getRequest(), call, emptyList()).toCompletableFuture()
+
+        // Flip clock to throw fatal only after authenticateAsync has attached to stageFuture.
+        failNow.set(true)
+        val completer =
+            Thread {
+                stageFuture.complete(BearerToken("tok", Instant.parse("2030-01-01T00:00:00Z")))
+            }.apply {
+                uncaughtExceptionHandler =
+                    Thread.UncaughtExceptionHandler { _, e ->
+                        reported.set(e)
+                        reportedLatch.countDown()
+                    }
+            }
+        completer.start()
+        completer.join(5_000)
+
+        assertTrue(reportedLatch.await(5, TimeUnit.SECONDS), "reportFatal must invoke handler")
+        assertSame(fatal, reported.get())
+        val failure =
+            assertFailsWith<java.util.concurrent.ExecutionException> {
+                waiter.get(5, TimeUnit.SECONDS)
+            }
+        assertSame(fatal, failure.cause)
+    }
+
+    @Test
+    fun `BearerTokenCache attachAsyncListener reports VirtualMachineError to thread uncaught handler`() {
+        val fatal = OutOfMemoryError("listener-oom")
+        val reported = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val reportedLatch = CountDownLatch(1)
+        val fetchEntered = CountDownLatch(1)
+        val failNow = AtomicBoolean(false)
+        val flakyClock =
+            testClock(
+                nowFn = {
+                    if (failNow.get()) {
+                        throw fatal
+                    }
+                    Instant.EPOCH
+                },
+            )
+        val credential =
+            TokenCredential { _, _ ->
+                fetchEntered.countDown()
+                Thread.sleep(TimeUnit.SECONDS.toMillis(5))
+                BearerToken("tok", null)
+            }
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val auth =
+            Auth.builder()
+                .addAuthenticator(bearer)
+                .defaultSecurity(SecurityRequirement.of("oauth"))
+                .build()
+        val runnerPipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                .clock(ManualClock(Instant.EPOCH))
+                .install(auth)
+                .build()
+        val waiterPipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                .clock(flakyClock)
+                .executor(Executor(Runnable::run))
+                .install(auth)
+                .build()
+
+        // Run the blocking fetch on a dedicated thread with a recording uncaught-exception handler;
+        // interrupting it causes sharedOutcome to complete on that thread and trigger attachAsyncListener.
+        val runnerThread =
+            Thread {
+                runCatching { runnerPipeline.send(getRequest()).close() }
+            }.apply {
+                uncaughtExceptionHandler =
+                    Thread.UncaughtExceptionHandler { _, e ->
+                        reported.set(e)
+                        reportedLatch.countDown()
+                    }
+            }
+        runnerThread.start()
+        assertTrue(fetchEntered.await(5, TimeUnit.SECONDS))
+
+        val waiterCall =
+            Call(
+                id = 6022L,
+                options = RequestOptions.EMPTY,
+                clock = flakyClock,
+                plan = waiterPipeline.plan,
+                initialRequest = getRequest(),
+            ).apply { markAsync() }
+        val waiter = bearer.authenticateAsync(getRequest(), waiterCall, emptyList()).toCompletableFuture()
+        assertEquals(2, bearer.activeWaiterCount(emptyList()))
+
+        failNow.set(true)
+        runnerThread.interrupt()
+        runnerThread.join(5_000)
+
+        assertTrue(reportedLatch.await(5, TimeUnit.SECONDS), "reportFatal must invoke handler")
+        assertSame(fatal, reported.get())
+        val failure =
+            assertFailsWith<java.util.concurrent.ExecutionException> {
+                waiter.get(5, TimeUnit.SECONDS)
+            }
+        assertSame(fatal, failure.cause)
     }
 
     // ---- Helpers ------------------------------------------------------------------------------

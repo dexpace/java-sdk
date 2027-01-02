@@ -11,13 +11,14 @@ import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.NetworkException
+import org.dexpace.sdk.core.client.RetryClassifiable
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.CallStarted
@@ -37,20 +38,16 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.ContextSnapshot
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlSyntax
-import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.ManualClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.withMdcAdapter
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
 import java.io.IOException
@@ -73,7 +70,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiConsumer
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -89,15 +85,10 @@ import kotlin.test.assertTrue
  * non-blocking `asTransport()`, `sendDirectPassthrough` parity, async thread-interrupt hygiene,
  * `Suspensions` error/VME/boundary handling, `RetryStage` overflow safety, `FetchBoundSender`
  * cleanup, idle `Monitor` zero-frame detection, `Sender.sendAsync` MDC propagation, and
- * `Headers.forEachEntry`.
+ * `Headers.entries()`.
  */
 class SecurityEngineRegressionTest {
     private val directExecutor: Executor = Executor { it.run() }
-
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
 
     private fun getRequest(url: String): Request = Request.builder().method(Method.GET).url(URL(url)).build()
 
@@ -519,7 +510,9 @@ class SecurityEngineRegressionTest {
         // Pre-interrupted thread fails before invoking transport.execute
         Thread.currentThread().interrupt()
         try {
-            assertFailsWith<InterruptedIOException> { bare.send(getRequest("https://api.example/fp1")) }
+            org.dexpace.sdk.core.testing.assertFailsOnWire<InterruptedIOException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
             assertEquals(0, dispatched.get(), "sendDirectPassthrough must check interrupt before dispatching")
             assertTrue(Thread.interrupted(), "interrupt flag must remain set")
         } finally {
@@ -529,12 +522,18 @@ class SecurityEngineRegressionTest {
         // Plain IOException is classified as retryable NetworkException
         val plain = IOException("connection reset")
         transport.nextError = plain
-        val classified = assertFailsWith<NetworkException> { bare.send(getRequest("https://api.example/fp1")) }
+        val classified =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<NetworkException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
         assertSame(plain, classified.cause)
 
         // Non-retryable RetryClassifiable IOException is preserved unchanged
         transport.nextError = nonRetryable
-        val preserved = assertFailsWith<IOException> { bare.send(getRequest("https://api.example/fp1")) }
+        val preserved =
+            org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> {
+                bare.send(getRequest("https://api.example/fp1"))
+            }
         assertSame(nonRetryable, preserved)
     }
 
@@ -770,7 +769,7 @@ class SecurityEngineRegressionTest {
                 .clock(clock)
                 .scheduler(scheduler)
                 .executor(directExecutor)
-                .configureRetrySlot(delaySlot)
+                .withSlot(SlotKind.RETRY, delaySlot)
                 .build()
         val future =
             pipeline.sendAsync(
@@ -922,15 +921,13 @@ class SecurityEngineRegressionTest {
         return status to seenInHandler.get()
     }
 
-    // ---- 10. Headers.forEachEntry ----
+    // ---- 10. Headers.entries() and isEmpty() ----
 
     @Test
-    fun `Headers forEachEntry matches entries order and isEmpty reflects header presence`() {
+    fun `Headers entries preserves order and isEmpty reflects header presence`() {
         val empty = Headers.builder().build()
         assertTrue(empty.isEmpty())
-        var visitedEmpty = 0
-        empty.forEachEntry { _, _ -> visitedEmpty += 1 }
-        assertEquals(0, visitedEmpty)
+        assertTrue(empty.entries().isEmpty())
 
         val populated =
             Headers.builder()
@@ -939,8 +936,9 @@ class SecurityEngineRegressionTest {
                 .set("X-Second", "c")
                 .build()
         assertFalse(populated.isEmpty())
-        val collected = LinkedHashMap<String, List<String>>()
-        populated.forEachEntry { name, values -> collected[name] = values }
-        assertEquals(populated.entries().associate { it.key to it.value }, collected)
+        assertEquals(
+            listOf("x-first" to listOf("a", "b"), "x-second" to listOf("c")),
+            populated.entries().map { it.key to it.value },
+        )
     }
 }

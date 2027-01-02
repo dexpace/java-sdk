@@ -82,8 +82,8 @@ class NullSpiResultTest {
         val (sync, async) = sendBoth(pipeline, get)
 
         for (failure in listOf(sync, async)) {
-            assertIs<IOException>(failure)
-            assertTrue(failure.message.orEmpty().contains("null response"), failure.toString())
+            val wire = org.dexpace.sdk.core.testing.unwrapWireCause<IOException>(failure)
+            assertTrue(wire.message.orEmpty().contains("null response"), wire.toString())
         }
         assertEquals(4, sends.get(), "two sends per call: the first attempt and one retry")
     }
@@ -94,7 +94,7 @@ class NullSpiResultTest {
         val transport = HttpTransport { _, _ -> sends.incrementAndGet().let { javaNull<Response>() } }
         val pipeline = HttpPipeline.builder(transport).install(noWaitRetry(0)).build()
 
-        assertFailsWith<IOException> { pipeline.send(get) }
+        org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(get) }
         assertEquals(1, sends.get())
     }
 
@@ -103,7 +103,7 @@ class NullSpiResultTest {
         val transport = HttpTransport { _, _ -> javaNull<Response>() }
         val pipeline = HttpPipeline.builder(transport).remove(Redirect.ID).remove(Retry.ID).build()
 
-        val failure = assertFailsWith<IOException> { pipeline.send(get) }
+        val failure = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(get) }
         assertTrue(failure.message.orEmpty().contains("null response"), failure.toString())
     }
 
@@ -183,7 +183,7 @@ class NullSpiResultTest {
                 .onFailure(Position.CALL) { _, _ -> javaNull() }
                 .build()
 
-        val failure = assertFailsWith<IOException> { pipeline.send(get) }
+        val failure = org.dexpace.sdk.core.testing.assertFailsOnWire<IOException> { pipeline.send(get) }
         assertEquals("boom", failure.message)
         val noted = failure.suppressed.single()
         assertIs<IllegalStateException>(noted)

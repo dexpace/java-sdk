@@ -8,16 +8,20 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.http.response.exception.RetryClassifiable
 import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
 import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /**
  * Shared pre-send checks and failure classification for [HttpTransport] implementations.
@@ -30,6 +34,7 @@ import java.util.concurrent.CancellationException
  */
 public object TransportFailures {
     private const val JDK_HTTP_TIMEOUT_CLASS = "java.net.http.HttpTimeoutException"
+    private const val JDK_HTTP_CONNECT_TIMEOUT_CLASS = "java.net.http.HttpConnectTimeoutException"
 
     /**
      * Checks [call]'s cancellation flag, deadlines, and the current thread's interrupt status
@@ -74,40 +79,49 @@ public object TransportFailures {
      * 1. [call] cancelled → [InterruptedIOException] (preserving [error] as cause).
      * 2. Call deadline passed → [DeadlineExceededException].
      * 3. Current thread interrupted (blocking calls only) → [InterruptedIOException] (flag kept).
-     * 4. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
-     *    retryable [NetworkException].
-     * 5. An [IOException] already implementing [RetryClassifiable] or carrying a non-retryable [RetryClassifiable]
-     *    cause → preserved unchanged; any other [IOException] → retryable [NetworkException].
+     * 4. Pre-request connect failures ([UnknownHostException], [ConnectException],
+     *    [NoRouteToHostException], `java.net.http.HttpConnectTimeoutException`) → retryable
+     *    [NetworkException] with `mayHaveReachedServer = false`.
+     * 5. Certificate / peer verification failures ([SSLPeerUnverifiedException], or an
+     *    [SSLException] carrying a [CertificateException] anywhere in its cause chain) →
+     *    non-retryable [NetworkException] with `mayHaveReachedServer = false`.
+     * 6. [ProtocolException] → non-retryable [NetworkException] with `mayHaveReachedServer = true`.
+     * 7. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
+     *    retryable [NetworkException] with `mayHaveReachedServer = true`.
+     * 8. An [IOException] already implementing [RetryClassifiable] or carrying a non-retryable
+     *    [RetryClassifiable] cause → preserved unchanged; any other [IOException] → retryable
+     *    [NetworkException] with `mayHaveReachedServer = true`.
      */
     @JvmStatic
     public fun classify(
         error: IOException,
         call: Call,
-    ): IOException = classify(error, call, isInterrupted = !call.isAsync && Thread.currentThread().isInterrupted)
+    ): IOException =
+        classifyInternal(
+            error = error,
+            call = call,
+            isInterrupted = !call.isAsync && Thread.currentThread().isInterrupted,
+            allowProvenNotReached = true,
+        )
 
-    private fun classify(
+    /**
+     * Engine-side classification for a raw [IOException] that a transport let escape without
+     * classifying itself. Never proves `mayHaveReachedServer = false` for raw connect or
+     * certificate exceptions (since a raw exception may originate from a nested hook or backup
+     * client after the server was already reached), while preserving a [NetworkException] that a
+     * transport already classified as `mayHaveReachedServer = false`.
+     */
+    @JvmSynthetic
+    internal fun classifyFromEngine(
         error: IOException,
         call: Call,
-        isInterrupted: Boolean,
     ): IOException =
-        when {
-            call.isCancelled -> asCancellationException(error, CALL_CANCELLED)
-            call.isCallDeadlineExceededNow() ->
-                if (error is DeadlineExceededException) {
-                    error
-                } else {
-                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, error)
-                }
-            isInterrupted -> asCancellationException(error, error.message ?: CALL_INTERRUPTED)
-            isTimeoutFailure(error) || call.isAttemptDeadlineExceededNow() ->
-                if (error is NetworkException) {
-                    error
-                } else {
-                    NetworkException(messageOf(error) ?: ATTEMPT_DEADLINE_EXCEEDED, error)
-                }
-            error is RetryClassifiable || hasNonRetryableCause(error) -> error
-            else -> NetworkException(messageOf(error), error)
-        }
+        classifyInternal(
+            error = error,
+            call = call,
+            isInterrupted = !call.isAsync && Thread.currentThread().isInterrupted,
+            allowProvenNotReached = false,
+        )
 
     /**
      * Classifies an asynchronously delivered transport failure (potentially wrapped in
@@ -123,9 +137,32 @@ public object TransportFailures {
     public fun classifyAsync(
         error: Throwable,
         call: Call,
+    ): Throwable = classifyAsyncInternal(error, call, allowProvenNotReached = true)
+
+    /**
+     * Engine-side async classification counterpart to [classifyFromEngine]: never proves
+     * `mayHaveReachedServer = false` for raw exceptions while preserving a [NetworkException] a
+     * transport already constructed with `mayHaveReachedServer = false`.
+     */
+    @JvmSynthetic
+    internal fun classifyAsyncFromEngine(
+        error: Throwable,
+        call: Call,
+    ): Throwable = classifyAsyncInternal(error, call, allowProvenNotReached = false)
+
+    private fun classifyAsyncInternal(
+        error: Throwable,
+        call: Call,
+        allowProvenNotReached: Boolean,
     ): Throwable =
         when (val cause = Futures.unwrap(error)) {
-            is IOException -> classify(cause, call, isInterrupted = false)
+            is IOException ->
+                classifyInternal(
+                    error = cause,
+                    call = call,
+                    isInterrupted = false,
+                    allowProvenNotReached = allowProvenNotReached,
+                )
             is UncheckedIOException -> classifyUncheckedIo(cause, call)
             is CancellationException ->
                 when {
@@ -134,6 +171,52 @@ public object TransportFailures {
                     else -> error
                 }
             else -> error
+        }
+
+    private fun classifyInternal(
+        error: IOException,
+        call: Call,
+        isInterrupted: Boolean,
+        allowProvenNotReached: Boolean,
+    ): IOException =
+        when {
+            call.isCancelled -> asCancellationException(error, CALL_CANCELLED)
+            call.isCallDeadlineExceededNow() ->
+                if (error is DeadlineExceededException) {
+                    error
+                } else {
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, error)
+                }
+            isInterrupted -> asCancellationException(error, error.message ?: CALL_INTERRUPTED)
+            isConnectFailure(error) ->
+                NetworkException(
+                    message = messageOf(error),
+                    cause = error,
+                    isRetryable = true,
+                    mayHaveReachedServer = !allowProvenNotReached,
+                )
+            isCertificateFailure(error) ->
+                NetworkException(
+                    message = messageOf(error),
+                    cause = error,
+                    isRetryable = false,
+                    mayHaveReachedServer = !allowProvenNotReached,
+                )
+            error is ProtocolException ->
+                NetworkException(
+                    message = messageOf(error),
+                    cause = error,
+                    isRetryable = false,
+                    mayHaveReachedServer = true,
+                )
+            isTimeoutFailure(error) || call.isAttemptDeadlineExceededNow() ->
+                if (error is NetworkException) {
+                    error
+                } else {
+                    NetworkException(messageOf(error) ?: ATTEMPT_DEADLINE_EXCEEDED, error)
+                }
+            error is RetryClassifiable || hasNonRetryableCause(error) -> error
+            else -> NetworkException(messageOf(error), error)
         }
 
     /**
@@ -178,7 +261,13 @@ public object TransportFailures {
         when {
             call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
             call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
-            else -> NetworkException(cause.message, cause)
+            else ->
+                NetworkException(
+                    message = cause.message,
+                    cause = cause,
+                    isRetryable = !hasNonRetryableCause(cause),
+                    mayHaveReachedServer = true,
+                )
         }
 
     /**
@@ -208,8 +297,72 @@ public object TransportFailures {
             InterruptedIOException(fallbackMessage).apply { initCause(error) }
         }
 
+    private fun isConnectFailure(error: IOException): Boolean =
+        error is UnknownHostException ||
+            error is ConnectException ||
+            error is NoRouteToHostException ||
+            isInstanceByName(error.javaClass, JDK_HTTP_CONNECT_TIMEOUT_CLASS)
+
+    private fun isCertificateFailure(error: IOException): Boolean =
+        error is SSLPeerUnverifiedException ||
+            (error is SSLException && hasCertificateExceptionCause(error))
+
     private fun isTimeoutFailure(error: IOException): Boolean =
         error is SocketTimeoutException || error.javaClass.name == JDK_HTTP_TIMEOUT_CLASS
+
+    private fun isInstanceByName(
+        cls: Class<*>,
+        targetName: String,
+    ): Boolean {
+        var cur: Class<*>? = cls
+        while (cur != null) {
+            if (cur.name == targetName) {
+                return true
+            }
+            cur = cur.superclass
+        }
+        return false
+    }
+
+    private fun hasCertificateExceptionCause(root: Throwable): Boolean {
+        val first = root.cause ?: return false
+        return when {
+            first === root -> false
+            first is CertificateException -> true
+            else -> hasCertificateExceptionDeepCause(root, first)
+        }
+    }
+
+    private fun hasCertificateExceptionDeepCause(
+        root: Throwable,
+        first: Throwable,
+    ): Boolean {
+        val second = first.cause
+        return when {
+            second == null || second === root || second === first -> false
+            second is CertificateException -> true
+            else -> scanDeepCertificateCause(root, first, second)
+        }
+    }
+
+    private fun scanDeepCertificateCause(
+        root: Throwable,
+        first: Throwable,
+        second: Throwable,
+    ): Boolean {
+        var cur: Throwable? = second.cause ?: return false
+        val seen = IdentityHashMap<Throwable, Boolean>()
+        seen[root] = java.lang.Boolean.TRUE
+        seen[first] = java.lang.Boolean.TRUE
+        seen[second] = java.lang.Boolean.TRUE
+        while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
+            if (cur is CertificateException) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
 
     private fun hasNonRetryableCause(error: Throwable): Boolean {
         val first = error.cause

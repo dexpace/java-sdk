@@ -9,12 +9,9 @@ package org.dexpace.sdk.transport.jdkhttp
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.io.okio.OkioIoProvider
 import java.net.URL
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -28,17 +25,11 @@ import kotlin.test.assertTrue
  * native cause, whose message would quote the raw URL.
  */
 class JdkUrlFailureRedactionTest {
-    @BeforeTest
-    fun setUp() {
-        Io.installProvider(OkioIoProvider)
-    }
-
     @Test
-    fun `a URL java net URI rejects names the reason and the index into the unredacted URL`() {
-        assertRejected(
+    fun `a URL java net URI rejects names the reason, position, and origin only at Request construction`() {
+        assertRejectedAtRequestBuild(
             "https://u:S3CR3T@localhost:1/search?q=a b&api_key=planted",
-            "Invalid request URI (Illegal character in query at index 39 of the unredacted URL): " +
-                "https://***:***@localhost:1/search?q=***&api_key=***",
+            "Invalid URL (Illegal character in query at index 39): https://localhost:1",
         )
     }
 
@@ -46,18 +37,18 @@ class JdkUrlFailureRedactionTest {
     fun `an http URL java net URI reads no host from names the missing host`() {
         assertRejected(
             "https://\u0131bm.example/x?api_key=planted",
-            "Unsupported request URI (missing host): https://\u0131bm.example/x?api_key=***",
+            "Unsupported request URI (missing host): https://\u0131bm.example",
         )
     }
 
     @Test
     fun `a URL with an empty host is named by the malformed-url sentinel`() {
         // An http/https URL with no authority uses UrlRedactor's malformed-url sentinel; a two-'@'
-        // authority is masked by UrlRedactor directly without leaking any userinfo.
+        // authority strips userinfo to origin only without leaking any userinfo or path.
         assertRejected("http:/u:S3CR3T@localhost:1/p", "Unsupported request URI (missing host): [malformed url]")
         assertRejected(
             "https://bob@corp.com:S3CR3T@api.example/x",
-            "Unsupported request URI (missing host): https://***:***@api.example/x",
+            "Unsupported request URI (missing host): https://api.example",
         )
     }
 
@@ -65,21 +56,31 @@ class JdkUrlFailureRedactionTest {
     fun `a scheme other than http or https is named before a missing host`() {
         assertRejected(
             "ftp://u:S3CR3T@localhost/p?api_key=planted",
-            "Unsupported request URI (scheme 'ftp' is not http or https): ftp://***:***@localhost/p?api_key=***",
+            "Unsupported request URI (scheme 'ftp' is not http or https): ftp://localhost",
         )
         assertRejected(
             "file:/etc/passwd?api_key=planted",
-            "Unsupported request URI (scheme 'file' is not http or https): file:/etc/passwd?api_key=***",
+            "Unsupported request URI (scheme 'file' is not http or https): [malformed url]",
         )
     }
 
     @Test
-    fun `a semicolon pair after an allow-listed parameter is redacted in the message`() {
-        assertRejected(
+    fun `a semicolon pair after an allow-listed parameter is never echoed when Request rejects non-URI query`() {
+        assertRejectedAtRequestBuild(
             "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
-            "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
-                "https://localhost:1/p?api-version=***&q=***",
+            "Invalid URL (Illegal character in query at index 50): https://localhost:1",
         )
+    }
+
+    private fun assertRejectedAtRequestBuild(
+        url: String,
+        expectedMessage: String,
+        secrets: List<String> = listOf("S3CR3T", "planted"),
+    ) {
+        val fromUrl = assertFailsWith<IllegalArgumentException>("url(URL($url))") { Request.builder().url(URL(url)) }
+        assertRedacted(fromUrl, expectedMessage, secrets, "url(URL($url))")
+        val fromString = assertFailsWith<IllegalArgumentException>("url($url)") { Request.builder().url(url) }
+        assertRedacted(fromString, expectedMessage, secrets, "url($url)")
     }
 
     private fun assertRejected(
