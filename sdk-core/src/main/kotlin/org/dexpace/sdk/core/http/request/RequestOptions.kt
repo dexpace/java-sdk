@@ -163,6 +163,13 @@ public class RequestOptions private constructor(
         /**
          * Sets the whole-call timeout override, or clears it when [timeout] is `null`.
          *
+         * Without an [attemptTimeout], one attempt may use all of it and leave no time for a retry. Either
+         * takes the place of the transport's own limit on the wait for response headers, such as OkHttp's
+         * read timeout, shorter or longer. The transport's other limits still apply: on connecting, on
+         * reading the body and, with OkHttp, on writing the request and on the whole OkHttp call. A duration
+         * too large to add to the clock, such as `Duration.ofMillis(Long.MAX_VALUE)`, sets no deadline, so
+         * the transport's own limit applies.
+         *
          * @throws IllegalArgumentException if [timeout] is zero or negative.
          */
         public fun timeout(timeout: Duration?): Builder =
@@ -175,7 +182,8 @@ public class RequestOptions private constructor(
 
         /**
          * Sets the per-attempt timeout override, or clears it when [attemptTimeout] is `null`.
-         * It can shorten a transport's own timeouts, such as OkHttp's read timeout, but not extend them.
+         * It takes the place of the transport's own limit on the wait for response headers, as [timeout]
+         * does; the one that ends first counts.
          *
          * @throws IllegalArgumentException if [attemptTimeout] is zero or negative.
          */

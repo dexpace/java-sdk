@@ -25,6 +25,7 @@ import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.UrlSyntax
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.toPositiveMillis
+import org.dexpace.sdk.transport.okhttp.internal.HeaderWait
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.RetryAfterMask
@@ -47,8 +48,9 @@ import okhttp3.Call as OkCall
  * dispatcher imposes a per-host concurrency cap and spins up a second thread per call. For each
  * attempt, [execute] checks [TransportFailures.checkBeforeSend], registers `okCall.cancel()` on
  * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remainingTime] is
- * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
- * timeout.
+ * non-null that exits as soon as response headers arrive. That deadline, shorter or longer, takes the
+ * place of OkHttp's own read timeout until then; body reads keep OkHttp's, and so does connecting
+ * through a proxy or over TLS. The connect, write and OkHttp call timeouts still apply to every attempt.
  *
  * **Interrupt and close behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore
  * `Thread.interrupt()` once connected, so a synchronous caller's interrupt aborts the exchange
@@ -92,8 +94,9 @@ public class OkHttpTransport private constructor(
 
     /**
      * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
-     * [Call.remainingTime] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
-     * keep OkHttp's read timeout (SD-30).
+     * [Call.remainingTime], when the call has a deadline, via an [AsyncTimeout] that exits as soon as
+     * headers arrive. OkHttp's read timeout bounds that wait only without a deadline, and body reads
+     * always (SD-30).
      */
     @Throws(IOException::class)
     override fun execute(
@@ -102,10 +105,12 @@ public class OkHttpTransport private constructor(
     ): Response {
         TransportFailures.checkBeforeSend(call)
         val okRequest = requestAdapter.adapt(request)
-        val okCall = client.newCall(okRequest)
+        val remaining = call.remainingTime()
+        val headerWait = remaining?.let { HeaderWait(it) }
+        val okCall = client.newCall(headerWait?.attachTo(okRequest) ?: okRequest)
         val abortHook = Runnable { okCall.cancel() }
         call.onAbort(abortHook)
-        val watchdog = armHeaderWatchdog(okCall, call)
+        val watchdog = headerWait?.let { armHeaderWatchdog(okCall, it, remaining) }
         var exited = false
         var timedOut = false
         val okResponse =
@@ -114,9 +119,10 @@ public class OkHttpTransport private constructor(
             } catch (e: IOException) {
                 exited = true
                 timedOut = exitWatchdog(watchdog)
-                if (!okCall.isCanceled() && isStaleOrResetConnection(e)) {
-                    // OkHttp checks no pooled connection before a GET, and a server closes its idle ones together,
-                    // so each retry would otherwise pick the next dead one.
+                // OkHttp checks no pooled connection before a GET, and a server closes its idle ones together,
+                // so each retry would otherwise pick the next dead one.
+                val isConnectionBroken = !okCall.isCanceled() && isStaleOrResetConnection(e)
+                if (isConnectionBroken || (timedOut && isConnectionUnchecked(e, headerWait))) {
                     client.connectionPool.evictAll()
                 }
                 throw classifyWithWatchdog(e, call, timedOut)
@@ -155,15 +161,14 @@ public class OkHttpTransport private constructor(
 
     private fun armHeaderWatchdog(
         okCall: OkCall,
-        call: Call,
-    ): HeaderTimeout? {
-        val remaining = call.remainingTime() ?: return null
-        return HeaderTimeout(okCall).apply {
+        headerWait: HeaderWait,
+        remaining: Duration,
+    ): HeaderTimeout =
+        HeaderTimeout(okCall, headerWait).apply {
             // Okio's AsyncTimeout reads 0 as "no timeout" and rejects a negative one (SD-30).
             timeout(toPositiveMillis(remaining), TimeUnit.MILLISECONDS)
             enter()
         }
-    }
 
     // `fired` is what cancelled the call. Okio 3.17's `exit()` already reports a timeout that fired, so
     // no input tells the two apart today; reading both keeps the classification tied to the cancel
@@ -195,9 +200,23 @@ public class OkHttpTransport private constructor(
             generateSequence<Throwable>(error) { it.cause }
                 .any { it is EOFException || it.javaClass == SocketException::class.java }
 
-    /** Per-attempt Okio watchdog that cancels [okCall] if response headers do not arrive in time. */
+    /**
+     * Whether the watchdog's cancel, which [error] then tells of, came before the stream's own timeout, which
+     * would have had OkHttp check the HTTP/2 connection. So it does when sending the request took long.
+     */
+    private fun isConnectionUnchecked(
+        error: IOException,
+        headerWait: HeaderWait?,
+    ): Boolean = headerWait?.endsByHttp2ReadTimeout == true && error !is SocketTimeoutException
+
+    /**
+     * Per-attempt Okio watchdog that cancels [okCall] if response headers do not arrive in time. Where
+     * the stream's own timeout is due at the same moment, it first leaves that a little time to end the wait, as
+     * only that makes OkHttp check an HTTP/2 connection ([HeaderWait.endsByHttp2ReadTimeout]).
+     */
     private class HeaderTimeout(
         private val okCall: OkCall,
+        private val headerWait: HeaderWait,
     ) : AsyncTimeout() {
         @Volatile
         var fired: Boolean = false
@@ -205,8 +224,20 @@ public class OkHttpTransport private constructor(
 
         override fun timedOut() {
             fired = true
-            okCall.cancel()
+            if (headerWait.endsByHttp2ReadTimeout) {
+                // Never exited: the attempt fails either way, and cancelling a call that has ended does nothing.
+                CancelTimeout(okCall).apply {
+                    timeout(HTTP2_STREAM_TIMEOUT_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+                    enter()
+                }
+            } else {
+                okCall.cancel()
+            }
         }
+    }
+
+    private class CancelTimeout(private val okCall: OkCall) : AsyncTimeout() {
+        override fun timedOut() = okCall.cancel()
     }
 
     /**
@@ -278,6 +309,8 @@ public class OkHttpTransport private constructor(
          */
         private val log = ClientLogger("org.dexpace.sdk.transport.okhttp.OkHttpTransport")
 
+        private const val HTTP2_STREAM_TIMEOUT_GRACE_MILLIS: Long = 100L
+
         /**
          * BYO factory: wrap a caller-supplied [OkHttpClient].
          *
@@ -302,6 +335,16 @@ public class OkHttpTransport private constructor(
          * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`
          * is suppressed while leaving caller interceptors and the SDK response observing the real
          * `Retry-After` header.
+         *
+         * **Read timeout.** [client]'s read timeout bounds body reads, a TLS handshake, a proxy's answer
+         * to `CONNECT`, and the wait for response headers of a call with no deadline. A call's
+         * `RequestOptions.timeout` or `attemptTimeout` takes its place for that wait, shorter or longer.
+         * When such a longer wait runs out on an HTTP/2 connection that OkHttp had no time to check, as
+         * after a slow upload, the transport evicts the idle connections of [client]'s pool as well.
+         *
+         * **TLS connections are not shared with [client]'s own calls.** To bound the handshake, the
+         * derived client wraps [client]'s `sslSocketFactory`, and OkHttp reuses a TLS connection only
+         * between clients with equal factories. Transports made from the same [client] do share them.
          *
          * **Proxy authentication stays the caller's.** OkHttp hands the client's
          * `proxyAuthenticator` every 407 a call receives on a route through an HTTP proxy, a 407
@@ -342,7 +385,7 @@ public class OkHttpTransport private constructor(
             client: OkHttpClient,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.WARN_ONCE_PER_HEADER,
         ): OkHttpTransport {
-            val derived = client.newBuilder().disableNativeFollowUps().build()
+            val derived = client.newBuilder().disableNativeFollowUps().build().boundHandshakes()
             return OkHttpTransport(derived, owned = false, droppedHeaderLogging = droppedHeaderLogging)
         }
 
@@ -363,8 +406,18 @@ public class OkHttpTransport private constructor(
                 retryOnConnectionFailure(false)
                 authenticator(Authenticator.NONE)
                 networkInterceptors().add(0, RetryAfterMask.maskInterceptor)
+                networkInterceptors().add(HeaderWait.restoreInterceptor)
+                interceptors().add(HeaderWait.raiseInterceptor)
                 interceptors().add(RetryAfterMask.restoreInterceptor)
             }
+
+        /** This client with [HeaderWait.boundHandshakes] in force, or itself when it makes no TLS connections. */
+        private fun OkHttpClient.boundHandshakes(): OkHttpClient {
+            val trustManager = x509TrustManager ?: return this
+            return newBuilder()
+                .sslSocketFactory(HeaderWait.boundHandshakes(sslSocketFactory), trustManager)
+                .build()
+        }
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after
@@ -410,7 +463,10 @@ public class OkHttpTransport private constructor(
 
         /**
          * Sets the socket read timeout (longest gap between bytes arriving). Defaults to OkHttp's
-         * 10 s idle read timeout; `Duration.ZERO` disables the read timeout for quiet streams.
+         * 10 s idle read timeout; `Duration.ZERO` disables the read timeout for quiet streams. A call
+         * with a `RequestOptions.timeout` or `attemptTimeout` waits for its response headers as long as
+         * that allows; this timeout still bounds its body reads, a TLS handshake and a proxy's answer to
+         * `CONNECT`.
          */
         public fun readTimeout(timeout: Duration): Builder = apply { readTimeout = timeout }
 
@@ -466,7 +522,7 @@ public class OkHttpTransport private constructor(
             writeTimeout?.let { okBuilder.writeTimeout(it) }
             callTimeout?.let { okBuilder.callTimeout(it) }
             proxy?.let { applyProxy(okBuilder, it) }
-            val client = okBuilder.disableNativeFollowUps().build()
+            val client = okBuilder.disableNativeFollowUps().build().boundHandshakes()
             return OkHttpTransport(client, owned = true, droppedHeaderLogging = droppedHeaderLogging)
         }
 

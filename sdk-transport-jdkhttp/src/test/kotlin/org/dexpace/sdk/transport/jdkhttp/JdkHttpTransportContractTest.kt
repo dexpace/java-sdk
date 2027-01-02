@@ -1041,7 +1041,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
 
     /**
      * A response timeout of the transport's own ends an upload that stalls, not one that is long: it counts from the
-     * last time the client took some of the body. The call's own deadline ends either (TRANSPORT-31).
+     * last time the client took some of the body. The call's own deadline, or an attempt's, ends either (TRANSPORT-31).
      */
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
@@ -1061,17 +1061,54 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     )
                 val once = RequestOptions.builder().maxRetries(0).build()
                 val short = once.newBuilder().timeout(Duration.ofSeconds(1)).build()
+                val brief = once.newBuilder().attemptTimeout(Duration.ofSeconds(1)).build()
                 val stored = sends.map { it(steady, once) }
                 val stopped = sends.map { it(stalled, once) }
                 val expired = sends.map { it(steady, short) }
+                val cut = sends.map { it(steady, brief) }
                 stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body.string()) } }
-                stopped.forEach {
+                (stopped + cut).forEach {
                     org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(expectFailure { it.get() }.cause!!)
                 }
                 expired.forEach {
                     org.dexpace.sdk.core.testing.unwrapWireCause<DeadlineExceededException>(
                         expectFailure { it.get() }.cause!!,
                     )
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /**
+     * The call's timeout, when it has one, decides how long the headers may take, not the transport's shorter
+     * response timeout, also once a streamed upload has paused for longer than that. A call without one keeps the
+     * response timeout (TRANSPORT-5, TRANSPORT-31, #275).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun callTimeoutOutlastsTheResponseTimeout() {
+        val late = MockResponse.Builder().headersDelay(1_200, TimeUnit.MILLISECONDS).body("late-ok").build()
+        server.dispatcher = fixedAnswer(late)
+        val get = getRequest("/late")
+        val upload = Request.put(server.url("/late-upload").toString(), pacedBody(chunks = 2, pauseMillis = 1_000))
+        val pool = Executors.newCachedThreadPool()
+        try {
+            JdkHttpTransport.builder().responseTimeout(Duration.ofMillis(400)).build().use { transport ->
+                val pipeline = HttpPipeline.builder(transport).build()
+                val sends =
+                    listOf<(Request, RequestOptions) -> Future<Response>>(
+                        { request, options -> pool.submit(Callable { pipeline.send(request, options) }) },
+                        { request, options -> pipeline.sendAsync(request, options, pool) },
+                    )
+                val once = RequestOptions.builder().maxRetries(0).build()
+                val patient = once.newBuilder().timeout(Duration.ofSeconds(20)).build()
+                val answered = sends.flatMap { send -> listOf(send(get, patient), send(upload, patient)) }
+                val stopped = sends.map { it(get, once) }
+                answered.forEach { sent -> sent.get().use { assertEquals("late-ok", it.body.string()) } }
+                stopped.forEach {
+                    org.dexpace.sdk.core.testing.unwrapWireCause<NetworkException>(expectFailure { it.get() }.cause!!)
                 }
             }
         } finally {

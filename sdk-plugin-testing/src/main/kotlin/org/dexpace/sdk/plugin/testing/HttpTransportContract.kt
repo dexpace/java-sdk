@@ -1651,6 +1651,65 @@ public abstract class HttpTransportContract {
     }
 
     /**
+     * A call timeout shorter than the transport's read timeout, or set over one of none, does not cut a body
+     * that stays silent for longer than it after the headers (TRANSPORT-31, TRANSPORT-37, #275).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun callTimeoutDoesNotCutABodySilentForLongerThanIt() {
+        val release = CountDownLatch(1)
+        try {
+            for (readTimeout in listOf(null, Duration.ZERO)) {
+                managedTransport(readTimeout).use { transport ->
+                    for (view in transportViews(transport)) {
+                        val quiet = stalledBody(initialBytes = "", stallMillis = 2_000L, tail = "quiet", release)
+                        server.enqueue(MockResponse.Builder().body(quiet).build())
+                        val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).maxRetries(0).build()
+                        val pipeline = HttpPipeline.builder(view).build()
+                        pipeline.sendThrough(view, getRequest("/quiet-body"), opts).use { response ->
+                            assertEquals("quiet", response.body.string(), "read timeout $readTimeout")
+                        }
+                    }
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * A call timeout longer than the transport's read timeout decides how long the headers may take,
+     * and the read timeout still cuts a body that stalls after them (TRANSPORT-31, TRANSPORT-37, #275). A
+     * transport that limits the wait for headers by a setting of its own, as the JDK transport does by its
+     * response timeout, tests that one in its own suite: this contract cannot set it.
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun callTimeoutOutlastsTheReadTimeoutUntilTheHeadersOnly() {
+        managedTransport(readTimeout = Duration.ofMillis(500)).use { transport ->
+            for (view in transportViews(transport)) {
+                val late = MockResponse.Builder().headersDelay(1_200, TimeUnit.MILLISECONDS).body("late-ok")
+                server.enqueue(late.build())
+                server.enqueue(late.bodyDelay(3, TimeUnit.SECONDS).build())
+                val pipeline = HttpPipeline.builder(view).build()
+                val opts = RequestOptions.builder().timeout(Duration.ofSeconds(10)).maxRetries(0).build()
+                val attemptOpts =
+                    RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).maxRetries(0).build()
+                pipeline.sendThrough(view, getRequest("/late-headers"), attemptOpts).use { response ->
+                    assertEquals("late-ok", response.body.string())
+                }
+                pipeline.sendThrough(view, getRequest("/late-headers-then-stall"), opts).use { response ->
+                    val startNanos = System.nanoTime()
+                    val failure = expectFailure { response.body.string() }
+                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                    assertReadTimeoutFailure(unwrapWireCause<NetworkException>(failure))
+                    assertTrue(elapsedMs < 2_500L, "the 500 ms read timeout must cut the 3 s stall, took $elapsedMs ms")
+                }
+            }
+        }
+    }
+
+    /**
      * Setting `readTimeout` to [Duration.ZERO] disables the idle read timeout so a quiet stream
      * that pauses for 2 s still reads to completion (TRANSPORT-37, SD-104, §10.3).
      */
